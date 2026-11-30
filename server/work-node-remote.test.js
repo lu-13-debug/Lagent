@@ -250,3 +250,31 @@ test('项目服务：远程路径必须绝对，重复导入幂等', () => {
   assert.throws(() => service.bindProjectNode(first.project.id, { path: 'D:/x' }), /选择要绑定的电脑/);
   assert.throws(() => service.bindProjectNode(first.project.id, { nodeId: 'pc-1', path: 'relative' }), /绝对路径/);
 });
+test('节点用自身令牌追加桌面端选中的目录，未认证或离线时拒绝', async t => {
+  const clock = { value: 1_700_000_000_000 };
+  const { hub } = harness({ clock });
+  const secret = 'w'.repeat(32);
+  const { base, close } = await withServer(router => {
+    registerNodeRoutes(router, { resolveHub: () => hub, secret, now: () => clock.value, authenticate: () => 'u1' });
+  });
+  t.after(async () => { await close(); hub.close(); });
+
+  const registered = await fetch(`${base}/api/node/register`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ agents: [cliAgent], features: ['files'], workspaces: ['D:\\work'] })
+  });
+  const { token, nodeId } = await registered.json();
+  const append = (workspaces, headers = { authorization: `Bearer ${token}` }) => fetch(`${base}/api/node/workspaces`, {
+    method: 'POST', headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify({ workspaces })
+  });
+
+  const added = await append(['D:\\lagent']);
+  assert.equal(added.status, 200);
+  assert.deepEqual((await added.json()).workspaces, ['d:/work', 'd:/lagent']);
+  assert.deepEqual(hub.listNodes()[0].workspaces, ['d:/work', 'd:/lagent'], '列表接口要立刻反映追加的目录');
+
+  assert.equal((await append(['D:\\other'], {})).status, 401, '没有节点令牌不能改白名单');
+  hub.unregisterNode(nodeId);
+  assert.equal((await append(['D:\\other'])).status, 409, '节点下线后要求重新注册');
+});

@@ -322,3 +322,15 @@ test('节点中枢重启后仍能按持久任务的工作区找到文件回传�
   assert.deepEqual(second.nodeForWorkspace(String.raw`D:\work\persisted`), { nodeId: 'node-persist-1' });
   second.close();
 });
+
+test('节点工作区可追加用户在桌面端选中的目录，重复与空值被忽略', () => {
+  const { hub } = harness();
+  const { nodeId } = hub.registerNode({
+    nodeId: 'node-append-1', userId: 'u1', features: ['files'],
+    agents: [{ id: 'claude-code', name: 'Claude Code', kind: 'cli' }],
+    workspaces: ['C:\\Users\\me\\Lagent Workspace']
+  });
+  assert.equal(hub.updateWorkspaces('node-missing', ['D:\\work']), null);
+  assert.deepEqual(hub.updateWorkspaces(nodeId, ['D:\\work', 'D:\\work', '', null]), ['c:/users/me/lagent workspace', 'd:/work']);
+  assert.deepEqual(hub.nodeForWorkspace('D:/work/demo'), { nodeId }, '追加后子目录即可导入与读文件');
+});

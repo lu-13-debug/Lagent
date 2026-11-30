@@ -30,6 +30,7 @@ P1-4 让 Lagent 可以用另一台电脑上的 CLI 执行项目任务：那台�
 | `LAGENT_NODE_PAIRING_CODE` | 首次注册的配对码 |
 
 - 声明目录本身及其子目录可以执行；其它路径返回 `403 NODE_WORKSPACE_NOT_MAPPED`，Agent 任务与文件预览/下载都会被拒绝。
+- 桌面端导入文件夹时，用户在系统对话框里选中的目录会自动追加到白名单（写入 `<stateDir>/workspaces.json` 并通知服务端），终端用户不需要手动配置环境变量；环境变量仍可用于预置或批量配置。
 - 未上报任何目录的旧节点保持原有兼容行为（不限制）；新版节点应尽量显式上报。
 - 最多 20 个目录，每个最长 500 字符；重复与空值会被忽略。
 
@@ -58,6 +59,7 @@ P1-4 让 Lagent 可以用另一台电脑上的 CLI 执行项目任务：那台�
 ```http
 POST /api/node/pair                 # 生成配对码，需要登录
 POST /api/node/register             # 配对码 / 节点令牌 / 登录会话三选一
+POST /api/node/workspaces           # 节点用自身令牌追加用户选中的允许目录
 GET  /api/node/next?wait=25&kind=agent|file
 POST /api/node/jobs/:id
 POST /api/node/files/:id

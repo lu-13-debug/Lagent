@@ -108,6 +108,18 @@ export function registerNodeRoutes(mount, { resolveHub, authenticate, secret, no
     } catch (error) { next(error); }
   });
 
+  // 桌面端用户通过系统文件夹对话框选中的目录：由节点令牌追加到白名单，
+  // 避免为了「随便选目录」而整盘授权。只允许追加，不能借这个接口收缩。
+  router.post('/workspaces', (req, res, next) => {
+    try {
+      const context = nodeContext(req, res);
+      if (!context) return;
+      const workspaces = context.hub.updateWorkspaces(context.nodeId, req.body?.workspaces);
+      if (!workspaces) return res.status(409).json({ error: '节点已下线，请重新注册', code: 'NODE_UNKNOWN' });
+      res.json({ workspaces });
+    } catch (error) { next(error); }
+  });
+
   router.get('/next', async (req, res, next) => {
     try {
       const context = nodeContext(req, res);

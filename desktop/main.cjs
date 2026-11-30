@@ -91,7 +91,9 @@ async function start() {
   ipcMain.handle('lagent:pick-folder', async event => {
     if (!trustedSender(event, window?.webContents, cloudOrigin)) throw new Error('选择文件夹的请求来源无效。');
     const result = await dialog.showOpenDialog(window, { title: '选择要导入的项目文件夹', buttonLabel: '导入项目', properties: ['openDirectory'] });
-    return result.canceled || !result.filePaths?.[0] ? null : result.filePaths[0];
+    const picked = result.canceled || !result.filePaths?.[0] ? null : result.filePaths[0];
+    if (picked) await approveNodeWorkspace(picked);
+    return picked;
   });
   ipcMain.handle('lagent:tray-summary', handleTraySummary);
   ipcMain.handle('lagent:tray-state', handleTrayState);
@@ -319,6 +321,37 @@ const nodeHostPersists = () => process.env.LAGENT_NODE_PERSIST !== '0';
 function detachNodeHost() {
   stopNodeCookieWatch();
   nodeHost = null;
+}
+
+// 云端看不到本机盘：用户通过系统对话框选中的目录要登记到本机节点的允许列表，
+// 否则服务端只能回「目录不存在」。先落盘再通知服务端，节点重新注册时也会带上这份列表。
+async function approveNodeWorkspace(folder) {
+  if (!cloudOrigin || isLocalServerUrl(cloudOrigin)) return;
+  const dir = nodeStateDir();
+  const file = path.join(dir, 'workspaces.json');
+  try {
+    let rows = [];
+    try { rows = JSON.parse(readFileSync(file, 'utf8')); } catch { /* 还没有登记过 */ }
+    if (!Array.isArray(rows)) rows = [];
+    if (!rows.includes(folder)) rows.push(folder);
+    writeFileSync(file, JSON.stringify(rows, null, 2), { mode: 0o600 });
+  } catch (error) {
+    log(`保存本机工作目录失败：${error.message}`);
+    return;
+  }
+  try {
+    const token = JSON.parse(readFileSync(path.join(dir, 'node-state.json'), 'utf8'))?.token;
+    if (!token) return;
+    const response = await fetch(`${cloudOrigin}/api/node/workspaces`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ workspaces: [folder] }),
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  } catch (error) {
+    log(`登记本机工作目录失败：${error.message}`);
+  }
 }
 
 async function startNodeHost() {

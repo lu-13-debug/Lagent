@@ -27,10 +27,21 @@ const origin = String(process.env.LAGENT_NODE_URL || '').replace(/\/+$/, '');
 const stateDir = process.env.LAGENT_NODE_STATE || path.join(homedir(), '.lagent-node');
 const workspace = process.env.LAGENT_NODE_WORKSPACE || path.join(homedir(), 'Lagent Workspace');
 // 声明允许派发的工作区：主电脑只能把项目绑定到这些目录，节点拒绝其它路径。
-const workspaces = [...new Set([
+// 用户在桌面端系统对话框里选中的目录会由主进程写进 workspaces.json，这里每次注册都重读，
+// 重启或令牌续期时不会把新目录丢掉。
+const baseWorkspaces = [...new Set([
   workspace,
   ...String(process.env.LAGENT_NODE_WORKSPACES || '').split(path.delimiter)
 ].map(item => String(item || '').trim()).filter(Boolean))];
+const workspaceFile = path.join(stateDir, 'workspaces.json');
+function declaredWorkspaces() {
+  let approved = [];
+  try {
+    const value = JSON.parse(readFileSync(workspaceFile, 'utf8'));
+    if (Array.isArray(value)) approved = value.filter(item => typeof item === 'string' && item.trim());
+  } catch { /* 还没登记过目录 */ }
+  return [...new Set([...baseWorkspaces, ...approved.map(item => item.trim())])];
+}
 const pairingFile = path.join(stateDir, 'pairing-code.txt');
 const stateFile = path.join(stateDir, 'node-state.json');
 const pidFile = path.join(stateDir, 'node.pid');
@@ -162,7 +173,7 @@ async function acceptRegistration(response) {
 
 async function register(previous) {
   // fresh 只在新进程的第一次注册时上报：服务端据此把上一进程遗留的「运行中」任务标失败。
-  const base = { agents, detected: await detectedProducts, features: ['files'], workspaces, ...(registeredOnce ? {} : { fresh: true }) };
+  const base = { agents, detected: await detectedProducts, features: ['files'], workspaces: declaredWorkspaces(), ...(registeredOnce ? {} : { fresh: true }) };
   // 1. 已有令牌：续注册保持同一个 nodeId，服务端会把离线期间排队的任务接回队列。
   if (previous?.token) {
     const response = await postRegister(base, { authorization: `Bearer ${previous.token}` });

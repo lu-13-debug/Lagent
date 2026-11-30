@@ -415,6 +415,18 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
     return { nodeId, agents: node.agents.map(agent => ({ ...agent })) };
   }
 
+  // 用户在桌面端通过系统对话框选中的目录：节点用自身令牌追加到白名单。
+  // 只增不减，避免误删正在使用的目录；数量上限与注册时一致。
+  function updateWorkspaces(nodeId, input) {
+    const node = nodes.get(nodeId);
+    if (!node) return null;
+    for (const item of cleanWorkspaces(input)) {
+      if (node.allowedWorkspaces.size >= MAX_WORKSPACES) break;
+      node.allowedWorkspaces.add(item);
+    }
+    return [...node.allowedWorkspaces];
+  }
+
   function touch(nodeId) {
     const node = nodes.get(nodeId);
     if (!node) return null;
@@ -615,6 +627,7 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
 
   return {
     registerNode,
+    updateWorkspaces,
     unregisterNode,
     nextJob,
     updateJob,
