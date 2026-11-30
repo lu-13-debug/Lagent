@@ -4,7 +4,7 @@
 
 Windows 桌面客户端既可连接可部署的云端账号服务，也可连接本机服务 `http://127.0.0.1:3001`；连接云端时注册登录后使用自己的项目、对话与审批记录，连接本机时直接使用本地工作台。
 
-当前账号版：**1.2.0**。源码：[lu-13-debug/Lagent](https://github.com/lu-13-debug/Lagent)。1.0.0 为原本地单用户版，发布历史保留。
+当前账号版：**1.4.0**。源码：[lu-13-debug/Lagent](https://github.com/lu-13-debug/Lagent)。1.0.0 为原本地单用户版，发布历史保留。
 
 > **界面定位**：主界面只有 Agent 指挥与项目协作。原有的数据分析/报告/额度网页入口已移除；对应的服务端工作流与接口仍然保留，供 API 调用与测试使用。
 
@@ -32,7 +32,7 @@ npm.cmd run cloud
 
 ## Windows 桌面版
 
-从 [发布页](https://github.com/lu-13-debug/Lagent/releases) 下载账号版 `Lagent-Setup-1.2.0-x64.exe`，或从源码构建到 `release/`。支持 Windows 10/11 的 x64 系统；双击安装，可选择目录，安装后从桌面或开始菜单打开 **Lagent**。桌面版内置运行时，无需安装 Node.js。它既能连接云端账号服务，也能连接本机 `http://127.0.0.1:3001`（需先启动本机服务，或在连接页填入该地址）。
+从 [发布页](https://github.com/lu-13-debug/Lagent/releases) 下载账号版 `Lagent-Setup-1.4.0-x64.exe`，或从源码构建到 `release/`。支持 Windows 10/11 的 x64 系统；双击安装，可选择目录，安装后从桌面或开始菜单打开 **Lagent**。桌面版内置运行时，无需安装 Node.js。它既能连接云端账号服务，也能连接本机 `http://127.0.0.1:3001`（需先启动本机服务，或在连接页填入该地址）。
 
 首次打开连接管理员提供的 HTTPS 服务地址，随后注册或登录。可在打包前通过 `build/cloud-config.json` 预置服务地址。云端工作台需要联网，菜单支持切换服务并清理原服务会话。旧版 `%APPDATA%\Lagent\storage` 中的本地数据保留，不会自动归到任何云端账号。
 

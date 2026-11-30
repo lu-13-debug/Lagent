@@ -121,7 +121,8 @@ function createUpdater({ fetch: fetcher = fetch, userData, currentVersion, showF
       try {
         await fs.writeFile(path.join(dir, '.lagent-update.json'), JSON.stringify({ token, file: selected.name }), { flag: 'wx', mode: 0o600 });
         handle = await fs.open(file, 'wx', 0o600); const hash = crypto.createHash('sha256');
-        await requestBounded(selected.url, { fetch: fetcher, limit: MAX_DOWNLOAD, timeout: 5 * 60 * 1000, kind: 'asset', onChunk: async chunk => { hash.update(chunk); await handle.writeFile(chunk); } });
+        // 安装包约 160MB，国内访问 GitHub 资源常低于 500KB/s，总时长上限放宽到 15 分钟。
+        await requestBounded(selected.url, { fetch: fetcher, limit: MAX_DOWNLOAD, timeout: 15 * 60 * 1000, kind: 'asset', onChunk: async chunk => { hash.update(chunk); await handle.writeFile(chunk); } });
         await handle.close(); handle = null;
         if (hash.digest('hex') !== selected.digest) throw new Error('下载文件 SHA256 不匹配，请重试或手动下载。');
         verified = { dir, file, digest: selected.digest, version: selected.version }; return { version: selected.version };
