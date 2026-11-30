@@ -76,15 +76,15 @@ function mainHarness({ savedState, displays = [{ workArea: { x: 0, y: 0, width: 
   return { windows, operations, externals, failures, exitCodes, copied, dialogs, cookies, cookieWrites, getMenu: () => menu, getState: () => persistedState, run: expression => vm.runInContext(expression, context) };
 }
 
-test('主进程连续检查复用已下载更新，稍后可再次定位文件', async () => {
-  let downloaded = false, installs = 0, checks = 0;
-  const testUpdater = { ready: () => downloaded ? { version: '1.2.0' } : null, check: async () => { checks++; return { version: '1.2.0' }; }, download: async () => { downloaded = true; }, reveal: async () => { installs++; } };
-  const h = mainHarness({ testUpdater, choices: [0, 1, 0] });
+test('主进程连续检查复用已下载更新，稍后可再次安装', async () => {
+  let downloaded = false, installs = 0, checks = 0, reveals = 0;
+  const testUpdater = { ready: () => downloaded ? { version: '1.2.0' } : null, check: async () => { checks++; return { version: '1.2.0' }; }, download: async () => { downloaded = true; }, install: async () => { installs++; }, reveal: async () => { reveals++; } };
+  const h = mainHarness({ testUpdater, choices: [0, 2, 0] });
   h.run('updater = testUpdater');
   await h.run('checkForUpdates()');
-  assert.equal(installs, 0);
+  assert.equal(installs, 0); assert.equal(reveals, 0);
   await h.run('checkForUpdates()');
-  assert.equal(checks, 1); assert.equal(installs, 1);
+  assert.equal(checks, 1); assert.equal(installs, 1); assert.equal(reveals, 0);
 });
 
 test('登录后会话 cookie 变化会立刻同步给本机节点，节点不用重启', async () => {

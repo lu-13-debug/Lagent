@@ -1,0 +1,252 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+import { createServer } from 'node:http';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Store } from './store.js';
+import { createExecutorRegistry } from './work/executors/index.js';
+import { createNodeHub } from './work/node-hub.js';
+import { registerNodeRoutes } from './work/node-routes.js';
+import { projectService } from './work/projects.js';
+import { createWorkEngine } from './work/engine.js';
+
+function memoryStore() {
+  const rows = new Map();
+  return {
+    subscribe: () => () => {},
+    put: (kind, body) => { rows.set(`${kind}:${body.id}`, structuredClone(body)); return body; },
+    get: (kind, id) => (rows.has(`${kind}:${id}`) ? structuredClone(rows.get(`${kind}:${id}`)) : null),
+    list: kind => [...rows.entries()].filter(([key]) => key.startsWith(`${kind}:`)).map(([, body]) => structuredClone(body)),
+    delete: (kind, id) => rows.delete(`${kind}:${id}`)
+  };
+}
+
+function harness({ graceMs = 0, clock } = {}) {
+  const store = memoryStore();
+  const registry = createExecutorRegistry([{
+    id: 'model', name: 'Lagent', kind: 'model', available: true,
+    validateInput: value => value, start: () => ({ id: 'x' }), get: () => null
+  }]);
+  const policy = { allowedExecutors: ['model'] };
+  const engine = {
+    policy: () => ({ allowedExecutors: [...policy.allowedExecutors] }),
+    updatePolicy: input => { policy.allowedExecutors = [...input.allowedExecutors]; }
+  };
+  const hub = createNodeHub({ store, registry, engine, now: () => clock.value, offlineGraceMs: graceMs });
+  return { store, registry, hub, policy, clock };
+}
+
+const cliAgent = { id: 'claude-code', name: 'Claude Code', kind: 'cli' };
+
+async function withServer(handler) {
+  const app = express();
+  const nodeRouter = express.Router();
+  app.use('/api/node', nodeRouter);
+  app.use(express.json({ limit: '128kb' }));
+  handler(nodeRouter, app);
+  const server = createServer(app);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  return { base, close: () => new Promise(resolve => server.close(resolve)) };
+}
+
+async function waitFor(check, message, timeoutMs = 3000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (check()) return;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.fail(message || '等待超时');
+}
+
+test('配对码注册：一次生成可注册，超过次数或过期后拒绝', async t => {
+  const clock = { value: 1_700_000_000_000 };
+  const { hub } = harness({ clock });
+  const secret = 'p'.repeat(32);
+  let authenticated = 0;
+  const { base, close } = await withServer(router => {
+    registerNodeRoutes(router, {
+      resolveHub: () => hub, secret, now: () => clock.value,
+      authenticate: () => { authenticated++; return 'u1'; }
+    });
+  });
+  t.after(async () => { await close(); hub.close(); });
+
+  const paired = await fetch(`${base}/api/node/pair`, { method: 'POST' });
+  assert.equal(paired.status, 201);
+  const pairing = await paired.json();
+  assert.match(pairing.code, /^[A-Z2-9]{8}$/);
+  assert.equal(pairing.maxUses, 5);
+  assert.equal(authenticated, 1, '生成配对码必须先通过身份校验');
+
+  const register = code => fetch(`${base}/api/node/register`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ agents: [cliAgent], workspaces: ['D:\\work\\demo'], ...(code ? { pairingCode: code } : {}) })
+  });
+
+  const first = await register(pairing.code);
+  assert.equal(first.status, 201);
+  const body = await first.json();
+  assert.ok(body.token);
+  assert.deepEqual(hub.listNodes().find(node => node.nodeId === body.nodeId).workspaces, ['d:/work/demo']);
+
+  // 令牌续注册：同一个 nodeId 回来，不需要配对码，也不会多出一台电脑。
+  const resumed = await fetch(`${base}/api/node/register`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${body.token}` },
+    body: JSON.stringify({ agents: [cliAgent], workspaces: ['D:\\work\\demo'] })
+  });
+  assert.equal(resumed.status, 201);
+  assert.equal((await resumed.json()).nodeId, body.nodeId);
+  assert.equal(hub.listNodes().length, 1);
+
+  for (let index = 0; index < 4; index++) assert.equal((await register(pairing.code)).status, 201, '同码最多注册 5 次');
+  const exhausted = await register(pairing.code);
+  assert.equal(exhausted.status, 401);
+  assert.equal((await exhausted.json()).code, 'NODE_PAIRING_INVALID');
+
+  const invalid = await register('NOPE0000');
+  assert.equal(invalid.status, 401);
+
+  const secondPair = await (await fetch(`${base}/api/node/pair`, { method: 'POST' })).json();
+  clock.value += 10 * 60 * 1000 + 1;
+  const expired = await register(secondPair.code);
+  assert.equal(expired.status, 401, '配对码 10 分钟后失效');
+});
+
+test('节点工作区白名单：未声明目录拒绝执行与文件请求，子目录允许', () => {
+  const clock = { value: 1_700_000_000_000 };
+  const { hub, registry } = harness({ clock });
+  const { nodeId, agents } = hub.registerNode({
+    nodeId: 'pc-allow-1', userId: 'u1', agents: [cliAgent], features: ['files'],
+    workspaces: ['D:\\work', 'D:\\work']
+  });
+  const executor = registry.resolve(agents[0].executorId);
+  assert.throws(() => executor.start({ id: 't-1' }, { id: 'a-1' }, { executorInput: { workspace: 'D:/secret' } }), error => error.code === 'NODE_WORKSPACE_NOT_MAPPED');
+  // 前缀共用不能当成子目录：D:/workspace 不属于 D:/work。
+  assert.throws(() => executor.start({ id: 't-3' }, { id: 'a-3' }, { executorInput: { workspace: 'D:/workspace' } }), error => error.code === 'NODE_WORKSPACE_NOT_MAPPED');
+  assert.ok(executor.start({ id: 't-2' }, { id: 'a-2' }, { executorInput: { workspace: 'D:\\work\\demo' } }));
+  assert.throws(() => hub.requestFile(nodeId, { op: 'preview', workspace: 'D:/secret', path: 'a.md' }), error => error.code === 'NODE_WORKSPACE_NOT_MAPPED');
+  assert.deepEqual(hub.nodeForWorkspace('D:/work/demo'), { nodeId }, '声明目录的子项目可以接收文件请求');
+  assert.equal(hub.nodeForWorkspace('D:/secret'), null);
+});
+
+test('节点离线宽限：排队任务保留、重连接回队列，超时后明确失败', async () => {
+  const clock = { value: 1_700_000_000_000 };
+  const { hub, registry } = harness({ clock, graceMs: 60_000 });
+  const { nodeId, agents } = hub.registerNode({ nodeId: 'pc-grace-1', userId: 'u1', agents: [cliAgent] });
+  const executor = registry.resolve(agents[0].executorId);
+  const task = executor.start({ id: 'ticket-g' }, { id: 'assign-g' }, { executorInput: { workspace: 'D:/work/g' } });
+
+  hub.unregisterNode(nodeId, { reason: '网络中断' });
+  assert.equal(hub.getJob(task.id).status, 'queued', '宽限期内保留排队任务');
+  assert.equal(hub.getJob(task.id).nodeOfflineAt, clock.value);
+
+  hub.registerNode({ nodeId, userId: 'u1', agents: [cliAgent] });
+  assert.equal(hub.getJob(task.id).nodeOfflineAt, undefined);
+  const claimed = await hub.nextJob(nodeId, 0, 'agent');
+  assert.equal(claimed.job.id, task.id, '重连后任务回到队列最前面');
+
+  // 第二个任务：掉线后超过宽限期，扫描器把它标失败并写明原因。
+  const again = registry.resolve(agents[0].executorId).start({ id: 'ticket-h' }, { id: 'assign-h' }, { executorInput: { workspace: 'D:/work/h' } });
+  hub.unregisterNode(nodeId, { reason: '再次掉线' });
+  clock.value += 60_001;
+  hub.expireOfflineJobs();
+  const expired = hub.getJob(again.id);
+  assert.equal(expired.status, 'failed');
+  assert.match(expired.error, /离线超时/);
+  hub.close();
+});
+
+test('节点进程重启：上一进程运行中的任务明确失败，令牌续注册不会误伤', async () => {
+  const clock = { value: 1_700_000_000_000 };
+  const { hub, registry, store } = harness({ clock, graceMs: 60_000 });
+  const { nodeId, agents } = hub.registerNode({ nodeId: 'pc-restart-1', userId: 'u1', agents: [cliAgent] });
+  const executor = registry.resolve(agents[0].executorId);
+  const running = executor.start({ id: 'ticket-r1' }, { id: 'assign-r1' }, { executorInput: { workspace: 'D:/work/r1' } });
+  await hub.nextJob(nodeId, 0, 'agent');
+
+  // 同一进程因令牌刷新重连：正在跑的任务不能被当成重启。
+  hub.registerNode({ nodeId, userId: 'u1', agents: [cliAgent] });
+  assert.equal(hub.getJob(running.id).status, 'running');
+
+  // 新进程第一次注册：上一进程的运行中任务没人执行了，必须明确失败并通知引擎。
+  hub.registerNode({ nodeId, userId: 'u1', agents: [cliAgent], fresh: true });
+  const interrupted = hub.getJob(running.id);
+  assert.equal(interrupted.status, 'failed');
+  assert.match(interrupted.error, /重启/);
+  assert.equal(store.get('task', running.id).status, 'failed');
+  hub.close();
+});
+
+test('远程项目：导入不校验服务器本地路径，绑定后派发使用那台电脑的路径', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'lagent-node-remote-'));
+  const home = join(root, 'home');
+  mkdirSync(home, { recursive: true });
+  const store = new Store(join(root, 'data'));
+  const started = [];
+  const remote = {
+    id: 'claude-code', name: 'Claude Code', kind: 'cli', available: true,
+    nodeId: 'pc-remote-1', capabilities: [],
+    validateInput: value => value,
+    start(ticket, assignment, options) {
+      started.push({ ticket, input: options?.executorInput });
+      return { id: assignment.id, ticketId: ticket.id, status: 'completed', activity: [], artifacts: { cli: { summary: 'ok' } } };
+    },
+    get: () => null, stop() {}
+  };
+  const engine = createWorkEngine(store, createExecutorRegistry([remote]), () => {}, {
+    policy: { allowedExecutors: ['claude-code'], requireApproval: false },
+    env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1', LAGENT_ALLOW_UNMANAGED_EXTERNAL: '1' },
+    home
+  });
+  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+
+  // 服务器上不存在 D:\work\demo，远程导入不应报错。
+  const imported = engine.importProject({ nodeId: 'pc-remote-1', path: 'D:\\work\\demo', name: '远程项目' });
+  assert.equal(imported.created, true);
+  assert.equal(imported.project.path, 'D:/work/demo');
+  assert.equal(imported.project.nodePath, 'D:/work/demo');
+  assert.equal(imported.project.nodeId, 'pc-remote-1');
+  assert.equal(imported.project.remote, true);
+  assert.throws(() => engine.projectFiles(imported.project.id), error => error.code === 'PROJECT_REMOTE');
+
+  const { chat } = engine.createProjectChat(imported.project.id, { executorId: 'claude-code' });
+  engine.projectChatMessage(chat.id, { text: '看看项目结构' });
+  await waitFor(() => started.length === 1, '远程项目任务未启动');
+  assert.equal(started[0].input.workspace, 'D:/work/demo');
+
+  // 本机项目绑定到同一台电脑：本机派发用本地路径，远程执行器用 nodePath。
+  const localDir = join(root, 'local-demo');
+  mkdirSync(localDir);
+  const local = engine.importProject({ path: localDir });
+  assert.equal(local.created, true);
+  const bound = engine.bindProjectNode(local.project.id, { nodeId: 'pc-remote-1', path: 'D:\\work\\mirror' });
+  assert.equal(bound.nodePath, 'D:/work/mirror');
+  assert.equal(bound.path, local.project.path, '本机路径保留，供本机执行器使用');
+  const localChat = engine.createProjectChat(local.project.id, { executorId: 'claude-code' });
+  engine.projectChatMessage(localChat.chat.id, { text: '在镜像目录里改一下' });
+  await waitFor(() => started.length === 2, '绑定后的远程任务未启动');
+  assert.equal(started[1].input.workspace, 'D:/work/mirror');
+
+  const unbound = engine.unbindProjectNode(local.project.id);
+  assert.equal(unbound.nodeId, undefined);
+  assert.throws(() => engine.unbindProjectNode(imported.project.id), error => error.status === 409, '纯远程项目不能只解除绑定');
+});
+
+test('项目服务：远程路径必须绝对，重复导入幂等', () => {
+  const store = memoryStore();
+  const service = projectService(store);
+  assert.throws(() => service.importProject({ nodeId: 'pc-1', path: 'relative/demo' }), /绝对路径/);
+  const first = service.importProject({ nodeId: 'pc-1', path: '\\\\server\\share\\demo' });
+  assert.equal(first.created, true);
+  assert.equal(first.project.name, 'demo');
+  const again = service.importProject({ nodeId: 'pc-1', path: '//SERVER/share/demo/' });
+  assert.equal(again.created, false);
+  assert.equal(again.project.id, first.project.id);
+  // 绑定时 nodeId 与路径都必填。
+  assert.throws(() => service.bindProjectNode(first.project.id, { path: 'D:/x' }), /选择要绑定的电脑/);
+  assert.throws(() => service.bindProjectNode(first.project.id, { nodeId: 'pc-1', path: 'relative' }), /绝对路径/);
+});

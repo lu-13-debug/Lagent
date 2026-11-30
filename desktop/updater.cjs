@@ -2,6 +2,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { spawn } = require('node:child_process');
 const API = 'https://api.github.com/repos/lu-13-debug/Lagent/releases/latest';
 const RELEASES = 'https://github.com/lu-13-debug/Lagent/releases/latest';
 const MAX_DOWNLOAD = 512 * 1024 * 1024;
@@ -54,7 +55,13 @@ async function requestBounded(url, { fetch: fetcher = fetch, limit, timeout, kin
   };
   try { return await Promise.race([work(), deadline]); } finally { clearTimeout(timer); controller.abort(); }
 }
-function createUpdater({ fetch: fetcher = fetch, userData, currentVersion, showFile }) {
+// 只启动已经通过 SHA256 二次校验的文件；detached 让安装向导在当前程序退出后继续。
+function launchInstaller(file) {
+  const child = spawn(file, [], { detached: true, stdio: 'ignore' });
+  child.unref();
+}
+
+function createUpdater({ fetch: fetcher = fetch, userData, currentVersion, showFile, spawnInstaller = launchInstaller }) {
   let selected = null, verified = null, busy = false;
   const base = path.join(userData, 'updates');
   async function safeBase() {
@@ -79,6 +86,22 @@ function createUpdater({ fetch: fetcher = fetch, userData, currentVersion, showF
   }
   async function exclusive(fn) { if (busy) throw new Error('更新操作正在进行，请稍候。'); busy = true; try { return await fn(); } finally { busy = false; } }
   async function cleanup() { if (verified) { const name = path.basename(verified.dir); verified = null; await safeBase(); await removeOwned(name); } }
+  // 使用前再算一次 SHA256，防止下载后文件被替换。
+  async function verifyFile() {
+    if (!verified) throw new Error('尚无已验证的安装包，请重新下载。');
+    try {
+      const info = await fs.lstat(verified.file);
+      if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_DOWNLOAD) throw new Error('安装包已发生变化，请重新下载。');
+      const hash = crypto.createHash('sha256');
+      const handle = await fs.open(verified.file, 'r');
+      try { for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk); } finally { await handle.close(); }
+      if (hash.digest('hex') !== verified.digest) throw new Error('安装包校验失败，请重新下载。');
+      return verified.file;
+    } catch (error) {
+      await cleanup().catch(() => {});
+      throw error;
+    }
+  }
   return {
     initialize: () => exclusive(async () => { await safeBase(); for (const name of await fs.readdir(base)) await removeOwned(name); }),
     ready: () => verified && { version: verified.version },
@@ -105,19 +128,13 @@ function createUpdater({ fetch: fetcher = fetch, userData, currentVersion, showF
       } catch (error) { if (handle) await handle.close().catch(() => {}); await removeOwned(path.basename(dir)).catch(() => {}); throw error; }
     }),
     reveal: () => exclusive(async () => {
-      if (!verified) throw new Error('尚无已验证的安装包，请重新下载。');
-      try {
-        const info = await fs.lstat(verified.file);
-        if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_DOWNLOAD) throw new Error('安装包已发生变化，请重新下载。');
-        const hash = crypto.createHash('sha256');
-        const handle = await fs.open(verified.file, 'r');
-        try { for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk); } finally { await handle.close(); }
-        if (hash.digest('hex') !== verified.digest) throw new Error('安装包校验失败，请重新下载。');
-      } catch (error) {
-        await cleanup().catch(() => {});
-        throw error;
-      }
-      await showFile(verified.file);
+      const file = await verifyFile();
+      await showFile(file);
+    }),
+    install: () => exclusive(async () => {
+      const file = await verifyFile();
+      try { await spawnInstaller(file); }
+      catch { throw new Error('无法启动安装程序，请选择“显示文件”后手动运行。'); }
     }),
     verifiedPath: () => verified?.file,
   };

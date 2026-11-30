@@ -79,6 +79,9 @@ export interface WorkTicket {
   stalled?: boolean;
   /** P0.2：该工单当前挂着的审批 id，用于从工单深链到审批中心。 */
   approvalId?: string | null;
+  /** 隔离执行：这次任务落在哪个工作区。 */
+  worktreeId?: string;
+  worktreeBranch?: string;
 }
 /** P0.2 审批：等待确认不再只存在于工单 attention，而是一条独立实体。 */
 export interface WorkApproval {
@@ -241,6 +244,35 @@ export interface WorkMcpToken {
   expiresAt: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null;
 }
 export interface WorkInboxItem { ticketId: string; title: string; question: string; options: WorkAttentionOption[]; createdAt: string; kind?: string; accessMode?: string; accessPath?: string }
+// P0-4 统一注意力状态：工单、审批、执行器折算后的同一组状态。
+export type WorkAttentionState = 'queued' | 'working' | 'needs_you' | 'done' | 'failed' | 'idle';
+export interface WorkAttentionRecord {
+  threadId: string;
+  state: WorkAttentionState;
+  ticketId?: string;
+  title?: string;
+  projectId?: string;
+  previousState?: WorkAttentionState | null;
+  count: number;
+  updatedAt: string;
+  notifiedAt?: string;
+  ackedAt?: string;
+  unread: boolean;
+}
+export interface WorkAttentionSettings {
+  enabled: boolean;
+  mute: Record<'needs_you' | 'done' | 'failed', boolean>;
+  quietHours: { start: string; end: string }[];
+  mutedProjects: string[];
+  generic: boolean;
+}
+export interface WorkAttentionNotification { title: string; body: string; threadId: string }
+export interface WorkAttentionEventPayload extends WorkAttentionRecord {
+  notify?: boolean;
+  notification?: WorkAttentionNotification;
+  unreadCount?: number;
+}
+export interface WorkAttentionSnapshot { states: WorkAttentionRecord[]; unread: number; settings: WorkAttentionSettings }
 export interface WorkPlanStep { index: number; ticketId: string; executorId: string; title: string; status?: string; dependsOn?: number[]; scope?: string[]; projectChatId?: string | null; preview?: WorkPreview | null; verify?: WorkVerifySpec | null; acceptance?: WorkAcceptance | null; contract?: WorkTaskContract | null }
 export interface WorkPlan {
   id: string; goal: string; status: 'active' | 'completed' | 'failed' | 'cancelled'; autoRun?: boolean;
@@ -312,9 +344,25 @@ export interface WorkProjectChat {
 export interface WorkProject {
   id: string; name: string; path: string; gitBranch: string; entryCount: number;
   chatCount: number; chats: WorkProjectChat[]; lastActivity?: string; createdAt: string; updatedAt: string;
-  /** worktree：任务在独立工作树里执行，主工作区不动；缺省为直接执行。 */
+  /** worktree：任务在独立工作区里执行，主工作区不动；缺省为直接执行。 */
   isolation?: 'worktree';
+  /** 工作区共享目录：不复制，在工作区里链接回项目目录（需在 .gitignore 中）。 */
+  worktreeShared?: string[];
+  /** P1-4：项目属于第二台电脑时记录节点与该电脑上的路径；远程导入的项目 path 也等于 nodePath。 */
+  nodeId?: string;
+  nodePath?: string;
+  remote?: boolean;
 }
+/** 已连接的第二台电脑；节点由桌面端 node-host 注册并长轮询领任务。 */
+export interface WorkNode {
+  nodeId: string;
+  online: boolean;
+  lastSeen: number;
+  agents: { id: string; name: string; kind: string; capabilities: string[] }[];
+  detected: { id: string; name: string; kind: string; version?: string; command?: string; status?: string; executorId?: string }[];
+  workspaces: string[];
+}
+export interface WorkPairingCode { code: string; expiresAt: string; maxUses: number }
 /** Agent 市场：一套可安装的「执行器 + 权限 + 指令 + 技能」配置。 */
 export interface WorkAgentBundle {
   id: string; name: string; description: string; executorId: string;
@@ -357,12 +405,45 @@ export interface WorkEvalSummary {
 }
 export interface WorkEval { id: string; name: string; at: string; ticketIds: string[]; summary: WorkEvalSummary; tickets: WorkEvalTicket[] }
 /** 隔离执行的独立工作树：改动提交到 lagent/xxxxxxxx 分支，等人工合并。 */
+/** 工作区：一次隔离执行所在的 git worktree。 */
 export interface WorkWorktree {
   id: string; ticketId?: string; threadId?: string; projectPath: string; path: string;
-  branch: string; status: 'active' | 'committed' | 'released' | 'removed' | string;
-  createdAt: string; committedAt?: string; releasedAt?: string;
-  copied?: number; files?: string[]; diffStat?: string; message?: string;
+  branch: string; name?: string;
+  status: 'ready' | 'working' | 'review' | 'committed' | 'merged' | 'released' | 'removed' | 'failed' | 'active' | string;
+  baseRef?: string; startRef?: string; parentId?: string | null;
+  changedFiles?: number; additions?: number; deletions?: number;
+  includes?: { copied: number; skipped: { path: string; reason: string }[] };
+  shared?: { linked: string[]; skipped: { path: string; reason: string }[] };
+  createdAt: string; updatedAt?: string; lastCheckedAt?: string; endedAt?: string;
+  committedAt?: string; mergedAt?: string; releasedAt?: string; commit?: string; mergeCommit?: string; mergeStrategy?: string;
+  copied?: number; files?: string[]; diffStat?: string; message?: string; missing?: boolean;
 }
+export interface WorkDiffLine { kind: 'add' | 'del' | 'context'; oldLine: number | null; newLine: number | null; text: string; noNewline?: boolean }
+export interface WorkDiffHunk {
+  header: string; section?: string;
+  oldStart: number; oldLines: number; newStart: number; newLines: number;
+  lines: WorkDiffLine[];
+}
+export interface WorkDiffFile {
+  path: string; oldPath: string;
+  status: 'modified' | 'added' | 'deleted' | 'renamed' | string;
+  binary: boolean; additions: number; deletions: number; truncated?: boolean;
+  hunks: WorkDiffHunk[];
+}
+export interface WorkDiff {
+  workspaceId: string; base: 'start' | 'head' | string; baseRef: string;
+  files: WorkDiffFile[]; truncated: boolean; additions: number; deletions: number;
+}
+/** 行级评审批注：锚定到文件 + 新旧侧 + 行内容指纹。 */
+export interface WorkLineReview {
+  id: string; threadId?: string; workspaceId?: string; checkpointId?: string;
+  file: string; side: 'new' | 'old' | string; line: number; lineHash: string;
+  hunkHeader?: string; contextBefore?: string[]; contextAfter?: string[];
+  body: string; status: 'open' | 'resolved' | 'stale' | string;
+  sentAt?: string | null; ticketId?: string | null; createdAt: string; updatedAt: string;
+}
+export interface WorkLineReviewPrompt { prompt: string; count: number; ids: string[] }
+export interface WorkLineReviewSendResult { prompt: string; count: number; ids: string[]; ticketId: string; conversationId: string; comments: WorkLineReview[] }
 export type WorkProjectFileKind = 'dir' | 'markdown' | 'html' | 'pdf' | 'docx' | 'doc' | 'pptx' | 'ppt' | 'csv' | 'sheet' | 'legacy' | 'image' | 'code' | 'text' | 'unsupported';
 export interface WorkProjectFileEntry {
   name: string; path: string; type: 'dir' | 'file'; size?: number; modifiedAt?: string;
@@ -474,6 +555,10 @@ export interface WorkBootstrap {
   lagent?: WorkLagentState;
   /** P0.2：统一审批收件箱；旧 attention 保留，两者指向同一事实。 */
   approvals?: WorkApproval[];
+  /** P0-4：统一注意力状态、未读数与通知设置；服务关闭时不下发。 */
+  attentionStates?: WorkAttentionRecord[];
+  attentionSettings?: WorkAttentionSettings;
+  attentionUnread?: number;
 }
 export interface WorkLagentState {
   ready: boolean;
@@ -645,4 +730,44 @@ export interface WorkPluginMarketplace { name?: string; source?: string; repo?: 
 export interface WorkPlugins {
   available: boolean; reason?: string; binary?: string;
   installed: Record<string, unknown>[]; catalog: Record<string, unknown>[]; marketplaces: WorkPluginMarketplace[];
+}
+
+// P1-1 编排协议：Task → Dispatch → Message / Gate。服务端关闭时接口返回 503。
+export interface WorkOrchestrationAttempt {
+  id: string; taskId: string; runId: string; status: 'starting' | 'live' | 'settled' | 'unverifiable' | 'stale';
+  executorId?: string; workerId?: string; workspaceId?: string;
+  outcome?: 'succeeded' | 'failed'; exitCode?: number; summary?: string; reason?: string;
+  awaitingQuestion: boolean; startedAt: string; lastHeartbeatAt: string; settledAt?: string;
+}
+export interface WorkOrchestrationTask {
+  id: string; runId: string; title: string; ticketId?: string;
+  status: 'ready' | 'dispatched' | 'blocked' | 'completed' | 'failed' | 'cancelled';
+  dependsOn: string[]; gateId?: string; currentDispatchId?: string; reason?: string;
+  createdAt: string; updatedAt: string; attempts: WorkOrchestrationAttempt[];
+}
+export interface WorkOrchestrationGate {
+  id: string; taskId: string; runId: string; title: string; status: 'open' | 'resolved';
+  decision?: 'allow' | 'deny'; decidedBy?: string; note?: string; createdAt: string; resolvedAt?: string;
+}
+export interface WorkOrchestrationMessage {
+  id: string; kind: 'status' | 'question' | 'answer' | 'worker_done' | 'escalation' | 'heartbeat';
+  from: 'worker' | 'coordinator' | 'system'; body: string; taskId?: string; dispatchId?: string;
+  payload?: Record<string, unknown>; createdAt: string;
+}
+export interface WorkWorkersView {
+  runId: string; tasks: WorkOrchestrationTask[]; gates: WorkOrchestrationGate[]; messages: WorkOrchestrationMessage[];
+}
+/** P1-2 GitHub 连接器：只暴露配置与计数，密钥状态只给布尔值。 */
+export interface WorkGithubConnectorStatus {
+  enabled: boolean; repos: Record<string, string>; labels: string[]; mention: string;
+  replyComments: boolean; secretConfigured: boolean; tokenConfigured: boolean;
+  deliveries: number; pendingReplies: number;
+  lastEvent?: { event: string; at: string; result: string; repo?: string; ticketId?: string };
+}
+export interface WorkGithubConnectorUpdate {
+  enabled?: boolean; repos?: Record<string, string>; labels?: string[]; mention?: string; replyComments?: boolean;
+}
+/** P1-2 Bot 身份：SOUL / MEMORY 按执行器保存，注入任务提示词前缀。 */
+export interface WorkBotProfile {
+  executorId: string; soul?: string; memory?: string; version: number; updatedAt?: string;
 }

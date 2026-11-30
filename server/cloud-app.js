@@ -132,7 +132,7 @@ export function createCloudApp(options = {}) {
   // 本机执行节点的上报体带任务快照，先于全局解析器挂载，避免被 128kb 截断。
   const nodeRouter = express.Router();
   app.use('/api/node', nodeRouter);
-  app.use(express.json({ limit: '128kb' }));
+  app.use(express.json({ limit: '128kb', verify: (req, _res, buffer) => { if (req.path === '/api/work/connectors/github/webhook') req.rawBody = Buffer.from(buffer); } }));
   if (enableWork) {
     registerNodeRoutes(nodeRouter, {
       resolveHub: userId => workspaceFor(userId).app.locals.nodeHub,
@@ -141,6 +141,9 @@ export function createCloudApp(options = {}) {
     });
   }
   if (enableWork) registerMobilePairingRoutes(app, mobileGateway, { desktopOwner: req => requireSession(req).user.id });
+  // GitHub webhook 来自外部服务，没有浏览器会话；云端目前没有账号级连接器路由，
+  // 在鉴权中间件之前给出明确状态，避免 GitHub 收到一个误导性的 401。
+  if (enableWork) app.post('/api/work/connectors/github/webhook', (_req, res) => res.status(503).json({ error: '云端暂不支持 GitHub 连接器，请在本地应用中配置', code: 'CONNECTOR_CLOUD_UNSUPPORTED' }));
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
   app.get('/api/runtime', (_req, res) => {
     // 注册关闭时客户端要能提前知道，否则登录页还会摆一个点了必然报错的「创建账号」。
@@ -324,12 +327,12 @@ export function createCloudApp(options = {}) {
   // 否则云端会把它拦成 404；未登记路径仍保持 404，避免把 /api/mobile 变成任意路由入口。
   const mobileWorkRoute = req => {
     const { method, path: route } = req;
-    if (method === 'GET' && ['/api/mobile/bootstrap', '/api/mobile/policy', '/api/mobile/events', '/api/mobile/notifications', '/api/mobile/models', '/api/mobile/conversations', '/api/mobile/approvals', '/api/mobile/capabilities'].includes(route)) return true;
+    if (method === 'GET' && ['/api/mobile/bootstrap', '/api/mobile/policy', '/api/mobile/events', '/api/mobile/notifications', '/api/mobile/models', '/api/mobile/conversations', '/api/mobile/approvals', '/api/mobile/capabilities', '/api/mobile/push/config'].includes(route)) return true;
     if (method === 'GET' && (/^\/api\/mobile\/conversations\/[^/]+$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+$/.test(route) || /^\/api\/mobile\/reports\/[^/]+\/text$/.test(route))) return true;
     // 工单产物列表、预览与签名下载；下载地址自带令牌，仍由路由自身校验。
     if (method === 'GET' && (/^\/api\/mobile\/tickets\/[^/]+\/files$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+\/file\/preview$/.test(route) || /^\/api\/mobile\/files\/[^/]+$/.test(route))) return true;
     if ((method === 'PATCH' || method === 'DELETE') && /^\/api\/mobile\/conversations\/[^/]+$/.test(route)) return true;
-    return method === 'POST' && (route === '/api/mobile/command' || route === '/api/mcp' || route === '/api/mobile/notifications/read-all' || route === '/api/mobile/conversations' || /^\/api\/mobile\/conversations\/[^/]+\/messages$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+\/file\/link$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+\/actions$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+\/permissions\/[^/]+$/.test(route) || /^\/api\/mobile\/notifications\/[^/]+\/read$/.test(route) || /^\/api\/mobile\/approvals\/[^/]+\/decision$/.test(route) || /^\/api\/mobile\/tools\/[^/]+\/state$/.test(route) || /^\/api\/mobile\/market\/[^/]+\/install$/.test(route));
+    return method === 'POST' && (route === '/api/mobile/command' || route === '/api/mcp' || route === '/api/mobile/notifications/read-all' || route === '/api/mobile/conversations' || route === '/api/mobile/push/subscribe' || route === '/api/mobile/push/unsubscribe' || /^\/api\/mobile\/conversations\/[^/]+\/messages$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+\/file\/link$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+\/actions$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+\/permissions\/[^/]+$/.test(route) || /^\/api\/mobile\/notifications\/[^/]+\/read$/.test(route) || /^\/api\/mobile\/approvals\/[^/]+\/decision$/.test(route) || /^\/api\/mobile\/tools\/[^/]+\/state$/.test(route) || /^\/api\/mobile\/market\/[^/]+\/install$/.test(route));
   };
   app.use((req, res, next) => {
     if (!req.path.toLowerCase().startsWith('/api/')) return next();

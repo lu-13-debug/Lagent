@@ -7,9 +7,13 @@ import { workEvents } from './effects.js';
 import { createRunEventLog, RUN_EVENT_LIMITS } from './run-events.js';
 import { createJsonlArchive } from './run-events-archive.js';
 import { createApprovalService } from './approvals.js';
+import { createAttentionService } from './attention.js';
+import { createOrchestrationService } from './orchestration.js';
+import { createGithubConnector } from './connectors/github.js';
 import { createThreadProjection } from './thread-projection.js';
 import { createCheckpointService } from './checkpoints.js';
 import { createWorktreeService } from './worktrees.js';
+import { createReviewService } from './reviews.js';
 import { createWorkflowService } from './workflows.js';
 import { createEvalService } from './evals.js';
 import { createToolRegistry } from './tool-registry.js';
@@ -20,7 +24,8 @@ import {
   AgentBundleBody, ToolRegistryBody, ThreadQuery, parseBody, parseQuery
 } from './schemas.js';
 import { mergeRuns, planToRun, taggedRun } from './run-projection.js';
-import { registerMobileWorkRoutes } from '../mobile-gateway.js';
+import { registerMobilePushRoutes, registerMobileWorkRoutes } from '../mobile-gateway.js';
+import { createWebPush } from './web-push.js';
 import { registerMcpRoutes } from './mcp.js';
 import { createMcpTokenService } from './mcp-tokens.js';
 import { createRoutineService, ROUTINE_KINDS } from './routines.js';
@@ -49,7 +54,7 @@ export function projectStateOf(workspace) {
   }
 }
 
-export function registerWork(app,store,executor,{isSessionValid,onConnect,mobileGateway,mobileOwnerId,onMobileEventConnect,planner,windowBridge,providerRegistry,workspace,brain,ownerId='local',allowFilesystemBrowser=false,mcpTokenIndex=null}={}) {
+export function registerWork(app,store,executor,{isSessionValid,onConnect,mobileGateway,mobileOwnerId,onMobileEventConnect,planner,windowBridge,providerRegistry,workspace,brain,ownerId='local',allowFilesystemBrowser=false,mcpTokenIndex=null,webPush:webPushImpl=null}={}) {
   // P0.1：开关打开后双写 run-event，并让 SSE 带上 id/after_seq。默认关闭，便于灰度与回滚。
   const runEventsOn=(process.env.LAGENT_RUN_EVENTS||'').trim()==='1';
   const positiveInt=(value,fallback)=>{const n=Number(value);return Number.isSafeInteger(n)&&n>0?n:fallback;};
@@ -72,6 +77,14 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   // 独立服务进程可以在 listen 之后调用它挂 WebSocket 事件流；SSE 保持原样。
   app.locals.attachWorkEventSocket=server=>attachWorkEventSocket(server,{events,log:runEvents,isSessionValid,ownerId});
   let imNotifier=null;
+  let attention=null;
+  let githubConnector=null;
+  // P1-3：Web Push 默认可用，但只有用户主动订阅后才发送；LAGENT_WEB_PUSH=0 整体关闭。
+  const webPush=webPushImpl||createWebPush(store,{
+    dataDir:typeof store.dbPath==='string'?path.dirname(store.dbPath):undefined,
+    log:message=>console.log(`[web-push] ${message}`)
+  });
+  app.locals.webPush=webPush;
   const publish=event=>{
     let recorded=null;
     if(runEvents){
@@ -83,7 +96,28 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     if(mobileGateway)mobileGateway.publish(mobileOwnerId,event,sseV2&&recorded?{seq:recorded.seq,eventType:recorded.type,threadId:recorded.threadId}:null);
     if(imNotifier&&(event.type==='ticket'||event.type==='usage-alert'))imNotifier.onEvent(event).catch(()=>{});
     if(approvals&&event.type==='run')syncRunApproval(event);
+    // P0-4：工单与审批事件折算成统一注意力状态；attention 事件不会再进入这里形成递归。
+    if(attention)attention.observe(event);
+    // P1-3：注意力通知同时投递到已订阅的 PWA；只带标题、正文与线程链接。
+    if(webPush.enabled&&event.type==='attention'&&event.payload?.notify&&event.payload?.notification){
+      const notification=event.payload.notification;
+      const ticketId=typeof event.payload.ticketId==='string'?event.payload.ticketId:'';
+      webPush.send(ownerId,{
+        title:notification.title,
+        body:notification.body,
+        threadId:typeof event.threadId==='string'?event.threadId:'',
+        url:ticketId?`/m?ticket=${encodeURIComponent(ticketId)}`:'/m?tab=inbox'
+      }).catch(error=>console.error('[web-push] 发送失败',error?.message||error));
+    }
+    // P1-2：连接器建的工单进入终态后回帖一次；只回摘要与线程链接。
+    if(githubConnector&&event.type==='ticket'){
+      const ticket=event.payload?.ticket||event.payload;
+      if(ticket?.id&&['completed','failed','blocked','cancelled'].includes(ticket.status)){
+        githubConnector.replyForTicket(ticket,{publicUrl:githubPublicUrl()}).catch(()=>{});
+      }
+    }
   };
+  const githubPublicUrl=()=>String(process.env.LAGENT_PUBLIC_URL||`http://127.0.0.1:${process.env.PORT||3001}`).replace(/\/+$/,'');
   // P0.2：审批中心与运行事件共用同一个 publish，审批事件会自动进 SSE 和手机补发。
   const approvalsOn=(process.env.LAGENT_APPROVALS||'').trim()==='1';
   let approvals=null;
@@ -114,6 +148,55 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     stopApprovals=approvals.startMaintenance();
     app.locals.approvals=approvals;
   }
+  // P0-4：注意力状态默认开启；LAGENT_ATTENTION=0 时相关接口返回 409，其余功能不受影响。
+  if((process.env.LAGENT_ATTENTION||'1').trim()!=='0'){
+    attention=createAttentionService(store,{
+      ownerId,
+      publish:event=>publish(event),
+      projectOf:ticket=>{
+        const chatId=typeof ticket?.projectChatId==='string'?ticket.projectChatId:'';
+        return chatId?engine.projectOfChat(chatId):'';
+      }
+    });
+    app.locals.attention=attention;
+  }
+  // P1-1：编排协议默认关闭；旁路记录 task/attempt/message/gate，不改变旧派发路径。
+  let orchestration=null;
+  let stopOrchestration=null;
+  if((process.env.LAGENT_ORCH_PROTOCOL||'').trim()==='1'){
+    orchestration=createOrchestrationService(store,{publish:event=>publish(event)});
+    stopOrchestration=orchestration.startMaintenance();
+    app.locals.orchestration=orchestration;
+  }
+  // P1-2：GitHub 连接器。默认未启用；密钥只从环境变量读取。
+  if((process.env.LAGENT_GITHUB_CONNECTOR||'1').trim()!=='0'){
+    githubConnector=createGithubConnector(store,{
+      env:process.env,
+      log:message=>console.log(`[github-connector] ${message}`),
+      enqueue:async input=>{
+        const project=engine.getProject(input.projectId);
+        let chat=engine.projectChats(project.id)[0];
+        if(!chat){
+          // 项目还没有可见对话：优先内置 Agent，其次按策略允许的执行器逐个尝试；
+          // 终端这类工具执行器不支持项目对话，不能盲目拿 allowedExecutors[0]。
+          let lastError=null;
+          for(const executorId of ['model',...(engine.policy().allowedExecutors||[])]){
+            try{ chat=engine.createProjectChat(project.id,{executorId,title:'GitHub'}).chat; break; }
+            catch(error){ lastError=error; }
+          }
+          if(!chat)throw Object.assign(new Error('该项目没有可用于 GitHub 工单的执行器，请先创建项目对话'),{status:409,code:'CONNECTOR_NO_EXECUTOR',cause:lastError});
+        }
+        return engine.command({
+          text:input.text,
+          projectId:project.id,
+          projectChatId:chat.id,
+          executorId:chat.executorId,
+          clientRequestId:input.deliveryId?`gh-${input.deliveryId}`:''
+        });
+      }
+    });
+    app.locals.githubConnector=githubConnector;
+  }
   /**
    * 审批决议的执行入口：先落决议，再执行副作用。
    * 副作用失败（执行器重启/任务已结束）时把审批改回 expired，不假装批准成功。
@@ -141,12 +224,37 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   const checkpoints = (process.env.LAGENT_CHECKPOINTS || '1') === '0' ? null : createCheckpointService(store, {
     dataDir: path.dirname(store.dbPath)
   });
-  // 隔离工作树默认关闭；开启后项目可在 worktree 模式下执行。
+  // 工作区默认开启；LAGENT_WORKTREE=0 可整体关闭并回退到直接执行。
   const worktrees = createWorktreeService(store, {
     dataDir: path.dirname(store.dbPath),
-    enabled: (process.env.LAGENT_WORKTREE || '').trim() === '1'
+    enabled: (process.env.LAGENT_WORKTREE || '1').trim() !== '0'
   });
   const engine=createWorkEngine(store,executor,publish,{planner,windowBridge,workspace,brain,runEvents,approvals,checkpoints,worktrees,outboxEnabled:process.env.LAGENT_WORK_OUTBOX==='1'});
+  // 评审发回 Agent：优先落到来源工单所在的项目对话；其次是会话本身。
+  const dispatchReview=async input=>{
+    let chatId='';
+    if(input.workspaceId){
+      try{
+        const row=worktrees.get(input.workspaceId);
+        const ticket=row.ticketId?store.get('ticket',row.ticketId):null;
+        const control=row.ticketId?store.get('work-control',row.ticketId):null;
+        chatId=control?.projectChatId||ticket?.projectChatId||'';
+      }catch{/* 工作区已释放：继续尝试会话。 */}
+    }
+    if(!chatId&&input.threadId&&engine.projectOfChat(input.threadId))chatId=input.threadId;
+    if(chatId){
+      const ticket=await engine.projectChatMessage(chatId,{text:input.prompt,...(input.executorId?{executorId:input.executorId}:{})});
+      return {ticketId:ticket?.id||'',conversationId:ticket?.conversationId||''};
+    }
+    if(input.threadId&&store.get('conversation',input.threadId)){
+      const result=await engine.conversationMessage(input.threadId,{text:input.prompt,...(input.executorId?{agentIds:[input.executorId]}:{})});
+      const ticket=Array.isArray(result?.tickets)?result.tickets[0]:result?.ticket;
+      return {ticketId:ticket?.id||'',conversationId:result?.conversation?.id||input.threadId};
+    }
+    throw Object.assign(new Error('找不到可派发的项目对话或会话；可在提示预览里手动复制发送'),{status:409,code:'NO_REVIEW_TARGET'});
+  };
+  const reviews=createReviewService(store,{worktrees,checkpoints,now:()=>new Date().toISOString()});
+  app.locals.reviews=reviews;
   // P4：工作流模板与评测快照。工作流执行复用 plan 的调度，不另起一套。
   const workflows = createWorkflowService(store, {
     startPlan: input => engine.plan(input),
@@ -168,10 +276,134 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   imNotifier=createImNotifier({store,engine,ownerId,env:process.env});
   enginesByWorkspace.set(typeof workspace==='string'?workspace:'', engine);
   fallbackEngine = engine;
-  app.get('/api/work/bootstrap',(_req,res)=>res.json(engine.bootstrap()));
+  app.get('/api/work/bootstrap',(_req,res)=>res.json({...engine.bootstrap(),...(attention?{attentionStates:attention.list({limit:200}),attentionSettings:attention.settings(),attentionUnread:attention.unread()}:{})}));
+  // 统一注意力状态：列表、已读与通知设置。状态由工单/审批事件推导，客户端只读与确认。
+  const apiError=(res,error,fallback)=>res.status(error?.status||500).json({error:error?.message||fallback,...(error?.code?{code:error.code}:{})});
+  const requireAttention=()=>{
+    if(!attention)throw Object.assign(new Error('注意力状态已关闭（LAGENT_ATTENTION=0）'),{status:409,code:'ATTENTION_DISABLED'});
+    return attention;
+  };
+  app.get('/api/work/attention',(req,res)=>{
+    try{
+      const service=requireAttention();
+      res.json({
+        states:service.list({state:typeof req.query?.state==='string'?req.query.state:'',unreadOnly:req.query?.unread==='1',limit:Number(req.query?.limit)||undefined}),
+        unread:service.unread(),
+        settings:service.settings()
+      });
+    }catch(error){apiError(res,error,'读取注意力状态失败');}
+  });
+  app.post('/api/work/attention/ack-all',(_req,res)=>{
+    try{res.json(requireAttention().ackAll());}
+    catch(error){apiError(res,error,'标记已读失败');}
+  });
+  app.post('/api/work/attention/:threadId/ack',(req,res)=>{
+    try{res.json({state:requireAttention().ack(req.params.threadId)});}
+    catch(error){apiError(res,error,'标记已读失败');}
+  });
+  app.put('/api/work/attention/settings',(req,res)=>{
+    try{res.json({settings:requireAttention().updateSettings(req.body)});}
+    catch(error){apiError(res,error,'保存通知设置失败');}
+  });
+  // P1-2 GitHub 连接器：配置、待回帖与 webhook。webhook 用 HMAC 验签，不依赖用户会话。
+  const requireGithub=()=>{
+    if(!githubConnector)throw Object.assign(new Error('GitHub 连接器已关闭（LAGENT_GITHUB_CONNECTOR=0）'),{status:503,code:'CONNECTOR_DISABLED'});
+    return githubConnector;
+  };
+  app.get('/api/work/connectors/github',(_req,res)=>{
+    try{res.json({connector:requireGithub().status()});}
+    catch(error){apiError(res,error,'读取连接器失败');}
+  });
+  app.put('/api/work/connectors/github',(req,res)=>{
+    try{res.json({connector:requireGithub().update(req.body)});}
+    catch(error){apiError(res,error,'保存连接器失败');}
+  });
+  app.post('/api/work/connectors/github/webhook',async(req,res)=>{
+    try{
+      const result=await requireGithub().handleWebhook({headers:req.headers,rawBody:req.rawBody,body:req.body});
+      res.status(result.status).json(result.body);
+    }catch(error){apiError(res,error,'处理 GitHub webhook 失败');}
+  });
+  // Bot 身份：SOUL / MEMORY 按执行器保存，派发时作为稳定前缀注入。
+  app.get('/api/work/agents/:id/profile',(req,res)=>{
+    try{res.json({profile:engine.getBotProfile(req.params.id)});}
+    catch(error){apiError(res,error,'读取 Agent 身份失败');}
+  });
+  app.put('/api/work/agents/:id/profile',(req,res)=>{
+    try{res.json({profile:engine.saveBotProfile(req.params.id,req.body)});}
+    catch(error){apiError(res,error,'保存 Agent 身份失败');}
+  });
+  // P1-1 编排协议：Run → Task → Dispatch → Message / Gate。默认关闭，关闭时明确返回 503。
+  const requireOrchestration=()=>{
+    if(!orchestration)throw Object.assign(new Error('编排协议已关闭（设置 LAGENT_ORCH_PROTOCOL=1 开启）'),{status:503,code:'ORCH_DISABLED'});
+    return orchestration;
+  };
+  app.get('/api/work/runs/:id/workers',(req,res)=>{
+    try{res.json(requireOrchestration().workers(req.params.id));}
+    catch(error){apiError(res,error,'读取 workers 失败');}
+  });
+  app.post('/api/work/runs/:id/tasks',(req,res)=>{
+    try{res.status(201).json({task:requireOrchestration().createTask({...req.body,runId:req.params.id})});}
+    catch(error){apiError(res,error,'创建任务失败');}
+  });
+  app.post('/api/work/tasks/:id/dispatch',(req,res)=>{
+    try{res.status(201).json({dispatch:requireOrchestration().dispatch(req.params.id,req.body)});}
+    catch(error){apiError(res,error,'派发任务失败');}
+  });
+  app.post('/api/work/tasks/:id/gates',(req,res)=>{
+    try{res.status(201).json({gate:requireOrchestration().createGate(req.params.id,req.body)});}
+    catch(error){apiError(res,error,'创建闸门失败');}
+  });
+  app.post('/api/work/gates/:id/resolve',(req,res)=>{
+    try{res.json({gate:requireOrchestration().resolveGate(req.params.id,req.body)});}
+    catch(error){apiError(res,error,'闸门决议失败');}
+  });
+  app.post('/api/work/dispatches/:id/messages',(req,res)=>{
+    try{res.json(requireOrchestration().workerMessage(req.params.id,req.body));}
+    catch(error){apiError(res,error,'发送 worker 消息失败');}
+  });
+  app.get('/api/work/dispatches/:id/messages',(req,res)=>{
+    try{res.json({messages:requireOrchestration().listMessages(req.params.id,Number(req.query?.limit)||undefined)});}
+    catch(error){apiError(res,error,'读取 worker 消息失败');}
+  });
+  app.post('/api/work/dispatches/:id/heartbeat',(req,res)=>{
+    try{res.json({dispatch:requireOrchestration().heartbeat(req.params.id)});}
+    catch(error){apiError(res,error,'更新心跳失败');}
+  });
+  app.post('/api/work/dispatches/:id/worker-done',(req,res)=>{
+    try{res.json(requireOrchestration().workerDone(req.params.id,req.body));}
+    catch(error){apiError(res,error,'结算 worker 失败');}
+  });
+  app.get('/api/work/nodes',(_req,res)=>res.json({
+    nodes:(app.locals.nodeHub?.listNodes?.()||[]).map(node=>({
+      nodeId:node.nodeId,
+      // 90 秒没有长轮询就算离线；与 node-hub 的 NODE_IDLE_MS 保持一致。
+      online:Date.now()-node.lastSeen<90_000,
+      lastSeen:node.lastSeen,
+      agents:node.agents,
+      detected:node.detected,
+      workspaces:node.workspaces
+    }))
+  }));
   app.get('/api/work/projects',(_req,res)=>res.json({projects:engine.listProjects()}));
   if(allowFilesystemBrowser)app.get('/api/work/files',(req,res)=>res.json(engine.listDirectory({path:req.query?.path})));
-  app.post('/api/work/projects',(req,res)=>{const result=engine.importProject(req.body);res.status(result.created?201:200).json(result);});
+  app.post('/api/work/projects',(req,res)=>{
+    const body=req.body&&typeof req.body==='object'&&!Array.isArray(req.body)?req.body:{};
+    // P1-4：项目可以属于第二台电脑。节点必须在线登记过，才允许导入或绑定它的目录。
+    if(typeof body.nodeId==='string'&&body.nodeId.trim())requireNode(body.nodeId);
+    const result=engine.importProject(body);res.status(result.created?201:200).json(result);
+  });
+  const requireNode=nodeId=>{
+    if(typeof nodeId!=='string'||!nodeId.trim())throw Object.assign(new Error('请选择要绑定或导入的电脑'),{status:400,code:'NODE_REQUIRED'});
+    const node=(app.locals.nodeHub?.listNodes?.()||[]).find(item=>item.nodeId===nodeId.trim());
+    if(!node)throw Object.assign(new Error('找不到这台电脑节点，请确认它已连接并完成配对'),{status:409,code:'NODE_NOT_FOUND'});
+    return node;
+  };
+  app.put('/api/work/projects/:id/remote',(req,res)=>{
+    requireNode(req.body?.nodeId);
+    res.json({project:engine.bindProjectNode(req.params.id,req.body||{})});
+  });
+  app.delete('/api/work/projects/:id/remote',(req,res)=>res.json({project:engine.unbindProjectNode(req.params.id)}));
   app.get('/api/work/projects/:id',(req,res)=>res.json({project:engine.getProject(req.params.id)}));
   // 项目文件：列表与搜索只读元数据；预览按格式返回文本/表格/幻灯片，原始文件走 file 接口。
   app.get('/api/work/projects/:id/files',(req,res)=>res.json(engine.projectFiles(req.params.id,req.query?.path)));
@@ -190,33 +422,132 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     res.sendFile(file.absolute);
   });
   app.delete('/api/work/projects/:id',(req,res)=>res.json(engine.deleteProject(req.params.id)));
-  // 隔离执行：项目级开关 + 工作树查询/提交/清理。未开启 LAGENT_WORKTREE=1 时写入会被拒绝。
+  // 隔离执行：项目级开关 + 工作区查询/提交/合并/清理。
+  const workspaceError=(res,error,fallback)=>{
+    res.status(error?.status||500).json({error:error?.message||fallback,...(error?.code?{code:error.code}:{})});
+  };
   app.post('/api/work/projects/:id/isolation',(req,res)=>{
     try{
       const body=parseBody(IsolateBody,req.body,'隔离模式');
-      if(!worktrees.enabled) throw Object.assign(new Error('隔离执行未启用（LAGENT_WORKTREE=1）'),{status:409,code:'WORKTREE_DISABLED'});
+      if(!worktrees.enabled) throw Object.assign(new Error('隔离执行已关闭（LAGENT_WORKTREE=0）'),{status:409,code:'WORKTREE_DISABLED'});
       res.json({project:engine.setProjectIsolation(req.params.id, body.mode)});
-    }catch(error){res.status(error?.status||500).json({error:error?.message||'设置隔离模式失败',...(error?.code?{code:error.code}:{})});}
+    }catch(error){workspaceError(res,error,'设置隔离模式失败');}
+  });
+  app.post('/api/work/projects/:id/worktree-shared',(req,res)=>{
+    try{res.json({project:engine.setProjectWorktreeShared(req.params.id,{shared:req.body?.shared})});}
+    catch(error){workspaceError(res,error,'保存共享目录失败');}
   });
   app.get('/api/work/projects/:id/worktrees',(req,res)=>{
     try{res.json({worktrees:worktrees.list({projectPath:engine.getProject(req.params.id).path,status:req.query?.status??'active'})});}
-    catch(error){res.status(error?.status||500).json({error:error?.message||'读取工作树失败'});}
+    catch(error){workspaceError(res,error,'读取工作区失败');}
   });
+  // 工作区（新接口）：旧 /worktrees 路径保留为别名，客户端逐步迁移。
+  app.get('/api/work/workspaces',(req,res)=>{
+    try{
+      const projectId=typeof req.query?.projectId==='string'?req.query.projectId.trim():'';
+      const projectPath=projectId?engine.getProject(projectId).path:'';
+      res.json({workspaces:worktrees.list({projectPath,status:req.query?.status??'active',threadId:req.query?.threadId||''})});
+    }catch(error){workspaceError(res,error,'读取工作区失败');}
+  });
+  app.post('/api/work/workspaces/prune',(req,res)=>{
+    try{res.json({removed:worktrees.prune({days:Number(req.body?.days)||undefined})});}
+    catch(error){workspaceError(res,error,'清理工作区失败');}
+  });
+  app.post('/api/work/workspaces',(req,res)=>{
+    try{
+      const body=req.body&&typeof req.body==='object'?req.body:{};
+      const project=engine.getProject(body.projectId);
+      const workspace=worktrees.prepare({
+        projectPath:project.path,
+        ticketId:body.ticketId,
+        threadId:body.threadId,
+        name:body.name,
+        startRef:body.startRef,
+        sharedDirs:project.worktreeShared||[]
+      });
+      if(!workspace) throw Object.assign(new Error('该目录不是可用的 git 仓库，无法创建工作区'),{status:409,code:'WORKSPACE_UNAVAILABLE'});
+      res.status(201).json({workspace});
+    }catch(error){workspaceError(res,error,'创建工作区失败');}
+  });
+  app.get('/api/work/workspaces/:id',(req,res)=>{
+    try{res.json({workspace:worktrees.status(req.params.id)});}
+    catch(error){workspaceError(res,error,'读取工作区失败');}
+  });
+  app.get('/api/work/workspaces/:id/diff',(req,res)=>{
+    try{res.json(worktrees.diff(req.params.id,{base:req.query?.base==='head'?'head':'start'}));}
+    catch(error){workspaceError(res,error,'读取工作区 diff 失败');}
+  });
+  app.post('/api/work/workspaces/:id/commit',(req,res)=>{
+    try{res.json({workspace:worktrees.commit(req.params.id,req.body?.message)});}
+    catch(error){workspaceError(res,error,'提交工作区失败');}
+  });
+  app.post('/api/work/workspaces/:id/merge',(req,res)=>{
+    try{
+      const body=req.body&&typeof req.body==='object'?req.body:{};
+      res.json({workspace:worktrees.merge(req.params.id,{
+        confirm:body.confirm===true,
+        strategy:body.strategy==='no-ff'?'no-ff':'squash',
+        message:body.message
+      })});
+    }catch(error){workspaceError(res,error,'合并工作区失败');}
+  });
+  app.delete('/api/work/workspaces/:id',(req,res)=>{
+    try{res.json(worktrees.release(req.params.id,{deleteBranch:req.query?.deleteBranch==='1'}));}
+    catch(error){workspaceError(res,error,'清理工作区失败');}
+  });
+  // 行级评审：批注锚定到 diff 行；一次发送生成一个工单。
+  app.get('/api/work/reviews/diff',(req,res)=>{
+    try{res.json(reviews.diffFor({threadId:req.query?.threadId||'',workspaceId:req.query?.workspaceId||''}));}
+    catch(error){workspaceError(res,error,'读取评审 diff 失败');}
+  });
+  app.get('/api/work/reviews/prompt',(req,res)=>{
+    try{res.json(reviews.preview({threadId:req.query?.threadId||'',workspaceId:req.query?.workspaceId||''}));}
+    catch(error){workspaceError(res,error,'生成评审提示失败');}
+  });
+  app.post('/api/work/reviews/send',async(req,res)=>{
+    try{
+      const body=req.body&&typeof req.body==='object'?req.body:{};
+      res.json(await reviews.send({...body,dispatch:dispatchReview}));
+    }catch(error){workspaceError(res,error,'发送批注失败');}
+  });
+  app.get('/api/work/reviews',(req,res)=>{
+    try{
+      res.json({reviews:reviews.list({
+        threadId:req.query?.threadId||'',
+        workspaceId:req.query?.workspaceId||'',
+        status:req.query?.status||'',
+        limit:Number(req.query?.limit)||undefined
+      })});
+    }catch(error){workspaceError(res,error,'读取批注失败');}
+  });
+  app.post('/api/work/reviews',(req,res)=>{
+    try{res.status(201).json({review:reviews.create(req.body||{})});}
+    catch(error){workspaceError(res,error,'创建批注失败');}
+  });
+  app.patch('/api/work/reviews/:id',(req,res)=>{
+    try{res.json({review:reviews.update(req.params.id,req.body||{})});}
+    catch(error){workspaceError(res,error,'更新批注失败');}
+  });
+  app.delete('/api/work/reviews/:id',(req,res)=>{
+    try{res.json(reviews.remove(req.params.id));}
+    catch(error){workspaceError(res,error,'删除批注失败');}
+  });
+  // 旧别名。
   app.get('/api/work/worktrees/:id',(req,res)=>{
     try{res.json({worktree:worktrees.status(req.params.id)});}
-    catch(error){res.status(error?.status||500).json({error:error?.message||'读取工作树失败'});}
+    catch(error){workspaceError(res,error,'读取工作区失败');}
   });
   app.post('/api/work/worktrees/:id/commit',(req,res)=>{
     try{res.json({worktree:worktrees.commit(req.params.id, req.body?.message)});}
-    catch(error){res.status(error?.status||500).json({error:error?.message||'提交工作树失败'});}
+    catch(error){workspaceError(res,error,'提交工作区失败');}
   });
   app.delete('/api/work/worktrees/:id',(req,res)=>{
     try{res.json(worktrees.release(req.params.id,{deleteBranch:req.query?.deleteBranch==='1'}));}
-    catch(error){res.status(error?.status||500).json({error:error?.message||'清理工作树失败'});}
+    catch(error){workspaceError(res,error,'清理工作区失败');}
   });
   app.post('/api/work/worktrees/prune',(req,res)=>{
     try{res.json({removed:worktrees.prune({days:Number(req.body?.days)||undefined})});}
-    catch(error){res.status(error?.status||500).json({error:error?.message||'清理工作树失败'});}
+    catch(error){workspaceError(res,error,'清理工作区失败');}
   });
   app.patch('/api/work/projects/:id',(req,res)=>res.json({project:engine.renameProject(req.params.id,req.body)}));
   app.get('/api/work/projects/:id/sessions',(req,res)=>res.json({sessions:engine.scanProjectSessions(req.params.id,req.query?.executor)}));
@@ -757,10 +1088,11 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     });
   }
   if(mobileGateway)registerMobileWorkRoutes(app,mobileGateway,{engine,executors:executor,ownerId:mobileOwnerId,onConnect:onMobileEventConnect,runEvents:sseV2?runEvents:null,approvals,decideApproval,toolRegistry});
+  if(mobileGateway)registerMobilePushRoutes(app,mobileGateway,{ownerId:mobileOwnerId,push:webPush});
   if(mobileGateway){
     const mcpTokens=createMcpTokenService({store,engine,onIssue:mcpTokenIndex?.onIssue,onRevoke:mcpTokenIndex?.onRevoke});
     registerMcpRoutes(app,{engine,gateway:mobileGateway,ownerId:mobileOwnerId,windowBridge,mcpTokens});
   }
   engine.recover();
-  return ()=>{live.close();stopRoutines();stopBackups();stopRunEvents?.();runEvents?.close();stopApprovals?.();approvals?.close();engine.close();events.close();enginesByWorkspace.delete(typeof workspace==='string'?workspace:'');};
+  return ()=>{live.close();stopRoutines();stopBackups();stopRunEvents?.();runEvents?.close();stopApprovals?.();approvals?.close();stopOrchestration?.();engine.close();events.close();enginesByWorkspace.delete(typeof workspace==='string'?workspace:'');};
 }

@@ -597,6 +597,8 @@ export function modelSystemPrompt({ maxSteps, write, permission = write ? 'works
     '',
     `可用工具：list_files{path?}、read_file{path,offset?,limit?}、read_office{path}、search_code{pattern,path?}${write ? '、write_file{path,content,append?}、replace_in_file{path,find,replace,all?}、move_path{from,to}、delete_path{path,recursive?,dryRun?}' : ''}、run_command{command,shell?}、project_changes{}${skills.length ? '、read_skill{name}' : ''}${mcpTools.length ? `；外部 MCP 工具：${mcpTools.join('、')}` : ''}。`,
     ...skillLines,
+    // 用户描述模糊时先选技能再动手，避免一上来就反问导致「初版迟迟出不来」。
+    ...(skills.length ? ['用户描述模糊、只说了「做好看一点」「弄个 PPT」「怎么弄」这类话时：先按任务类型从上面挑 1–2 个最接近的技能 read_skill，再动手；都不匹配就按通用最佳实践先做一版可看的初稿，不要停下来反复追问。'] : []),
     '接手一个已经有改动的项目时，先调 project_changes：它会告诉你谁在什么时候改了什么文件；然后按需 read_file 读那一段（offset/limit 都是行号，返回带行号，超长会提示下次从第几行接着读），或 run_command 跑 git diff 看差异，不要动辄把整个文件从头读一遍。',
     '注意：环境是 Windows。要跑 PowerShell 就写 run_command{command:"<脚本本体>",shell:"powershell"}，command 直接给脚本，不要自己再拼 powershell -Command 和引号。',
     '查文件内容一律用 search_code；不要用 Select-String / findstr / Get-Content 管道去搜（管道里带 ForEach-Object、脚本块会被当成写操作，卡在等用户确认上）。真要跑命令，先只用 git status / git diff / node --check 这类。',

@@ -16,7 +16,9 @@
 
 ## 执行目录
 
-默认是 `~/Lagent Workspace`（Windows 上是 `C:\Users\<你>\Lagent Workspace`），首次启动自动创建。如果任务的 `workspace` 在本机存在，就用那个目录。
+默认是 `~/Lagent Workspace`（Windows 上是 `C:\Users\<你>\Lagent Workspace`），首次启动自动创建。节点在注册时把这台电脑允许的目录一并发给服务器（默认工作目录 + `LAGENT_NODE_WORKSPACES`），只有声明过的目录及其子目录会接单，其它路径返回 `403 NODE_WORKSPACE_NOT_MAPPED`。
+
+第二台电脑的接入、配对码、项目路径映射与离线宽限见 `docs/second-computer.md`。
 
 ## 安全边界
 
@@ -40,4 +42,4 @@
 
 - 只桥接命令行 Agent；ACP 类执行器（`dsh-acp`、`claude-acp`）和 WorkBuddy 桌面自动化还没接。
 - 同一账号连多台电脑时，第二台的同名 Agent 会以 `node-<短id>-claude-code` 的形式出现，界面上按同一品牌显示，但选择时要看清是哪台。
-- 项目对话里的文件改动落在节点的默认工作目录，不是云端项目记录里的路径。
+- 节点声明的是目录白名单；未声明的目录不会被读取或执行。绑定到节点的项目会把 `executorInput.workspace` 换成那台电脑上的 `nodePath`。

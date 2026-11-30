@@ -76,6 +76,41 @@ test('P1 路由：IM 渠道、团队房间与实时观察', async t => {
   assert.deepEqual(await invoke(f.app, '/api/work/live/:id/stop', { method: 'POST', params: { id: live.session.id } }), { ok: true, id: live.session.id });
 });
 
+test('P1-4 路由：节点清单、远程项目导入与绑定校验', async t => {
+  const f = fixture(t);
+  const node = {
+    nodeId: 'pc-route-1', lastSeen: Date.now(),
+    agents: [{ id: 'claude-code', name: 'Claude Code', kind: 'cli', capabilities: [] }],
+    detected: [], features: ['files'], workspaces: ['d:/work']
+  };
+  f.app.locals.nodeHub = { listNodes: () => [node] };
+
+  const listed = await invoke(f.app, '/api/work/nodes');
+  assert.equal(listed.nodes.length, 1);
+  assert.equal(listed.nodes[0].nodeId, 'pc-route-1');
+  assert.equal(listed.nodes[0].online, true);
+  assert.deepEqual(listed.nodes[0].workspaces, ['d:/work']);
+
+  const imported = (await invoke(f.app, '/api/work/projects', { method: 'POST', body: { nodeId: 'pc-route-1', path: 'D:\\work\\remote', name: '远程项目' } })).project;
+  assert.equal(imported.nodeId, 'pc-route-1');
+  assert.equal(imported.nodePath, 'D:/work/remote');
+  assert.equal(imported.remote, true);
+
+  const local = (await invoke(f.app, '/api/work/projects', { method: 'POST', body: { path: f.projectDir, name: '本机项目' } })).project;
+  const bound = (await invoke(f.app, '/api/work/projects/:id/remote', { method: 'PUT', params: { id: local.id }, body: { nodeId: 'pc-route-1', path: 'D:\\work\\mirror' } })).project;
+  assert.equal(bound.nodePath, 'D:/work/mirror');
+  assert.equal(bound.path, local.path, '本机路径不被远程路径覆盖');
+
+  await assert.rejects(
+    () => invoke(f.app, '/api/work/projects', { method: 'POST', body: { nodeId: 'missing-node', path: 'D:\\work\\x' } }),
+    /找不到这台电脑节点/
+  );
+  await assert.rejects(
+    () => invoke(f.app, '/api/work/projects/:id/remote', { method: 'PUT', params: { id: local.id }, body: { nodeId: 'missing-node', path: 'D:\\work\\x' } }),
+    /找不到这台电脑节点/
+  );
+});
+
 test('P1 路由：Library 预览、应用与回滚', async t => {
   const f = fixture(t);
   const project = (await invoke(f.app, '/api/work/projects', { method: 'POST', body: { path: f.projectDir, name: 'Library 项目' } })).project;

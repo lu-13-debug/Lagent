@@ -103,4 +103,30 @@ async function saveCloudConnection(file, value, fetchImpl = fetch) {
   await rename(temporary, file);
   return serverUrl;
 }
-module.exports = { desktopPaths, allowedNavigation, isPdfViewerUrl, safeExternalUrl, normalizeServerUrl, buildSupportDiagnostic, resolveServerUrl, loadServerUrl, isConnectionSender, probeCloudServer, saveCloudConnection, isLocalServerUrl, probeLocalServer, saveLocalConnection };
+/** lagent://thread/<id>、lagent://ticket/<id>、lagent://inbox；其他一律拒绝。 */
+function parseDeepLink(value) {
+  if (typeof value !== 'string' || !value || value.length > 500) return null;
+  let url;
+  try { url = new URL(value); } catch { return null; }
+  if (url.protocol !== 'lagent:') return null;
+  const host = url.hostname.toLowerCase();
+  const raw = url.pathname.split('/').filter(Boolean)[0];
+  let id = '';
+  if (raw) { try { id = decodeURIComponent(raw); } catch { return null; } }
+  if (host === 'inbox') return { type: 'inbox' };
+  if (['thread', 'ticket', 'conv'].includes(host) && id && id.length <= 200) return { type: 'thread', id };
+  return null;
+}
+
+/** 通知只带标题、正文与线程 id，长度受限，控制字符被压平。 */
+function normalizeNotificationPayload(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const clean = (text, max) => typeof text === 'string' ? text.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max) : '';
+  const title = clean(value.title, 120) || 'Lagent';
+  const body = clean(value.body, 200);
+  if (!body) return null;
+  const threadId = clean(value.threadId, 200);
+  return { title, body, ...(threadId ? { threadId } : {}) };
+}
+
+module.exports = { desktopPaths, allowedNavigation, isPdfViewerUrl, safeExternalUrl, normalizeServerUrl, buildSupportDiagnostic, resolveServerUrl, loadServerUrl, isConnectionSender, probeCloudServer, saveCloudConnection, isLocalServerUrl, probeLocalServer, saveLocalConnection, parseDeepLink, normalizeNotificationPayload };

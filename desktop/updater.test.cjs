@@ -38,25 +38,55 @@ test('download digest mismatch cannot reveal', async () => {
   try { await updater.check(); await assert.rejects(updater.download()); await assert.rejects(updater.reveal()); assert.equal(launched,0); }
   finally { await fs.rm(dir, {recursive:true, force:true}); }
 });
-test('update flow requires explicit reveal and warns about active tasks', async () => {
-  const { runUpdate } = require('./update-ui.cjs');
-  const choices = [0, 1]; const dialogs = []; let installs = 0;
-  await runUpdate({ updater: { check: async () => ({version:'1.2.0'}), download: async () => {}, reveal: async () => { installs++; } }, show: async options => { dialogs.push(options); return {response: choices.shift()}; }, open: async () => {} });
-  assert.equal(installs, 0);
-  assert.match(dialogs[1].detail, /任务|会话/);
-  choices.push(0, 0);
-  await runUpdate({ updater: { check: async () => ({version:'1.2.0'}), download: async () => {}, reveal: async () => { installs++; } }, show: async () => ({response: choices.shift()}), open: async () => {} });
-  assert.equal(installs, 1);
+test('installer only starts after a second SHA256 check', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lagent-update-test-'));
+  let spawned = 0;
+  const fetch = async url => url.includes('api.github.com') ? response(JSON.stringify(release())) : response(bytes);
+  const updater = createUpdater({ fetch, userData: dir, currentVersion: '1.1.0', showFile: () => {}, spawnInstaller: async file => { spawned += 1; assert.equal(path.basename(file), 'Lagent-Setup-1.2.0-x64.exe'); } });
+  try {
+    await updater.check(); await updater.download();
+    await updater.install();
+    assert.equal(spawned, 1);
+    await fs.writeFile(updater.verifiedPath(), 'tampered');
+    await assert.rejects(updater.install());
+    assert.equal(spawned, 1);
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
-test('failed update offers only fixed manual release page', async () => {
+test('update flow offers one-click install without uninstalling', async () => {
+  const { runUpdate } = require('./update-ui.cjs');
+  const choices = [0, 0]; const dialogs = []; let installs = 0; let quits = 0;
+  await runUpdate({ updater: { check: async () => ({ version: '1.2.0' }), download: async () => {}, install: async () => { installs += 1; } }, show: async options => { dialogs.push(options); return { response: choices.shift() }; }, open: async () => {}, quit: () => { quits += 1; } });
+  assert.equal(installs, 1);
+  assert.equal(quits, 1);
+  assert.match(dialogs[1].detail, /不需要先卸载/);
+  assert.match(dialogs[1].detail, /任务|会话/);
+});
+test('later or reveal never starts the installer', async () => {
+  const { runUpdate } = require('./update-ui.cjs');
+  for (const second of [2, 1]) {
+    let installs = 0; let reveals = 0; let quits = 0; const choices = [0, second];
+    await runUpdate({ updater: { check: async () => ({ version: '1.2.0' }), download: async () => {}, install: async () => { installs += 1; }, reveal: async () => { reveals += 1; } }, show: async () => ({ response: choices.shift() }), open: async () => {}, quit: () => { quits += 1; } });
+    assert.equal(installs, 0); assert.equal(quits, 0);
+    assert.equal(reveals, second === 1 ? 1 : 0);
+  }
+});
+test('auto check stays silent when current or offline', async () => {
+  const { runUpdate } = require('./update-ui.cjs');
+  for (const check of [async () => null, async () => { throw new Error('offline'); }]) {
+    let dialogs = 0;
+    await runUpdate({ auto: true, updater: { check }, show: async () => { dialogs += 1; return { response: 1 }; }, open: async () => {} });
+    assert.equal(dialogs, 0);
+  }
+});
+test('failed manual update offers only fixed release page', async () => {
   const { runUpdate } = require('./update-ui.cjs'); let opened;
-  await runUpdate({ updater: { check: async () => { throw new Error('offline'); } }, show: async () => ({response:0}), open: async url => {opened = url;} });
+  await runUpdate({ updater: { check: async () => { throw new Error('offline'); } }, show: async () => ({ response: 0 }), open: async url => { opened = url; } });
   assert.equal(opened, 'https://github.com/lu-13-debug/Lagent/releases/latest');
 });
-test('reports check and download progress to the native menu', async () => {
+test('reports check, download and install progress to the native menu', async () => {
   const { runUpdate } = require('./update-ui.cjs'); const statuses = [];
-  await runUpdate({ updater: { check: async () => ({version:'1.2.0'}), download: async () => {}, reveal: async () => {} }, show: async () => ({response:0}), open: async () => {}, status: value => statuses.push(value) });
-  assert.deepEqual(statuses, ['正在检查更新…', '正在下载更新…', '检查更新…']);
+  await runUpdate({ updater: { check: async () => ({ version: '1.2.0' }), download: async () => {}, install: async () => {} }, show: async () => ({ response: 0 }), open: async () => {}, quit: () => {}, status: value => statuses.push(value) });
+  assert.deepEqual(statuses, ['正在检查更新…', '正在下载更新…', '正在启动安装…', '检查更新…']);
 });
 test('times out stalled network and rejects overlapping operations', async () => {
   await assert.rejects(requestBounded('https://api.github.com/repos/lu-13-debug/Lagent/releases/latest', { fetch: () => new Promise(() => {}), limit:100, timeout:15, kind:'api' }), /超时/);
@@ -76,7 +106,7 @@ test('late network response after timeout cannot write download chunks', async (
 });
 test('real updater keeps verified download after later and asks again without redownloading', async () => {
   const { runUpdate } = require('./update-ui.cjs'); const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lagent-later-'));
-  let requests = 0, launches = 0; const messages = [], choices = [0, 1, 0];
+  let requests = 0, launches = 0; const messages = [], choices = [0, 2, 1];
   const updater = createUpdater({userData:dir, currentVersion:'1.1.0', showFile: () => { launches++; }, fetch: async url => { requests++; return url.includes('api.github.com') ? response(JSON.stringify(release())) : response(bytes); }});
   try {
     await runUpdate({updater, show: async opts => { messages.push(opts); return {response:choices.shift()}; }, open: async () => {}});
@@ -101,7 +131,7 @@ test('invalidated downloads can be checked and downloaded again after missing, n
   for (const fault of ['missing', 'directory', 'unreadable']) {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lagent-invalid-')); let requests = 0, launches = 0;
     const updater = createUpdater({userData:dir, currentVersion:'1.1.0', showFile: () => { launches++; }, fetch: async url => { requests++; return url.includes('api.github.com') ? response(JSON.stringify(release())) : response(bytes); }});
-    const choices = [0, 1]; const show = async () => ({response:choices.shift()}); const open = async () => {};
+    const choices = [0, 2]; const show = async () => ({response:choices.shift()}); const open = async () => {};
     let originalOpen;
     try {
       await runUpdate({updater, show, open}); const file = updater.verifiedPath();
@@ -111,7 +141,7 @@ test('invalidated downloads can be checked and downloaded again after missing, n
       choices.push(0, 1); await runUpdate({updater, show, open});
       if (originalOpen) { fs.open = originalOpen; originalOpen = null; }
       assert.equal(updater.ready(), null, fault); assert.equal(launches, 0, fault);
-      choices.push(0, 1); await runUpdate({updater, show, open});
+      choices.push(0, 2); await runUpdate({updater, show, open});
       assert.equal(requests, 4, fault); assert.ok(updater.ready(), fault);
       if (fault === 'directory') assert.equal(await fs.readFile(path.join(file, 'unknown.txt'), 'utf8'), 'keep');
     } finally { if (originalOpen) fs.open = originalOpen; await fs.rm(dir, {recursive:true, force:true}); }
@@ -119,15 +149,16 @@ test('invalidated downloads can be checked and downloaded again after missing, n
 });
 test('manual update only reveals internally verified file after explicit user choice', async () => {
   const { runUpdate } = require('./update-ui.cjs'); const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lagent-manual-'));
-  const shown = []; const dialogs = []; const choices = [0, 1, 0];
-  const updater = createUpdater({userData:dir, currentVersion:'1.1.0', showFile: file => { shown.push(file); }, fetch: async url => url.includes('api.github.com') ? response(JSON.stringify(release())) : response(bytes)});
+  const shown = []; const dialogs = []; const choices = [0, 2, 1]; let installs = 0;
+  const updater = createUpdater({userData:dir, currentVersion:'1.1.0', showFile: file => { shown.push(file); }, spawnInstaller: async () => { installs += 1; }, fetch: async url => url.includes('api.github.com') ? response(JSON.stringify(release())) : response(bytes)});
   const show = async opts => { dialogs.push(opts); return {response:choices.shift()}; };
   try {
     await runUpdate({updater, show, open: async () => {}}); assert.deepEqual(shown, []);
+    assert.equal(installs, 0);
     await runUpdate({updater, show, open: async () => {}});
     assert.deepEqual(shown, [updater.verifiedPath()]);
-    assert.match(dialogs[1].detail, /同一账号/); assert.match(dialogs[1].detail, /未签名/);
-    assert.equal(typeof updater.install, 'undefined');
+    assert.match(dialogs[1].detail, /不需要先卸载/); assert.match(dialogs[1].detail, /未签名/);
+    assert.equal(installs, 0);
   } finally { await fs.rm(dir, {recursive:true, force:true}); }
 });
 test('manual reveal ignores caller supplied paths and preserves saved copies during cleanup', async () => {

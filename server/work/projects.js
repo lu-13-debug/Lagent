@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { workError } from './domain.js';
 import { PERMISSIONS } from './policy.js';
+import { safeRelativePath } from './checkpoints.js';
 
 export const PROJECT_LIMITS = Object.freeze({
   maxProjects: 100,
@@ -318,6 +319,8 @@ export function projectService(db, { environment = process.env, home = os.homedi
 
   function importProject(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw workError('项目参数必须为对象', 400);
+    // 第二台电脑上的项目：服务器看不到那个目录，只保存 nodeId + 该电脑上的绝对路径。
+    if (typeof input.nodeId === 'string' && input.nodeId.trim()) return importRemoteProject(input);
     const real = validatePath(input.path);
     const existing = listProjects().find(project => samePath(project.path, real));
     if (existing) return { project: existing, created: false };
@@ -326,17 +329,85 @@ export function projectService(db, { environment = process.env, home = os.homedi
     try { entryCount = readdirSync(real, { withFileTypes: true }).length; } catch { /* ignore */ }
     const requested = typeof input.name === 'string' ? cleanTitle(input.name) : '';
     const stamp = now();
+    // 新导入的 git 仓库默认走隔离执行：并行任务互不踩文件；用户可逐项目关闭。
+    const defaultIsolation = String(environment.LAGENT_WORKTREE ?? '1').trim() !== '0' && isGitRepo(real);
     const project = {
       id: randomUUID(),
       name: requested || path.basename(real) || real,
       path: real,
       gitBranch: gitBranchOf(real),
       entryCount,
+      ...(defaultIsolation ? { isolation: 'worktree' } : {}),
       createdAt: stamp,
       updatedAt: stamp
     };
     db.put('project', project);
     return { project, created: true };
+  }
+
+  // 远程项目的路径来自另一台电脑，不在服务器上校验存在性；只挡明显非法的输入。
+  function validateRemotePath(value) {
+    if (typeof value !== 'string') throw workError('远程项目路径必须是字符串', 400);
+    const raw = value.trim();
+    if (!raw || raw.includes('\0')) throw workError('远程项目路径不能为空', 400);
+    if (raw.length > 500) throw workError('远程项目路径过长', 400);
+    if (!path.posix.isAbsolute(raw) && !path.win32.isAbsolute(raw)) throw workError('请填写第二台电脑上的绝对路径', 400);
+    return raw.replaceAll('\\', '/').replace(/\/+$/, '');
+  }
+
+  const validateLooseRemote = value => value.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
+  const sameRemote = (left, right) => typeof left === 'string' && typeof right === 'string'
+    && validateLooseRemote(left) === validateLooseRemote(right);
+
+  function importRemoteProject(input) {
+    const nodeId = input.nodeId.trim();
+    if (nodeId.length > 100) throw workError('节点 id 无效', 400);
+    const nodePath = validateRemotePath(input.path ?? input.nodePath);
+    const existing = listProjects().find(project => project.nodeId === nodeId
+      && sameRemote(project.nodePath || project.path, nodePath));
+    if (existing) return { project: existing, created: false };
+    if (listProjects().length >= PROJECT_LIMITS.maxProjects) throw workError(`最多导入 ${PROJECT_LIMITS.maxProjects} 个项目`, 400);
+    const requested = typeof input.name === 'string' ? cleanTitle(input.name) : '';
+    const stamp = now();
+    const project = {
+      id: randomUUID(),
+      name: requested || nodePath.split('/').filter(Boolean).pop() || nodePath,
+      // 界面、简报和远程派发都统一读 path；nodePath 明确表示「这台电脑上的目录」。
+      path: nodePath,
+      nodePath,
+      nodeId,
+      remote: true,
+      gitBranch: '',
+      entryCount: 0,
+      createdAt: stamp,
+      updatedAt: stamp
+    };
+    db.put('project', project);
+    return { project, created: true };
+  }
+
+  // 把已有项目绑定到第二台电脑上的同名/对应目录；绑定后派发给该节点的执行器会使用 nodePath。
+  function bindProjectNode(id, input = {}) {
+    const project = getProject(id);
+    const nodeId = typeof input?.nodeId === 'string' ? input.nodeId.trim() : '';
+    if (!nodeId) throw workError('请选择要绑定的电脑', 400);
+    if (nodeId.length > 100) throw workError('节点 id 无效', 400);
+    const nodePath = validateRemotePath(input.path ?? input.nodePath ?? project.path);
+    const next = { ...project, nodeId, nodePath, updatedAt: now() };
+    if (project.remote) next.path = nodePath;
+    db.put('project', next);
+    return next;
+  }
+
+  // 解除绑定只对「本机项目 + 远程副本」有意义；纯远程项目删掉绑定就没有可用的路径了。
+  function unbindProjectNode(id) {
+    const project = getProject(id);
+    if (project.remote) throw workError('远程导入的项目不能解除绑定，请直接删除后从对应电脑重新导入', 409);
+    const next = { ...project, updatedAt: now() };
+    delete next.nodeId;
+    delete next.nodePath;
+    db.put('project', next);
+    return next;
   }
 
   function createChat(projectId, input = {}) {
@@ -513,11 +584,24 @@ export function projectService(db, { environment = process.env, home = os.homedi
   // 只允许 git 仓库开启，避免非 git 项目开了之后回退成直接执行还不自知。
   function setIsolation(id, mode) {
     const project = getProject(id);
+    if (project.remote) throw workError('远程项目的隔离执行请在对应电脑上配置', 409);
     const value = mode === 'worktree' ? 'worktree' : mode === 'direct' || !mode ? 'direct' : '';
     if (!value) throw workError('隔离模式只能是 direct 或 worktree', 400);
     if (value === 'worktree' && !isGitRepo(project.path)) throw workError('只有 git 仓库才能开启隔离执行', 400);
     const next = { ...project, isolation: value, updatedAt: now() };
     if (value === 'direct') delete next.isolation;
+    db.put('project', next);
+    return next;
+  }
+
+  // 工作区共享目录：node_modules/.cache 这类目录不复制，在工作区里链接回主目录。
+  function setWorktreeShared(id, input = {}) {
+    const project = getProject(id);
+    const raw = Array.isArray(input.shared) ? input.shared : [];
+    const shared = [...new Set(raw.map(value => safeRelativePath(value)).filter(Boolean))].slice(0, 8);
+    const next = { ...project, updatedAt: now() };
+    if (shared.length) next.worktreeShared = shared;
+    else delete next.worktreeShared;
     db.put('project', next);
     return next;
   }
@@ -782,6 +866,8 @@ export function projectService(db, { environment = process.env, home = os.homedi
     listProjects: () => listProjects().map(projectSummary),
     getProject: id => projectSummary(getProject(id)),
     importProject,
+    bindProjectNode,
+    unbindProjectNode,
     deleteProject,
     updateProject,
     renameProject,
@@ -793,6 +879,7 @@ export function projectService(db, { environment = process.env, home = os.homedi
     setChatPermission,
     setChatCollaborators,
     setIsolation,
+    setWorktreeShared,
     adoptTitle,
     touchChat,
     scanSessions,

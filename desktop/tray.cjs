@@ -11,13 +11,16 @@ function validateSummaries(value) {
   }
   return result;
 }
-function createTrayController({ create, buildMenu, show, newAnalysis, quit, save, initialCloseToTray = false }) {
-  let tray = null, closeToTray = initialCloseToTray, summaries = [], state = 'unsupported';
+function createTrayController({ create, buildMenu, show, newAnalysis, attention, quit, save, initialCloseToTray = false }) {
+  let tray = null, closeToTray = initialCloseToTray, summaries = [], state = 'unsupported', unread = 0;
   function refresh() {
     if (!tray) return;
     const items = summaries.map(item => ({ label: `${item.status === 'running' ? '运行中' : '待确认'}：${item.title.replace(/[\r\n\t]/g, ' ')}`, enabled: false }));
     const label = state === 'login' ? '请先登录工作台' : state === 'ready' ? '暂无运行或待确认任务' : '当前服务版本不支持托盘任务，请更新服务';
-    tray.setContextMenu(buildMenu([{ label: '显示窗口', click: show }, { label: '新建分析', enabled: state === 'ready', click: () => { if (state === 'ready') newAnalysis?.(); } }, { type: 'separator' }, ...(state === 'ready' && items.length ? items : [{ label, enabled: false }]), { type: 'separator' }, { label: '关闭窗口时最小化到托盘', type: 'checkbox', checked: closeToTray, click: item => { try { save(item.checked); closeToTray = item.checked; } catch {} safeRefresh(); } }, { label: '退出 Lagent', click: quit }]));
+    // 「需要你」放在最前面，点一下回到收件箱；计数只用于提示，不影响状态。
+    const badge = state === 'ready' && unread > 0 ? [{ label: `需要你（${unread}）`, click: () => attention?.() }] : [];
+    tray.setToolTip(unread > 0 ? `Lagent · ${unread} 个需要你` : 'Lagent');
+    tray.setContextMenu(buildMenu([{ label: '显示窗口', click: show }, { label: '新建分析', enabled: state === 'ready', click: () => { if (state === 'ready') newAnalysis?.(); } }, ...badge, { type: 'separator' }, ...(state === 'ready' && items.length ? items : [{ label, enabled: false }]), { type: 'separator' }, { label: '关闭窗口时最小化到托盘', type: 'checkbox', checked: closeToTray, click: item => { try { save(item.checked); closeToTray = item.checked; } catch {} safeRefresh(); } }, { label: '退出 Lagent', click: quit }]));
   }
   function failed() {
     try { tray?.destroy(); } catch {} tray = null;
@@ -27,10 +30,11 @@ function createTrayController({ create, buildMenu, show, newAnalysis, quit, save
   return {
     start() { try { tray = create(); tray.setToolTip('Lagent'); tray.on('click', show); refresh(); return true; } catch { failed(); return false; } },
     update(value) { if (state !== 'ready') return; summaries = value; safeRefresh(); },
-    setState(value) { state = value; if (value !== 'ready') summaries = []; safeRefresh(); },
-    clear() { summaries = []; state = 'unsupported'; safeRefresh(); },
+    setAttention(value) { unread = Number.isSafeInteger(value) ? Math.max(0, Math.min(999, value)) : 0; safeRefresh(); },
+    setState(value) { state = value; if (value !== 'ready') { summaries = []; unread = 0; } safeRefresh(); },
+    clear() { summaries = []; unread = 0; state = 'unsupported'; safeRefresh(); },
     shouldHide() { return Boolean(tray && closeToTray); },
-    destroy() { try { tray?.destroy(); } catch {} tray = null; summaries = []; },
+    destroy() { try { tray?.destroy(); } catch {} tray = null; summaries = []; unread = 0; },
   };
 }
 module.exports = { trustedSender, validateSummaries, createTrayController };

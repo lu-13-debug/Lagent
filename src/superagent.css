@@ -8332,3 +8332,80 @@ label.sa-team-toggle { cursor: pointer; }
   font-size: 12.5px;
   color: var(--sa-text-2);
 }
+
+/* 对话头部的工作区徽标：只在隔离执行时出现，点开跳到项目页看 diff。 */
+.sa-workspace-chip {
+  padding: 1px 8px; border: 1px solid var(--sa-line, #e5e5ea); border-radius: 999px;
+  background: var(--sa-fill, #f2f2f7); color: var(--sa-text-2, #515154);
+  font-size: 11.5px; font-family: var(--sa-font-mono, ui-monospace, monospace); cursor: pointer;
+}
+.sa-workspace-chip:hover { color: var(--sa-text, #1d1d1f); border-color: var(--sa-text-3, #8e8e93); }
+
+.sa-review-block { display: grid; gap: 8px; margin-bottom: 18px; }
+.sa-review-block-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+.sa-review-block-head strong { font-size: 13px; }
+.sa-review-block-head span { color: var(--sa-text-3, #667085); font-size: 12px; }
+
+/* P0-4 注意力状态与通知设置 */
+.sa-attention-states { display: grid; gap: 4px; margin-bottom: 12px; }
+.sa-attention-states-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px; color: var(--sa-text-3, #667085); font-size: 12px; }
+.sa-attention-state { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto auto 6px; align-items: center; gap: 8px; width: 100%; padding: 7px 9px; border: 1px solid transparent; border-radius: var(--sa-r-sm); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.sa-attention-state:hover { border-color: var(--sa-line); background: var(--sa-surface); }
+.sa-attention-state-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--sa-text-3, #8e8e93); }
+.sa-attention-state-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.sa-attention-state-label { color: var(--sa-text-3, #667085); font-size: 12px; }
+.sa-attention-state time { color: var(--sa-text-3, #667085); font-size: 12px; font-variant-numeric: tabular-nums; }
+.sa-attention-state-unread { width: 5px; height: 5px; border-radius: 50%; background: var(--sa-warning, #c07a1a); }
+.sa-state-needs_you .sa-attention-state-dot { background: var(--sa-warning, #c07a1a); }
+.sa-state-done .sa-attention-state-dot { background: var(--sa-success, #2e7d4f); }
+.sa-state-failed .sa-attention-state-dot { background: var(--sa-danger, #b42318); }
+.sa-attention-settings { margin-top: 14px; padding: 10px 12px; border: 1px solid var(--sa-line); border-radius: var(--sa-r-md); background: var(--sa-surface); font-size: 12px; }
+.sa-attention-settings summary { cursor: pointer; color: var(--sa-text-2); }
+.sa-attention-settings > * + * { margin-top: 8px; }
+.sa-attention-check { display: inline-flex; align-items: center; gap: 6px; margin-right: 12px; color: var(--sa-text-2); cursor: pointer; }
+.sa-attention-checks { display: flex; flex-wrap: wrap; gap: 4px 0; }
+.sa-attention-quiet { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--sa-text-2); }
+.sa-attention-quiet input[type="time"] { width: 92px; padding: 2px 4px; border: 1px solid var(--sa-line); border-radius: var(--sa-r-sm); background: var(--sa-bg); color: var(--sa-text); font: inherit; }
+.sa-attention-projects { display: flex; flex-wrap: wrap; gap: 2px 0; padding-top: 6px; border-top: 1px dashed var(--sa-line); }
+.sa-attention-projects > span { width: 100%; color: var(--sa-text-3, #667085); font-size: 12px; }
+.sa-attention-hint { margin: 0; color: var(--sa-text-3, #667085); font-size: 12px; line-height: 1.5; }
+
+/* P1-1 运行页：执行尝试、待回答与闸门 */
+.sa-run-workers { display: grid; gap: 8px; margin: 12px 0; }
+.sa-run-workers > h3 { margin: 0; font-size: 13px; color: var(--sa-text-2); }
+.sa-run-worker { padding: 10px 12px; border: 1px solid var(--sa-line); border-radius: var(--sa-r-md); background: var(--sa-surface); }
+.sa-run-worker > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sa-run-worker-meta { color: var(--sa-text-3, #667085); font-size: 12px; }
+.sa-run-attempt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 8px; margin-top: 8px; border-top: 1px dashed var(--sa-line); font-size: 12px; }
+.sa-run-attempt-id { font-family: var(--sa-font-mono, ui-monospace, monospace); }
+.sa-attempt-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--sa-text-3, #8e8e93); }
+.sa-attempt-live, .sa-attempt-starting { background: var(--sa-accent, #c07a1a); }
+.sa-attempt-settled { background: var(--sa-success, #2e7d4f); }
+.sa-attempt-unverifiable, .sa-attempt-stale { background: var(--sa-danger, #b42318); }
+.sa-run-answer { display: flex; gap: 6px; width: 100%; }
+.sa-run-answer input { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid var(--sa-line); border-radius: var(--sa-r-sm); background: var(--sa-bg); color: var(--sa-text); font: inherit; }
+.sa-run-gate { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--sa-warning, #c07a1a); border-radius: var(--sa-r-md); background: var(--sa-warning-soft, rgba(192,122,26,.08)); }
+.sa-run-gate strong { font-size: 13px; }
+/* P1-2：连接器与 Bot 身份 */
+.sa-connector-repos { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+.sa-connector-repos-head { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--sa-text-2); }
+.sa-connector-repos-head em { font-style: normal; color: var(--sa-text-3, #667085); font-size: 12px; }
+.sa-connector-repo-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.sa-connector-repo-row input, .sa-connector-repo-row select { min-width: 0; padding: 5px 8px; border: 1px solid var(--sa-line); border-radius: var(--sa-r-sm); background: var(--sa-bg); color: var(--sa-text); font: inherit; }
+.sa-connector-repo-row button { display: inline-flex; align-items: center; justify-content: center; }
+.sa-connector-profile { display: flex; flex-direction: column; gap: 8px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--sa-line); }
+.sa-connector-profile h3 { margin: 0; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; }
+.sa-connector-profile p { margin: 0; }
+.sa-connector-profile-agent { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; }
+/* P1-4 第二台电脑：节点在线状态与远程绑定行。 */
+.sa-remote-node-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+.sa-remote-node-row > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sa-node-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sa-text-3, #98a2b3); }
+.sa-node-dot.is-online { background: #12b76a; }
+.sa-remote-node-row .sa-inline-note { display: block; overflow-wrap: anywhere; }
+.sa-remote-bound-row { grid-template-columns: minmax(0, 1fr) auto; }
+.sa-remote-bound-row > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.sa-connector-profile-agent select { padding: 5px 8px; border: 1px solid var(--sa-line); border-radius: var(--sa-r-sm); background: var(--sa-bg); color: var(--sa-text); font: inherit; }
+.sa-connector-profile-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--sa-text-2); }
+.sa-connector-profile-field textarea, .sa-connector-profile-field input { padding: 8px 10px; border: 1px solid var(--sa-line); border-radius: var(--sa-r-sm); background: var(--sa-bg); color: var(--sa-text); font: inherit; }
+.sa-connector-profile-field textarea { resize: vertical; min-height: 72px; }

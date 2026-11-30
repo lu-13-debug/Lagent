@@ -17,4 +17,13 @@ contextBridge.exposeInMainWorld('lagentDesktop', {
     ipcRenderer.on('lagent:tray-new', listener);
     return () => ipcRenderer.removeListener('lagent:tray-new', listener);
   },
+  // P0-4：系统通知由主进程发；点击通知或 lagent:// 深链后回到对应线程。
+  notify: payload => ipcRenderer.invoke('lagent:notify', payload),
+  setAttentionCount: count => ipcRenderer.invoke('lagent:attention-count', count),
+  onOpenThread: callback => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, link) => callback(link);
+    ipcRenderer.on('lagent:open-thread', listener);
+    return () => ipcRenderer.removeListener('lagent:open-thread', listener);
+  },
 });

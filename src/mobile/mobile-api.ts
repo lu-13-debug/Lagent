@@ -54,5 +54,11 @@ export const mobileApi = {
     mobileRequest<{ ticket: MobileTicket }>(`/tickets/${encodeURIComponent(ticketId)}/permissions/${encodeURIComponent(requestId)}`, token, { method: 'POST', body: JSON.stringify({ decision }) }),
   command: (token: string, body: Record<string, unknown>) => mobileRequest<{ ticket: MobileTicket }>('/command', token, { method: 'POST', body: JSON.stringify(body) }),
   action: (token: string, ticketId: string, body: Record<string, unknown>) =>
-    mobileRequest<{ ticket: MobileTicket }>(`/tickets/${encodeURIComponent(ticketId)}/actions`, token, { method: 'POST', body: JSON.stringify(body) })
+    mobileRequest<{ ticket: MobileTicket }>(`/tickets/${encodeURIComponent(ticketId)}/actions`, token, { method: 'POST', body: JSON.stringify(body) }),
+  // P1-3：Web Push 订阅。公钥由服务端 VAPID 配置下发。
+  pushConfig: (token: string) => mobileRequest<{ enabled: boolean; publicKey: string; subscriptions: number }>('/push/config', token),
+  pushSubscribe: (token: string, subscription: PushSubscriptionJSON) =>
+    mobileRequest<{ subscription: { id: string; endpoint: string } }>('/push/subscribe', token, { method: 'POST', body: JSON.stringify({ subscription }) }),
+  pushUnsubscribe: (token: string, endpoint: string) =>
+    mobileRequest<{ removed: boolean }>('/push/unsubscribe', token, { method: 'POST', body: JSON.stringify({ endpoint }) })
 };

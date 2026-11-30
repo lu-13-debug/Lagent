@@ -5,12 +5,14 @@ import { Activity, AlertTriangle, AppWindow, ArrowLeft, Bot, Brain, Check, Chevr
 import { api } from '../api';
 import { useAppearance } from '../appearance-context';
 import type { Settings, User } from '../types';
-import type { WorkAction, WorkApproval, WorkBootstrap, WorkCheckpoint, WorkCheckpointPreview, WorkConversation, WorkConversationRun, WorkConversationSummary, WorkConversationTurn, WorkInboxItem, WorkMcpToken, WorkPlan, WorkPolicy, WorkProject, WorkProjectChange, WorkProjectChat, WorkReport, WorkRosterEntry, WorkRun, WorkTeamTemplate, WorkThread, WorkThreadTimelineRow, WorkTicket, WorkTicketDetail, WorkTrace, WorkUsageReport } from '../superagent';
+import type { WorkAction, WorkApproval, WorkAttentionEventPayload, WorkAttentionRecord, WorkAttentionSettings, WorkAttentionState, WorkBootstrap, WorkCheckpoint, WorkCheckpointPreview, WorkConversation, WorkConversationRun, WorkConversationSummary, WorkConversationTurn, WorkInboxItem, WorkMcpToken, WorkPlan, WorkPolicy, WorkProject, WorkProjectChange, WorkProjectChat, WorkReport, WorkRosterEntry, WorkRun, WorkOrchestrationAttempt, WorkWorkersView, WorkTeamTemplate, WorkThread, WorkThreadTimelineRow, WorkTicket, WorkTicketDetail, WorkTrace, WorkUsageReport } from '../superagent';
+import { notifyDesktop, setDesktopAttention, subscribeDesktopOpenThread } from '../desktop-tray';
 import { MemoryPanel } from './MemoryPanel';
 import { AgentConclusionList, AgentThinkingPanel } from './AgentThinkingPanel';
 import { ResultMarkdown } from './ResultMarkdown';
 import { ChatModelPicker, CliModelPicker, readChatModel, writeChatModel, type ChatModelChoice } from './ChatModelPicker';
 import { ProjectsPanel } from './ProjectsPanel';
+import { ReviewPanel } from './ReviewPanel';
 import { FileKindIcon, FilePreviewBody, fileKindFromPath, formatFileTime, useProjectFilePreview } from './ProjectFilePreview';
 import { ReportCenter } from './ReportCenter';
 import { reportTextOf as reportText } from '../report-text';
@@ -18,6 +20,8 @@ import { lagentOnlySuggestion } from '../agent-choice';
 import { SkillsPanel } from './SkillsPanel';
 import { WorkOpsPanel } from './WorkOpsPanel';
 import { ToolRegistryPanel } from './ToolRegistryPanel';
+import { ConnectorsPanel } from './ConnectorsPanel';
+import { RemoteNodesPanel } from './RemoteNodesPanel';
 import { VirtualRows, type VirtualRow } from './VirtualRows';
 import { AppearanceSettings } from './AppearanceSettings';
 import { AccountModal } from './AccountModal';
@@ -302,6 +306,12 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   }, [view]);
   const [navOpen, setNavOpen] = useState(false);
   const [work, setWork] = useState<WorkBootstrap | null>(null);
+  // P0-4 统一注意力：状态随 bootstrap 与 SSE 更新，未读数同步到托盘；通知按 updatedAt 去重。
+  const [attentionStates, setAttentionStates] = useState<WorkAttentionRecord[]>([]);
+  const [attentionSettings, setAttentionSettings] = useState<WorkAttentionSettings | null>(null);
+  const attentionNotified = useRef<Record<string, string>>((() => {
+    try { return JSON.parse(localStorage.getItem('lagent-attention-notified') || '{}') as Record<string, string>; } catch { return {}; }
+  })());
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
@@ -443,6 +453,9 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const [runs, setRuns] = useState<WorkRun[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [runDetail, setRunDetail] = useState<WorkRun | null>(null);
+  const [runWorkers, setRunWorkers] = useState<WorkWorkersView | null>(null);
+  const [workerAnswers, setWorkerAnswers] = useState<Record<string, string>>({});
+  const [workerBusy, setWorkerBusy] = useState('');
   const [usage, setUsage] = useState<WorkUsageReport | null>(null);
   const [usageHistory, setUsageHistory] = useState(false);
   const [roster, setRoster] = useState<WorkRosterEntry[]>([]);
@@ -530,6 +543,36 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const loadRun = async (id: string) => {
     try { setRunDetail((await api.workRun(id)).run); }
     catch (cause) { notify((cause as Error).message, true); }
+  };
+  // 编排协议是可选能力：服务端关闭时这里静默留空，不影响运行详情本身。
+  const loadRunWorkers = async (id: string) => {
+    try { setRunWorkers(await api.workRunWorkers(id)); }
+    catch { setRunWorkers(null); }
+  };
+  useEffect(() => {
+    if (!selectedRunId) { setRunWorkers(null); setWorkerAnswers({}); return; }
+    void loadRunWorkers(selectedRunId);
+  }, [selectedRunId]);
+  const answerWorker = async (attempt: WorkOrchestrationAttempt) => {
+    const body = (workerAnswers[attempt.id] || '').trim();
+    if (!body) { notify('先写下回答。', true); return; }
+    setWorkerBusy(attempt.id);
+    try {
+      await api.workWorkerMessage(attempt.id, { kind: 'answer', body });
+      setWorkerAnswers(previous => ({ ...previous, [attempt.id]: '' }));
+      if (selectedRunId) await loadRunWorkers(selectedRunId);
+      notify('回答已发给 worker。');
+    } catch (cause) { notify((cause as Error).message, true); }
+    finally { setWorkerBusy(''); }
+  };
+  const resolveRunGate = async (gateId: string, decision: 'allow' | 'deny') => {
+    setWorkerBusy(gateId);
+    try {
+      await api.workResolveGate(gateId, { decision });
+      if (selectedRunId) await loadRunWorkers(selectedRunId);
+      notify(decision === 'allow' ? '闸门已放行。' : '闸门已拒绝。');
+    } catch (cause) { notify((cause as Error).message, true); }
+    finally { setWorkerBusy(''); }
   };
   const loadUsage = async () => {
     try { setUsage(await api.workUsage({ days: 30, includeHistory: usageHistory })); }
@@ -621,6 +664,27 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
             setActiveDetail(previous => previous?.ticket.id === ticket.id ? { ...previous, ticket } : previous);
             skipRefresh = true;
           }
+          // P0-4：注意力事件直接更新本地状态；只有服务端判定需要通知且窗口不在前台时才弹系统通知。
+          if (data?.type === 'attention') {
+            const payload = data.payload as WorkAttentionEventPayload | undefined;
+            if (data.eventType === 'settings' && payload && 'settings' in payload) {
+              setAttentionSettings((payload as unknown as { settings: WorkAttentionSettings }).settings);
+            }
+            if (payload?.threadId && payload.state) {
+              setAttentionStates(previous => [payload, ...previous.filter(item => item.threadId !== payload.threadId)]
+                .sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt))));
+              if (payload.notify && payload.notification) {
+                const focused = document.hasFocus() && !document.hidden;
+                const seen = attentionNotified.current[payload.threadId] === payload.updatedAt;
+                if (!focused && !seen) {
+                  attentionNotified.current = { ...attentionNotified.current, [payload.threadId]: payload.updatedAt };
+                  try { localStorage.setItem('lagent-attention-notified', JSON.stringify(attentionNotified.current)); } catch { /* 无痕模式忽略 */ }
+                  notifyDesktop(window.lagentDesktop, payload.notification);
+                }
+              }
+            }
+            skipRefresh = true;
+          }
         } catch { /* 心跳与格式异常忽略 */ }
         if (!skipRefresh) schedule();
       };
@@ -633,6 +697,34 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   }, []);
   const attention = work?.attention || [];
   const tickets = work?.tickets || [];
+  // 注意力快照随 bootstrap 回到界面；SSE 已经更新过时以较新的 updatedAt 为准。
+  useEffect(() => {
+    if (!work?.attentionStates) return;
+    setAttentionStates(previous => {
+      const merged = new Map(previous.map(item => [item.threadId, item]));
+      for (const item of work.attentionStates || []) {
+        const current = merged.get(item.threadId);
+        if (!current || String(item.updatedAt) >= String(current.updatedAt)) merged.set(item.threadId, item);
+      }
+      return [...merged.values()].sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt)));
+    });
+    if (work.attentionSettings) setAttentionSettings(work.attentionSettings);
+  }, [work?.attentionStates, work?.attentionSettings]);
+  const attentionUnread = useMemo(() => attentionStates.filter(item => item.unread).length, [attentionStates]);
+  useEffect(() => { setDesktopAttention(window.lagentDesktop, attentionUnread); }, [attentionUnread]);
+  const updateAttentionSettings = (patch: Partial<WorkAttentionSettings>) => {
+    void api.workAttentionSettings(patch)
+      .then(result => setAttentionSettings(result.settings))
+      .catch((cause: unknown) => notify(cause instanceof Error ? cause.message : '更新通知设置失败', true));
+  };
+  const markAllAttentionRead = () => {
+    void api.workAckAllAttention()
+      .then(result => {
+        setAttentionStates(previous => previous.map(item => ({ ...item, unread: false, ...(item.unread ? { ackedAt: new Date().toISOString() } : {}) })));
+        notify(result.acked ? `已标记 ${result.acked} 条为已读` : '没有未读通知');
+      })
+      .catch((cause: unknown) => notify(cause instanceof Error ? cause.message : '标记已读失败', true));
+  };
   // bootstrap 每次刷新都会带上会话列表；本地只在拿到新快照时覆盖，避免把迁移结果冲掉。
   useEffect(() => { if (work?.conversations) setConversations(work.conversations); }, [work?.conversations]);
   const ticketMap = useMemo(() => new Map(tickets.map(ticket => [ticket.id, ticket])), [tickets]);
@@ -1297,6 +1389,28 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     setActiveDetail(null);
     void loadActiveTicket(id);
   };
+  // 注意力条目里的 threadId 可能是会话，也可能是工单；按现有数据决定落点。
+  const openThread = (id: string) => {
+    if (conversations.some(item => item.id === id)) { openConversation(id); return; }
+    if (tickets.some(item => item.id === id)) { viewTicket(id); return; }
+    autoOpened.current = true;
+    setView('command');
+    setActiveTicketId(null);
+    setActiveConversationId(id);
+  };
+  // 系统通知或 lagent:// 深链：能落到会话就开会话，否则按工单打开，最后退回会话 id。
+  useEffect(() => subscribeDesktopOpenThread(window.lagentDesktop, link => {
+    if (link.type === 'inbox') {
+      setView('command');
+      setInspectorTab('inbox');
+      setInspectorOpen(true);
+      return;
+    }
+    if (!link.id) return;
+    if (conversations.some(item => item.id === link.id)) { openConversation(link.id); return; }
+    if (tickets.some(item => item.id === link.id)) { viewTicket(link.id); return; }
+    openConversation(link.id);
+  }), [conversations, tickets]);
   const viewGroup = (group: CrossCheck) => {
     setView('command');
     setActiveTicketId(null);
@@ -1853,6 +1967,50 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     </article>;
   })}</div>;
 
+  const attentionLabels: Record<WorkAttentionState, string> = { queued: '排队', working: '执行中', needs_you: '需要你', done: '完成', failed: '失败', idle: '空闲' };
+  const settingsView: WorkAttentionSettings = attentionSettings || { enabled: true, mute: { needs_you: false, done: false, failed: false }, quietHours: [], mutedProjects: [], generic: false };
+  const renderAttentionState = (record: WorkAttentionRecord) => <button key={record.threadId} type="button" className={`sa-attention-state sa-state-${record.state}`} onClick={() => void openThread(record.threadId)}>
+    <span className="sa-attention-state-dot" aria-hidden />
+    <span className="sa-attention-state-title">{record.title || record.ticketId || '未命名任务'}</span>
+    <span className="sa-attention-state-label">{attentionLabels[record.state] || record.state}{record.count > 1 ? ` ×${record.count}` : ''}</span>
+    <time>{time(record.updatedAt)}</time>
+    {record.unread ? <span className="sa-attention-state-unread" aria-label="未读" /> : null}
+  </button>;
+  const renderAttentionSettings = () => <details className="sa-attention-settings">
+    <summary>通知设置{attentionUnread ? ` · ${attentionUnread} 条未读` : ''}</summary>
+    {attentionUnread > 0 && <button type="button" className="sa-link" onClick={markAllAttentionRead}>全部已读</button>}
+    <label className="sa-attention-check"><input type="checkbox" checked={settingsView.enabled} onChange={event => updateAttentionSettings({ enabled: event.target.checked })} /> 开启系统通知</label>
+    <div className="sa-attention-checks">
+      {([['needs_you', '需要你'], ['done', '完成'], ['failed', '失败']] as const).map(([key, label]) => <label key={key} className="sa-attention-check">
+        <input type="checkbox" checked={!settingsView.mute[key]} disabled={!settingsView.enabled} onChange={event => updateAttentionSettings({ mute: { ...settingsView.mute, [key]: !event.target.checked } })} /> {label}
+      </label>)}
+    </div>
+    <label className="sa-attention-check"><input type="checkbox" checked={settingsView.generic} onChange={event => updateAttentionSettings({ generic: event.target.checked })} /> 通知只显示通用文案</label>
+    <div className="sa-attention-quiet">
+      <span>安静时段</span>
+      <input type="time" aria-label="安静时段开始" value={settingsView.quietHours[0]?.start || ''} onChange={event => {
+        const start = event.target.value;
+        const end = settingsView.quietHours[0]?.end || '';
+        updateAttentionSettings({ quietHours: start && end ? [{ start, end }] : [] });
+      }} />
+      <span>至</span>
+      <input type="time" aria-label="安静时段结束" value={settingsView.quietHours[0]?.end || ''} onChange={event => {
+        const end = event.target.value;
+        const start = settingsView.quietHours[0]?.start || '';
+        updateAttentionSettings({ quietHours: start && end ? [{ start, end }] : [] });
+      }} />
+      {settingsView.quietHours.length > 0 && <button type="button" className="sa-link" onClick={() => updateAttentionSettings({ quietHours: [] })}>关闭</button>}
+    </div>
+    {folderState.projects.length > 0 && <div className="sa-attention-projects">
+      <span>静音项目</span>
+      {folderState.projects.slice(0, 20).map(project => <label key={project.id} className="sa-attention-check">
+        <input type="checkbox" checked={settingsView.mutedProjects.includes(project.id)} onChange={event => updateAttentionSettings({ mutedProjects: event.target.checked ? [...settingsView.mutedProjects, project.id] : settingsView.mutedProjects.filter(id => id !== project.id) })} /> {project.name}
+      </label>)}
+    </div>}
+    <p className="sa-attention-hint">静音与安静时段只停弹窗，收件箱仍会记录；时间按服务端本地时区计算。</p>
+  </details>;
+  const attentionRecent = attentionStates.filter(record => ['needs_you', 'done', 'failed'].includes(record.state)).slice(0, 6);
+
   const activeAttention = activeTicketId ? attention.find(item => item.ticketId === activeTicketId) : undefined;
   const activeReports = activeDetail?.reports || [];
   // 产物只看这次工作真正留下的东西：报告里的 artifacts 字段，按名字去重。
@@ -2235,9 +2393,18 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           ? `${tickets.filter(ticket => ticket.status === 'working').length} 个任务正在执行；下面是这次会话最近的工作。`
           : chatPage === 'timeline'
             ? '思考、工具、审批、计划与产物按发生顺序排列。'
-            : '执行前存下的文件快照；回滚前先预览，再确认。'}</p>
+            : '逐行批注本轮改动，一次发回 Agent；下方保留执行前的文件快照用于回滚。'}</p>
       </header>
       <div className="sa-chat-panel-body">
+        {chatPage === 'changes' && (activeConversationId || activeTicket?.worktreeId) && <section className="sa-review-block">
+          <header className="sa-review-block-head"><strong>改动与评审</strong><span>批注跟随行内容；发送后新建工单，未解决的意见会留在下一批。</span></header>
+          <ReviewPanel
+            threadId={activeConversationId || ''}
+            workspaceId={activeTicket?.worktreeId || ''}
+            executors={allowedExecutors.map(id => ({ id, name: executorNames[id] || id }))}
+            notify={notify}
+          />
+        </section>}
         {chatPage === 'run' && <>
           {activeTicket && <article className="sa-card2">
             <header className="sa-card2-head"><span className="sa-card2-dot" aria-hidden="true" data-status={activeTicket.status} /><span className="sa-card2-name">{activeTicket.title}</span><Status status={activeTicket.status} /></header>
@@ -2358,7 +2525,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
             <button type="button" className="sa-link" onClick={() => void open(synthesisDetail.ticket.id)}>查看汇总工单</button>
           </section>}
         </> : activeTicket ? <>
-          <div className="sa-chat-meta"><span>{executorNames[activeTicket.executor] || activeTicket.executor}</span><Status status={activeTicket.status} />{activeTicket.status === 'queued' && work?.queue && <span className="sa-queue-chip" title="执行器并发已满，前面的工单结束后会自动开始">并发 {work.queue.running}/{work.queue.maxConcurrent} · 等待空位</span>}{activeTicket.preview?.risk === 'high' && <span className="sa-risk sa-risk-high">高风险</span>}{activeTicket.verify && <span className={`sa-verify-chip sa-verify-${activeTicket.acceptance?.status || 'pending'}`}>{activeTicket.acceptance?.status === 'passed' ? '验收通过' : activeTicket.acceptance?.status === 'failed' ? '验收失败' : '待验收'}</span>}<time>{time(activeTicket.updatedAt)}</time>{activeTicket.planId && <button type="button" className="sa-link" onClick={() => void openPlan(activeTicket.planId!)}>计划第 {(activeTicket.planStep ?? 0) + 1}/{activeTicket.planTotal ?? 0} 步</button>}</div>
+          <div className="sa-chat-meta"><span>{executorNames[activeTicket.executor] || activeTicket.executor}</span><Status status={activeTicket.status} />{activeTicket.worktreeBranch && <button type="button" className="sa-workspace-chip" title="本次任务在独立工作区执行，主工作区文件不受影响；点开查看 diff" onClick={() => { const projectId = activeDetail?.project?.id; if (projectId) { setProjectFocus(projectId); setView('project'); } }}>工作区 {activeTicket.worktreeBranch}</button>}{activeTicket.status === 'queued' && work?.queue && <span className="sa-queue-chip" title="执行器并发已满，前面的工单结束后会自动开始">并发 {work.queue.running}/{work.queue.maxConcurrent} · 等待空位</span>}{activeTicket.preview?.risk === 'high' && <span className="sa-risk sa-risk-high">高风险</span>}{activeTicket.verify && <span className={`sa-verify-chip sa-verify-${activeTicket.acceptance?.status || 'pending'}`}>{activeTicket.acceptance?.status === 'passed' ? '验收通过' : activeTicket.acceptance?.status === 'failed' ? '验收失败' : '待验收'}</span>}<time>{time(activeTicket.updatedAt)}</time>{activeTicket.planId && <button type="button" className="sa-link" onClick={() => void openPlan(activeTicket.planId!)}>计划第 {(activeTicket.planStep ?? 0) + 1}/{activeTicket.planTotal ?? 0} 步</button>}</div>
           <div className="sa-bubble-user">{activeTicket.title}</div>
           {activeAttention && <div className="sa-thread-attention">{renderAttention([activeAttention])}</div>}
           <section className="sa-agent-run">
@@ -2708,13 +2875,39 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   </article><article className="sa-card sa-mobile-card"><h2><Terminal size={16} />MCP 外部 Agent</h2><p>让 Claude Code、Codex 或其他 MCP Agent 通过 <code>{location.origin}/api/mcp</code> 反向读取工单与报告、查看执行器、创建计划、发送指令和审批。</p>
     {mcpToken ? <div className="sa-mcp-token"><div><span>端点</span><code>{location.origin}{mcpToken.endpoint}</code></div><div><span>Bearer 令牌</span><code>{mcpToken.token}</code></div><p className="sa-inline-note"><ShieldCheck size={13} />令牌只显示一次，请现在复制；有效至{time(mcpToken.expiresAt)}。</p></div> : <button className="sa-button" disabled={mcpBusy} onClick={() => void createMcpToken()}>{mcpBusy ? <RefreshCw size={15} className="sa-spin" /> : <Terminal size={15} />}{mcpBusy ? '生成中…' : '生成 MCP 令牌'}</button>}
     <div className="sa-code-note"><span>Claude Code 示例</span><code>claude mcp add --transport http lagent {location.origin}/api/mcp --header "Authorization: Bearer &lt;令牌&gt;"</code></div>
-  </article><WorkOpsPanel projects={projects || work?.projects || []} executors={allowedExecutors.filter(id => projectExecutorIds.includes(id) && id !== 'window')} windows={windows} notify={notify} /></div></section>;
+  </article><ConnectorsPanel notify={notify} agents={work?.agents || []} projects={projects || work?.projects || []} /><RemoteNodesPanel notify={notify} projects={projects || work?.projects || []} onChanged={() => {
+      void refresh();
+      void api.workProjects().then(result => setProjects(result.projects)).catch(() => {});
+    }} /><WorkOpsPanel projects={projects || work?.projects || []} executors={allowedExecutors.filter(id => projectExecutorIds.includes(id) && id !== 'window')} windows={windows} notify={notify} /></div></section>;
 
   const runsPage = <section className="sa-page"><header className="sa-page-head"><div><p className="sa-eyebrow">编排</p><h1>运行</h1><p>深度编排的实时状态、步骤与产物。</p></div></header>
     {selectedRunId && runDetail ? <div className="sa-run-detail">
       <button type="button" className="sa-link" onClick={() => { setSelectedRunId(null); setRunDetail(null); }}><ChevronRight size={12} className="sa-rotated" />返回运行列表</button>
       <header className="sa-run-head"><h2>{runDetail.goal}</h2><Status status={runDetail.status} /><span className="sa-run-meta">{runDetail.steps.filter(s => s.status === 'done').length}/{runDetail.steps.length} 步 · {time(runDetail.createdAt)}</span></header>
       {runDetail.board.length > 0 && <div className="sa-run-board">{runDetail.board.slice(-20).map((entry, idx) => <p key={idx} className={`sa-run-board-entry sa-board-${entry.kind}`}><time>{shortTime(entry.at)}</time><span>{entry.text}</span></p>)}</div>}
+      {runWorkers && (runWorkers.tasks.length > 0 || runWorkers.gates.some(gate => gate.status === 'open')) && <div className="sa-run-workers">
+        <h3>执行尝试</h3>
+        {runWorkers.tasks.map(task => <article key={task.id} className={`sa-run-worker sa-run-worker-${task.status}`}>
+          <header><strong>{task.title}</strong><Status status={task.status} /><span className="sa-run-worker-meta">{task.dependsOn.length ? `${task.dependsOn.length} 个前置` : '无前置'}{task.ticketId && <> · <button type="button" className="sa-link" onClick={() => void open(task.ticketId!)}>工单</button></>}</span></header>
+          {task.attempts.length === 0 && <p className="sa-inline-note">还没有派发。</p>}
+          {task.attempts.map(attempt => <div key={attempt.id} className="sa-run-attempt">
+            <span className={`sa-attempt-dot sa-attempt-${attempt.status}`} aria-hidden />
+            <span className="sa-run-attempt-id">{attempt.id.slice(0, 8)} · {attempt.status}{attempt.workspaceId ? ` · 工作区 ${attempt.workspaceId.slice(0, 8)}` : ''}{attempt.executorId ? ` · ${executorNames[attempt.executorId] || attempt.executorId}` : ''}</span>
+            <span className="sa-run-worker-meta">最后活动 {time(attempt.lastHeartbeatAt)}</span>
+            {attempt.awaitingQuestion && <div className="sa-run-answer">
+              <input value={workerAnswers[attempt.id] || ''} placeholder="回答 worker 的问题…" onChange={event => setWorkerAnswers(previous => ({ ...previous, [attempt.id]: event.target.value }))} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void answerWorker(attempt); } }} />
+              <button type="button" className="sa-button" disabled={workerBusy === attempt.id} onClick={() => void answerWorker(attempt)}>回答</button>
+            </div>}
+          </div>)}
+        </article>)}
+        {runWorkers.gates.filter(gate => gate.status === 'open').map(gate => <article key={gate.id} className="sa-run-gate">
+          <div><strong>闸门：{gate.title}</strong><p className="sa-inline-note">未决议前任务不能派发。</p></div>
+          <div className="sa-plan-actions-inline">
+            <button type="button" className="sa-button sa-primary" disabled={workerBusy === gate.id} onClick={() => void resolveRunGate(gate.id, 'allow')}>允许</button>
+            <button type="button" className="sa-button" disabled={workerBusy === gate.id} onClick={() => void resolveRunGate(gate.id, 'deny')}>拒绝</button>
+          </div>
+        </article>)}
+      </div>}
       <div className="sa-run-steps">{runDetail.steps.map(step => <article key={step.index} className={`sa-run-step sa-run-step-${step.status}`}>
         <span className="sa-run-step-index">{step.index + 1}</span>
         <div><strong>{step.role}</strong><span>{step.executorId ? executorNames[step.executorId] || step.executorId : '未分配'}{step.summary ? ` · ${step.summary}` : ''}</span></div>
@@ -2892,9 +3085,16 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
             </button>)}
           </div>
           <div className="sa-inspector-list">
-            {inspectorTab === 'inbox' && (attentionRows.length
-              ? renderAttention(attentionRows.map(row => row.item))
-              : <p className="sa-inspector-empty">没有需要你确认的事。需要批准的工单会排在这里，按风险从高到低。</p>)}
+            {inspectorTab === 'inbox' && <>
+              {attentionRecent.length > 0 && <div className="sa-attention-states">
+                <div className="sa-attention-states-head"><span>最近状态</span>{attentionUnread > 0 && <button type="button" className="sa-link" onClick={markAllAttentionRead}>全部已读</button>}</div>
+                {attentionRecent.map(renderAttentionState)}
+              </div>}
+              {attentionRows.length
+                ? renderAttention(attentionRows.map(row => row.item))
+                : <p className="sa-inspector-empty">没有需要你确认的事。需要批准的工单会排在这里，按风险从高到低。</p>}
+              {attentionSettings || attentionStates.length > 0 ? renderAttentionSettings() : null}
+            </>}
             {inspectorTab === 'artifacts' && (artifactPath ? (
               <div className="sa-inspector-preview">
                 <header className="sa-inspector-preview-head">

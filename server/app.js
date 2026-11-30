@@ -90,7 +90,8 @@ export function createApp(options = {}) {
   // 本机执行节点的上报体带任务快照，比普通接口大；在全局 128kb 解析器之前挂载，避免被截断。
   const nodeRouter = express.Router();
   app.use('/api/node', nodeRouter);
-  app.use(express.json({ limit: '128kb' }));
+  // GitHub webhook 需要原始字节验签；只在连接器路径上保留一份原文。
+  app.use(express.json({ limit: '128kb', verify: (req, _res, buffer) => { if (req.path === '/api/work/connectors/github/webhook') req.rawBody = Buffer.from(buffer); } }));
   app.use('/api', (req, res, next) => {
     if (hasDeviceToken(req) && req.path.startsWith('/work/')) return res.status(401).json({ error: '设备 token 仅可用于移动 Work API' });
     next();
@@ -148,7 +149,13 @@ export function createApp(options = {}) {
     closeWork = registerWork(app, store, executors, { isSessionValid: options.isSessionValid, onConnect: options.onTaskEventConnect, mobileGateway, mobileOwnerId, onMobileEventConnect: options.onMobileEventConnect, workspace: workCwd, brain: workBrain, planner: options.workPlanner ?? (async input => { try { return await modelHub.suggestWorkPlan(input); } catch (error) { try { return await agentPlanner(input); } catch (fallbackError) { throw fallbackError?.message ? Object.assign(error, { message: `${error.message}；本机 Agent 也无法拆解：${fallbackError.message}` }) : error; } } }), windowBridge, providerRegistry, ownerId: options.userId || 'local', allowFilesystemBrowser: !options.cloud, mcpTokenIndex: options.mcpTokenIndex });
     // 本机执行节点：桌面端连上来后，它电脑上的 CLI 会作为执行器出现在这个工作区里。
     const nodeSecret = options.nodeSecret || loadNodeSecret(storeDir, process.env);
-    const nodeHub = createNodeHub({ store, registry: executors, engine: app.locals.workEngine });
+    const nodeHub = createNodeHub({
+      store, registry: executors, engine: app.locals.workEngine,
+      // 节点掉线（合盖、断网）时排队任务先保留，默认 5 分钟；期间重连会接回队列，超时才失败。
+      offlineGraceMs: process.env.LAGENT_NODE_OFFLINE_GRACE_MS !== undefined && Number.isFinite(Number(process.env.LAGENT_NODE_OFFLINE_GRACE_MS))
+        ? Math.max(0, Number(process.env.LAGENT_NODE_OFFLINE_GRACE_MS))
+        : 5 * 60 * 1000
+    });
     app.locals.nodeHub = nodeHub;
     app.locals.nodeSecret = nodeSecret;
     // 云端由顶层应用统一挂载 /api/node，因为节点要先登录才找得到自己的工作区。

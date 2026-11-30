@@ -19,7 +19,7 @@ async function waitFor(predicate, message = '等待条件超时', timeoutMs = 40
   throw new Error(message);
 }
 
-function harness(t) {
+function harness(t, { fetchImpl } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'lagent-collaborate-'));
   const home = join(root, 'home');
   mkdirSync(home, { recursive: true });
@@ -30,7 +30,7 @@ function harness(t) {
     store,
     cwd: root,
     context: () => ({ settings: { provider: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' }, key: 'test-key', maxTokens: 800, timeoutMs: 5000 }),
-    fetchImpl: async () => { throw new Error('测试不应该真的调用模型'); }
+    fetchImpl: fetchImpl || (async () => { throw new Error('测试不应该真的调用模型'); })
   });
   const events = [];
   const engine = createWorkEngine(store, createExecutorRegistry([claude, codex, model]), event => events.push(event), {
@@ -547,4 +547,37 @@ test('协作时把项目关键改动同步给外部 Agent', async t => {
   assert.match(prompt, /项目关键改动/, '项目记忆要同步给协作 Agent');
   assert.match(prompt, /localStorage/, '记忆里的结论要真的带过去');
   assert.match(prompt, /你改了哪些文件/, '要求给出交付证据');
+});
+
+test('项目内单 Agent 会话：派活建隐藏执行对话，不再因取错返回值崩溃', async t => {
+  const reply = () => new Response(JSON.stringify({
+    choices: [{ message: { content: '{"final":{"done":true,"summary":"已完成"}}' }, finish_reason: 'stop' }]
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  const { engine, store } = harness(t, { fetchImpl: async () => reply() });
+  const projectDir = mkdtempSync(join(tmpdir(), 'lagent-single-conversation-'));
+  t.after(() => rmSync(projectDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const project = engine.importProject({ path: projectDir, name: 'demo-single' }).project;
+  const { conversation } = engine.createConversation({
+    goal: '做一个个人作品集页面',
+    projectId: project.id,
+    agentIds: ['model']
+  });
+
+  const sent = await engine.conversationMessage(conversation.id, {
+    text: '做一个个人作品集页面',
+    mode: 'auto',
+    agentIds: ['model'],
+    autoRun: true
+  });
+
+  const ticketId = sent.tickets[0].id;
+  await waitFor(() => {
+    const ticket = store.get('work-ticket', ticketId);
+    return ticket && ['completed', 'failed', 'cancelled'].includes(ticket.status);
+  }, '单 Agent 工单应在测试结束前跑完');
+  const chats = store.list('work-project-chat').filter(chat => chat.conversationId === conversation.id);
+  assert.equal(chats.length, 1, '单 Agent 会话应只有一条隐藏执行对话');
+  assert.equal(chats[0].executorId, 'model');
+  assert.equal(chats[0].hidden, true);
+  assert.ok(chats[0].id, '执行对话必须带 id，派发才能落到 projectChatId');
 });

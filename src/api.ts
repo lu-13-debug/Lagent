@@ -1,5 +1,5 @@
 import type { ModelUsageReport, Bootstrap, PublicReport, ModelCatalog, Runtime, Settings, User } from './types';
-import type { WorkAction, WorkAcceptance, WorkApproval, WorkBootstrap, WorkCheckpoint, WorkCheckpointPreview, WorkCheckpointRestore, WorkWorktree, WorkAgentBundle, WorkMarketRemote, WorkToolEntry, WorkToolSummary, WorkWorkflow, WorkWorkflowStep, WorkEval, WorkConversation, WorkConversationSummary, WorkImChannel, WorkImConfig, WorkLibraryPreview, WorkLibrarySync, WorkLiveFrame, WorkLiveSession, WorkMcpServer, WorkMcpToken, WorkPlan, WorkPlanStep, WorkPlugins, WorkPolicy, WorkProfile, WorkProfilesActive, WorkProject, WorkProjectBrief, WorkProjectChange, WorkProjectChat, WorkProjectFileList, WorkProjectFilePreview, WorkProjectFileSearch, WorkProjectMemory, WorkProjectSession, WorkPromptOption, WorkReportDetail, WorkReportList, WorkReview, WorkRoomMessage, WorkRosterEntry, WorkRoutine, WorkRun, WorkSkill, WorkSkillCatalogEntry, WorkSkillPreview, WorkSkillScope, WorkTaskAnalysis, WorkTaskContract, WorkTeam, WorkTeamRoom, WorkTeamTemplate, WorkThread, WorkThreadSummary, WorkThreadTimelineRow, WorkTicket, WorkTicketDetail, WorkTrace, WorkUsageReport, WorkVerifySpec } from './superagent';
+import type { WorkAction, WorkAcceptance, WorkApproval, WorkAttentionSettings, WorkAttentionSnapshot, WorkBootstrap, WorkCheckpoint, WorkCheckpointPreview, WorkCheckpointRestore, WorkWorktree, WorkDiff, WorkLineReview, WorkLineReviewPrompt, WorkLineReviewSendResult, WorkAgentBundle, WorkMarketRemote, WorkToolEntry, WorkToolSummary, WorkWorkflow, WorkWorkflowStep, WorkEval, WorkConversation, WorkConversationSummary, WorkImChannel, WorkImConfig, WorkLibraryPreview, WorkLibrarySync, WorkLiveFrame, WorkLiveSession, WorkMcpServer, WorkMcpToken, WorkPlan, WorkPlanStep, WorkPlugins, WorkPolicy, WorkProfile, WorkProfilesActive, WorkProject, WorkProjectBrief, WorkProjectChange, WorkProjectChat, WorkProjectFileList, WorkProjectFilePreview, WorkProjectFileSearch, WorkProjectMemory, WorkProjectSession, WorkPromptOption, WorkReportDetail, WorkReportList, WorkReview, WorkRoomMessage, WorkRosterEntry, WorkRoutine, WorkRun, WorkSkill, WorkSkillCatalogEntry, WorkSkillPreview, WorkSkillScope, WorkTaskAnalysis, WorkTaskContract, WorkOrchestrationAttempt, WorkOrchestrationGate, WorkOrchestrationTask, WorkWorkersView, WorkGithubConnectorStatus, WorkGithubConnectorUpdate, WorkBotProfile, WorkNode, WorkPairingCode, WorkTeam, WorkTeamRoom, WorkTeamTemplate, WorkThread, WorkThreadSummary, WorkThreadTimelineRow, WorkTicket, WorkTicketDetail, WorkTrace, WorkUsageReport, WorkVerifySpec } from './superagent';
 
 const sessionExpiredListeners = new Set<() => void>();
 let sessionBoundary = 0;
@@ -56,6 +56,8 @@ export const api = {
   workVerifyTicket: (id: string) => request<{ ticket: WorkTicket; acceptance: WorkAcceptance; review?: WorkReview }>(`/work/tickets/${encodeURIComponent(id)}/verify`, { method: 'POST', body: '{}' }),
   workProjects: () => request<{ projects: WorkProject[] }>('/work/projects'),
   workImportProject: (path: string, name?: string) => request<{ project: WorkProject; created: boolean }>('/work/projects', { method: 'POST', body: JSON.stringify({ path, ...(name ? { name } : {}) }) }),
+  workImportRemoteProject: (nodeId: string, path: string, name?: string) =>
+    request<{ project: WorkProject; created: boolean }>('/work/projects', { method: 'POST', body: JSON.stringify({ nodeId, path, ...(name ? { name } : {}) }) }),
   workDirectory: (path?: string) => request<{ path: string; parent: string | null; roots: string[]; entries: { name: string; path: string; isDir: boolean }[]; truncated: boolean }>(`/work/files${path ? `?path=${encodeURIComponent(path)}` : ''}`),
   workProjectBrief: (id: string) => request<{ brief: WorkProjectBrief }>(`/work/projects/${encodeURIComponent(id)}/brief`),
   workSaveProjectBrief: (id: string, input: Partial<Omit<WorkProjectBrief, 'projectId' | 'updatedAt'>>) => request<{ brief: WorkProjectBrief }>(`/work/projects/${encodeURIComponent(id)}/brief`, { method: 'PUT', body: JSON.stringify(input) }),
@@ -86,9 +88,41 @@ export const api = {
   workEvaluate: (input: { ticketIds?: string[]; name?: string; limit?: number } = {}) => request<{ eval: WorkEval }>('/work/evals', { method: 'POST', body: JSON.stringify(input) }),
   workSetIsolation: (id: string, mode: 'direct' | 'worktree') => request<{ project: WorkProject }>(`/work/projects/${encodeURIComponent(id)}/isolation`, { method: 'POST', body: JSON.stringify({ mode }) }),
   workProjectWorktrees: (id: string, status = 'active') => request<{ worktrees: WorkWorktree[] }>(`/work/projects/${encodeURIComponent(id)}/worktrees?status=${encodeURIComponent(status)}`),
-  workWorktree: (id: string) => request<{ worktree: WorkWorktree }>(`/work/worktrees/${encodeURIComponent(id)}`),
-  workCommitWorktree: (id: string, message?: string) => request<{ worktree: WorkWorktree }>(`/work/worktrees/${encodeURIComponent(id)}/commit`, { method: 'POST', body: JSON.stringify({ message }) }),
-  workReleaseWorktree: (id: string, deleteBranch = false) => request<{ id: string; branch: string }>(`/work/worktrees/${encodeURIComponent(id)}${deleteBranch ? '?deleteBranch=1' : ''}`, { method: 'DELETE' }),
+  workWorktree: (id: string) => request<{ workspace: WorkWorktree }>(`/work/workspaces/${encodeURIComponent(id)}`),
+  workCreateWorkspace: (input: { projectId: string; ticketId?: string; name?: string; startRef?: string; threadId?: string }) =>
+    request<{ workspace: WorkWorktree }>('/work/workspaces', { method: 'POST', body: JSON.stringify(input) }),
+  workWorkspaceDiff: (id: string, base: 'start' | 'head' = 'start') => request<WorkDiff>(`/work/workspaces/${encodeURIComponent(id)}/diff?base=${base}`),
+  workCommitWorktree: (id: string, message?: string) => request<{ workspace: WorkWorktree }>(`/work/workspaces/${encodeURIComponent(id)}/commit`, { method: 'POST', body: JSON.stringify({ message }) }),
+  workMergeWorkspace: (id: string, input: { confirm: boolean; strategy?: 'squash' | 'no-ff'; message?: string }) =>
+    request<{ workspace: WorkWorktree }>(`/work/workspaces/${encodeURIComponent(id)}/merge`, { method: 'POST', body: JSON.stringify(input) }),
+  workReleaseWorktree: (id: string, deleteBranch = false) => request<{ id: string; branch: string }>(`/work/workspaces/${encodeURIComponent(id)}${deleteBranch ? '?deleteBranch=1' : ''}`, { method: 'DELETE' }),
+  workSetWorktreeShared: (id: string, shared: string[]) => request<{ project: WorkProject }>(`/work/projects/${encodeURIComponent(id)}/worktree-shared`, { method: 'POST', body: JSON.stringify({ shared }) }),
+  workReviewDiff: (options: { threadId?: string; workspaceId?: string }) => {
+    const params = new URLSearchParams();
+    if (options.workspaceId) params.set('workspaceId', options.workspaceId);
+    if (options.threadId) params.set('threadId', options.threadId);
+    return request<WorkDiff>(`/work/reviews/diff?${params}`);
+  },
+  workReviews: (options: { threadId?: string; workspaceId?: string; status?: string } = {}) => {
+    const params = new URLSearchParams();
+    if (options.workspaceId) params.set('workspaceId', options.workspaceId);
+    if (options.threadId) params.set('threadId', options.threadId);
+    if (options.status) params.set('status', options.status);
+    return request<{ reviews: WorkLineReview[] }>(`/work/reviews?${params}`);
+  },
+  workCreateReview: (input: { threadId?: string; workspaceId?: string; file: string; side: 'new' | 'old'; line: number; body: string }) =>
+    request<{ review: WorkLineReview }>('/work/reviews', { method: 'POST', body: JSON.stringify(input) }),
+  workUpdateReview: (id: string, input: { status?: 'open' | 'resolved'; body?: string }) =>
+    request<{ review: WorkLineReview }>(`/work/reviews/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) }),
+  workDeleteReview: (id: string) => request<{ id: string; removed: boolean }>(`/work/reviews/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  workReviewPrompt: (options: { threadId?: string; workspaceId?: string }) => {
+    const params = new URLSearchParams();
+    if (options.workspaceId) params.set('workspaceId', options.workspaceId);
+    if (options.threadId) params.set('threadId', options.threadId);
+    return request<WorkLineReviewPrompt>(`/work/reviews/prompt?${params}`);
+  },
+  workSendReviews: (input: { threadId?: string; workspaceId?: string; executorId?: string; commentIds?: string[] }) =>
+    request<WorkLineReviewSendResult>('/work/reviews/send', { method: 'POST', body: JSON.stringify(input) }),
   workRecordProjectChange: (id: string, input: { title?: string; summary?: string; files?: string[]; executorId?: string; ticketId?: string }) => request<{ change: WorkProjectChange }>(`/work/projects/${encodeURIComponent(id)}/changes`, { method: 'POST', body: JSON.stringify(input) }),
   workDeleteProjectChange: (projectId: string, changeId: string) => request<{ id: string }>(`/work/projects/${encodeURIComponent(projectId)}/changes/${encodeURIComponent(changeId)}`, { method: 'DELETE' }),
   workProjectMemory: (id: string, options?: { query?: string; scope?: string; limit?: number }) => {
@@ -128,6 +162,43 @@ export const api = {
   },
   workApproval: (id: string) => request<{ approval: WorkApproval }>(`/work/approvals/${encodeURIComponent(id)}`),
   workApprovalDecision: (id: string, decision: 'allow_once' | 'deny') => request<{ approval: WorkApproval }>(`/work/approvals/${encodeURIComponent(id)}/decision`, { method: 'POST', body: JSON.stringify({ decision }) }),
+  // P0-4 注意力状态：状态由服务端推导，客户端只负责展示、已读与通知设置。
+  workAttention: (options: { state?: string; unread?: boolean; limit?: number } = {}) => {
+    const params = new URLSearchParams();
+    if (options.state) params.set('state', options.state);
+    if (options.unread) params.set('unread', '1');
+    if (options.limit) params.set('limit', String(options.limit));
+    return request<WorkAttentionSnapshot>(`/work/attention${params.size ? `?${params}` : ''}`);
+  },
+  workAckAttention: (threadId: string) => request<{ state: unknown }>(`/work/attention/${encodeURIComponent(threadId)}/ack`, { method: 'POST', body: '{}' }),
+  workAckAllAttention: () => request<{ acked: number; unread: number }>('/work/attention/ack-all', { method: 'POST', body: '{}' }),
+  workAttentionSettings: (settings: Partial<WorkAttentionSettings>) => request<{ settings: WorkAttentionSettings }>('/work/attention/settings', { method: 'PUT', body: JSON.stringify(settings) }),
+  // P1-1 编排协议：worker 视图、派发、消息与闸门。服务端开关关闭时抛 503。
+  workRunWorkers: (runId: string) => request<WorkWorkersView>(`/work/runs/${encodeURIComponent(runId)}/workers`),
+  workCreateOrchTask: (runId: string, input: { title: string; ticketId?: string; dependsOn?: string[]; gate?: string | boolean }) =>
+    request<{ task: WorkOrchestrationTask }>(`/work/runs/${encodeURIComponent(runId)}/tasks`, { method: 'POST', body: JSON.stringify(input) }),
+  workDispatchTask: (taskId: string, input: { executorId?: string; workerId?: string; workspaceId?: string } = {}) =>
+    request<{ dispatch: WorkOrchestrationAttempt }>(`/work/tasks/${encodeURIComponent(taskId)}/dispatch`, { method: 'POST', body: JSON.stringify(input) }),
+  workWorkerMessage: (dispatchId: string, input: { kind: 'status' | 'question' | 'answer'; body: string }) =>
+    request<{ dispatch?: WorkOrchestrationAttempt; question?: string; stale?: boolean }>(`/work/dispatches/${encodeURIComponent(dispatchId)}/messages`, { method: 'POST', body: JSON.stringify(input) }),
+  workWorkerDone: (dispatchId: string, input: { outcome: 'succeeded' | 'failed'; exitCode?: number; confirmedExit?: boolean; summary?: string }) =>
+    request<{ dispatch?: WorkOrchestrationAttempt; task?: WorkOrchestrationTask; stale?: boolean }>(`/work/dispatches/${encodeURIComponent(dispatchId)}/worker-done`, { method: 'POST', body: JSON.stringify(input) }),
+  workResolveGate: (gateId: string, input: { decision: 'allow' | 'deny'; note?: string }) =>
+    request<{ gate: WorkOrchestrationGate }>(`/work/gates/${encodeURIComponent(gateId)}/resolve`, { method: 'POST', body: JSON.stringify(input) }),
+  // P1-2 GitHub 连接器与 Bot 身份（SOUL / MEMORY）。密钥只在服务端环境变量里。
+  workGithubConnector: () => request<{ connector: WorkGithubConnectorStatus }>('/work/connectors/github'),
+  workGithubConnectorSave: (input: WorkGithubConnectorUpdate) =>
+    request<{ connector: WorkGithubConnectorStatus }>('/work/connectors/github', { method: 'PUT', body: JSON.stringify(input) }),
+  workBotProfile: (executorId: string) => request<{ profile: WorkBotProfile }>(`/work/agents/${encodeURIComponent(executorId)}/profile`),
+  workBotProfileSave: (executorId: string, input: { soul?: string; memory?: string }) =>
+    request<{ profile: WorkBotProfile }>(`/work/agents/${encodeURIComponent(executorId)}/profile`, { method: 'PUT', body: JSON.stringify(input) }),
+  // P1-4 第二台电脑：节点清单、配对码、项目远程绑定。
+  workNodes: () => request<{ nodes: WorkNode[] }>('/work/nodes'),
+  workNodePair: () => request<WorkPairingCode>('/node/pair', { method: 'POST' }),
+  workProjectBindRemote: (id: string, input: { nodeId: string; path: string }) =>
+    request<{ project: WorkProject }>(`/work/projects/${encodeURIComponent(id)}/remote`, { method: 'PUT', body: JSON.stringify(input) }),
+  workProjectUnbindRemote: (id: string) =>
+    request<{ project: WorkProject }>(`/work/projects/${encodeURIComponent(id)}/remote`, { method: 'DELETE' }),
   // P0.3 thread 读投影：id 可以是 conversationId / ticketId / runId / approvalId。
   workThreads: (limit = 50) => request<{ threads: WorkThreadSummary[] }>(`/work/threads?limit=${limit}`),
   workThread: (id: string, afterSeq = 0) => request<{ thread: WorkThread }>(`/work/threads/${encodeURIComponent(id)}${afterSeq ? `?after_seq=${afterSeq}` : ''}`),

@@ -1,3 +1,4 @@
+export interface DeepLink { type: 'thread' | 'inbox'; id?: string }
 export interface DesktopBridge {
   setTheme?: (theme: 'light' | 'dark' | 'system') => unknown;
   onSystemThemeChanged?: (callback: (dark: boolean) => void) => unknown;
@@ -6,6 +7,9 @@ export interface DesktopBridge {
   setTrayState?: (state: 'login' | 'ready') => unknown;
   showWindow?: () => unknown;
   pickFolder?: () => Promise<string | null>;
+  notify?: (payload: { title: string; body: string; threadId?: string }) => unknown;
+  setAttentionCount?: (count: number) => unknown;
+  onOpenThread?: (callback: (link: DeepLink) => void) => unknown;
 }
 declare global { interface Window { lagentDesktop?: DesktopBridge } }
 // Old clients may expose only some methods. Treat the bridge as optional UI assistance.
@@ -23,6 +27,21 @@ export function subscribeDesktopNew(bridge: DesktopBridge | undefined, callback:
   try {
     if (typeof bridge?.onNewAnalysis !== 'function') return () => {};
     const unsubscribe = bridge.onNewAnalysis(callback);
+    if (typeof unsubscribe === 'function') return () => { try { settle(unsubscribe()); } catch {} };
+    settle(unsubscribe);
+  } catch {}
+  return () => {};
+}
+export function notifyDesktop(bridge: DesktopBridge | undefined, payload: { title: string; body: string; threadId?: string }) {
+  try { if (typeof bridge?.notify === 'function') settle(bridge.notify(payload)); } catch {}
+}
+export function setDesktopAttention(bridge: DesktopBridge | undefined, count: number) {
+  try { if (typeof bridge?.setAttentionCount === 'function') settle(bridge.setAttentionCount(count)); } catch {}
+}
+export function subscribeDesktopOpenThread(bridge: DesktopBridge | undefined, callback: (link: DeepLink) => void): () => void {
+  try {
+    if (typeof bridge?.onOpenThread !== 'function') return () => {};
+    const unsubscribe = bridge.onOpenThread(callback);
     if (typeof unsubscribe === 'function') return () => { try { settle(unsubscribe()); } catch {} };
     settle(unsubscribe);
   } catch {}

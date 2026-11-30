@@ -28,6 +28,7 @@ import { createLibrarySync } from './library-sync.js';
 import { createSkillService } from './skills/service.js';
 import { createPluginService } from './skills/plugins.js';
 import { createTeamRoomService } from './team-room.js';
+import { createBotProfileService } from './bot-profile.js';
 import { conversationStatus, createConversationService } from './conversations.js';
 import { agentEffort, isEffort, normalizeEfforts } from './efforts.js';
 import { reportTextOfReport } from './report-text.js';
@@ -112,6 +113,12 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
   const projects = projectService(db, { environment: env, home: options.home });
   // 项目文件预览：路径始终相对项目根目录解析，越界与敏感文件在服务层直接拒绝。
   const projectFileService = createProjectFiles({ getProject: id => projects.getProject(id) });
+  // 远程项目的文件在另一台电脑上，服务器读不到；直接说明原因，避免界面显示空目录。
+  const localProjectFiles = id => {
+    const project = projects.getProject(id);
+    if (project.remote) throw Object.assign(new Error('这是第二台电脑上的项目，文件请在那台电脑上查看'), { status: 409, code: 'PROJECT_REMOTE' });
+    return project;
+  };
   // 会话是用户可见的唯一对话容器；ticket 只是会话里的一次 run。
   const conversations = createConversationService(db);
   const reportCenter = createReportCenter({ store });
@@ -119,6 +126,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
   // P4：Agent 市场。安装动作落地为配置档，不下载代码。
   const agentMarket = createAgentMarket({ store, profiles, listExecutors: () => { try { return executors.list().map(item => item.id); } catch { return []; } } });
   const memory = createProjectMemory(db);
+  const botProfile = createBotProfileService(store);
   const library = createLibrarySync(db, { projects, memory });
   const skillService = options.skills || createSkillService(db, { projects, home: options.home, env });
   const pluginService = options.plugins || createPluginService({ environment: env });
@@ -453,6 +461,10 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       };
     }
     if (!executor || !['cli', 'model'].includes(executor.kind)) throw workError('该执行器暂不支持项目对话', 400);
+    // 远程导入的项目只存在于那台电脑上；服务器上的执行器（内置模型、本机 CLI）没有这些文件。
+    if (project.remote === true && executor.nodeId !== project.nodeId) {
+      throw workError('这是第二台电脑上的项目，请选择那台电脑上的执行器', 409);
+    }
     const requestedTurns = Number(options?.maxTurns);
     // 项目内的一次真实改动常常要读十来个文件、改几处、再验证一次；
     // 12 个回合会在「刚开始动手」时就被 error_max_turns 掐断。默认值和 CLI 执行器共用一套，
@@ -490,13 +502,19 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     // 配置档 Library 以前只存不读；现在每次任务都按执行器过滤后注入，instructions 是真规则，
     // skills/mcpServers 只作为清单提示（它们目前没有可生成的内容）。
     const libraryBlock = buildLibraryContext(activeLibrary(project.id), { executorId });
-    const prompt = [context, libraryBlock, body].filter(Boolean).join('\n');
+    const botBlock = botProfile.block(executorId);
+    const prompt = [context, libraryBlock, botBlock, body].filter(Boolean).join('\n');
     const skillIndex = isModel ? modelSkillIndex(project.id) : [];
+    // 绑定到第二台电脑的项目：派给该节点上的执行器时，工作目录换成那台电脑的路径。
+    // 本机执行器仍用 project.path，避免把 /home/... 之类路径塞给本机 CLI。
+    const remoteWorkspace = project.nodeId && executor?.nodeId === project.nodeId && typeof project.nodePath === 'string' && project.nodePath
+      ? project.nodePath
+      : '';
     return {
       prompt,
       maxTurns,
       ...(timeoutMs ? { timeoutMs } : {}),
-      workspace: project.path,
+      workspace: remoteWorkspace || project.path,
       write,
       // CLI 执行器按档位决定确认策略：full 才完全放行，read/workspace 保持各自限制。
       ...(['cli', 'model'].includes(executor.kind) ? { permission } : {}),
@@ -621,18 +639,28 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     const context = projectContext(ticket.projectChatId, { required: true });
     const target = executors.resolve(ticket.executor || context.chat.executorId);
     if (!target) return ticket;
+    // 远程项目不能在服务器上执行；旧工单或执行器切换也不能绕过。
+    if (context.project.remote === true && target.nodeId !== context.project.nodeId) {
+      throw workError('这是第二台电脑上的项目，请选择那台电脑上的执行器', 409);
+    }
     if (['cli', 'model'].includes(target.kind)) {
       const current = ticket.executorInput && typeof ticket.executorInput === 'object' && !Array.isArray(ticket.executorInput) ? ticket.executorInput : {};
-      // 项目开了隔离执行：第一次启动时准备工作树，之后同一工单复用；
-      // 准备失败退回主工作区，不阻断任务。
+      // 项目开了隔离执行：写任务第一次启动时准备工作区，之后同一工单复用；
+      // 只读任务不占工作区；准备失败退回主工作区，不阻断任务。
+      const boundPath = context.project.nodeId && target.nodeId === context.project.nodeId && typeof context.project.nodePath === 'string'
+        ? context.project.nodePath
+        : '';
       let isolated = null;
-      if (worktrees && context.project.isolation === 'worktree') {
+      // 远程节点项目不开服务端 worktree：git 仓库在另一台电脑上，服务器这边看不见。
+      if (worktrees && !boundPath && context.project.isolation === 'worktree' && context.chat.writable !== false) {
         try {
           isolated = worktrees.byTicket(ticket.id) || worktrees.prepare({
             projectPath: context.project.path,
             ticketId: ticket.id,
-            threadId: ticket.conversationId || ticket.projectChatId || ''
+            threadId: ticket.conversationId || ticket.projectChatId || '',
+            sharedDirs: context.project.worktreeShared || []
           });
+          if (isolated) isolated = worktrees.markWorking(isolated.id) || isolated;
         } catch { isolated = null; }
       }
       return {
@@ -641,7 +669,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         executorInput: {
           ...current,
           prompt: typeof current.prompt === 'string' && current.prompt.trim() ? current.prompt : String(ticket.command || ''),
-          workspace: isolated?.path || context.project.path,
+          workspace: isolated?.path || boundPath || context.project.path,
           write: current.write === undefined ? context.chat.writable !== false : current.write === true,
           ...(context.chat.sessionId && !current.resume ? { resume: context.chat.sessionId } : {})
         }
@@ -1084,14 +1112,16 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
           // （model 的 artifacts.cli.artifacts、CLI 的 files），否则变更档案里永远是空的。
           // 失败也要记：文件确实被改过，这件事跟这次任务算不算成功无关。
           const reported = reportedFiles(task);
+          // 远程项目的文件在另一台电脑上，服务器这边的 git/mtime 差集没有意义；用执行器自己报告的产出。
+          const remoteProject = project?.remote === true;
           // 隔离执行时改动发生在工作树里：按基线差集取文件，主工作区的快照不适用。
           const isolated = worktrees?.byTicket(ticket.id) || null;
           const gitFiles = isolated
             ? worktrees.changedSince(isolated.id)
-            : (status === 'completed' ? changedSinceSnapshot(ticket.id, project.path) : []);
+            : (!remoteProject && status === 'completed' ? changedSinceSnapshot(ticket.id, project.path) : []);
           // 非 Git 项目没有 diff 可用：按执行开始时间扫 mtime，否则产物页永远只有执行器主动报告的少数文件。
           const scanStart = Date.parse(assignment?.startedAt || ticket.startedAt || ticket.createdAt || '') || 0;
-          const touched = project && !projects.isGitRepo(project.path) && scanStart
+          const touched = project && !remoteProject && !projects.isGitRepo(project.path) && scanStart
             ? projects.filesModifiedSince(project.path, scanStart)
             : [];
           const changedFiles = project
@@ -1112,13 +1142,11 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
             } catch { /* 变更档案写入失败不影响工单状态。 */ }
           }
           if (project && status !== 'completed') changedSinceSnapshot(ticket.id, project.path);
-          // 工作树里的改动提交到独立分支 lagent/<短 id>，然后释放目录；不合回、不推送。
-          // 提交失败就保留工作树，让人能看到现场。
+          // 工作区停在 review：等人看 diff、提交、合并。不合回、不推送，
+          // 也不再自动释放目录——释放了就没有现场可复核。
           if (isolated) {
-            try {
-              worktrees.commit(isolated.id, `lagent: ${String(ticket.title || '').slice(0, 120)}`);
-              worktrees.release(isolated.id);
-            } catch { /* 保留工作树待人工处理。 */ }
+            try { worktrees.finish(isolated.id, { status: status === 'completed' ? 'review' : 'failed' }); }
+            catch { /* 工作区状态写失败不影响工单结算。 */ }
           }
           if (project) {
             recordProjectMemory(project, {
@@ -1870,7 +1898,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       hidden: true,
       title: `${conversation.title || '会话'} · ${active.name || agentId}`,
       ...(PERMISSIONS.includes(permission) ? { permission } : {})
-    }).chat;
+    });
   }
 
   function dispatchConversationRun(conversation, agentId, text, { turnId, settings = null, role = 'answer', clientRequestId, executorInput } = {}) {
@@ -2696,8 +2724,20 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       return plan.projectChatId?db.get('project-chat',plan.projectChatId)?.projectId||null:null;
     },
     getProject(id){return projects.getProject(id);},
+    // 其它模块（连接器、注意力）只需要「项目下可见的对话」与「对话属于哪个项目」，
+    // 不要再直接按 store 集合名猜测；项目数据走 work-* 前缀，猜错会静默得到空列表。
+    projectChats(projectId){return projects.listChats(projectId).filter(chat=>chat.hidden!==true);},
+    projectOfChat(chatId){
+      if(typeof chatId!=='string'||!chatId)return '';
+      return projects.getChat(chatId)?.projectId||'';
+    },
+    getBotProfile(executorId){return botProfile.get(executorId);},
+    saveBotProfile(executorId,input){return botProfile.save(executorId,input);},
     setProjectIsolation(id,mode){return projects.setIsolation(id,mode);},
+    setProjectWorktreeShared(id,input){return projects.setWorktreeShared(id,input);},
     importProject(input){return projects.importProject(input);},
+    bindProjectNode(id,input){return projects.bindProjectNode(id,input);},
+    unbindProjectNode(id){return projects.unbindProjectNode(id);},
     deleteProject(id){
       const project=projects.getProject(id);
       const chatIds=projects.listChats(project.id).map(chat=>chat.id);
@@ -2708,10 +2748,10 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     },
     renameProject(id,input){return projects.renameProject(id,input);},
     listDirectory(input){return projects.listDirectory(input);},
-    projectFiles(id,input){return projectFileService.list(id,typeof input==='string'?input:input?.path);},
-    searchProjectFiles(id,query){return projectFileService.search(id,query);},
-    projectFilePreview(id,file){return projectFileService.preview(id,file);},
-    projectFileSource(id,file){return projectFileService.file(id,file);},
+    projectFiles(id,input){localProjectFiles(id);return projectFileService.list(id,typeof input==='string'?input:input?.path);},
+    searchProjectFiles(id,query){localProjectFiles(id);return projectFileService.search(id,query);},
+    projectFilePreview(id,file){localProjectFiles(id);return projectFileService.preview(id,file);},
+    projectFileSource(id,file){localProjectFiles(id);return projectFileService.file(id,file);},
     projectBrief(id){return projects.getBrief(id);},
     saveProjectBrief(id,input,meta){return projects.saveBrief(id,input,meta);},
     async verifyTicket(id){
@@ -2997,7 +3037,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       const stamp=Date.now().toString(36);
       const created=conversations.create({id:`conv-dispatch-${stamp}`,title:text,goal:text,projectId,agentIds:wanted});
       const conversation=conversations.getRaw(created.id);
-      const host=projects.createChat(projectId,{executorId:LAGENT_EXECUTOR_ID,title:text,conversationId:conversation.id}).chat;
+      const host=projects.createChat(projectId,{executorId:LAGENT_EXECUTOR_ID,title:text,conversationId:conversation.id});
       if(windowTarget){
         projects.createChat(projectId,{executorId:'window',...windowTarget,conversationId:conversation.id,hidden:true,title:`${text.slice(0,40)} · 窗口`});
       }
@@ -3340,7 +3380,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       // write() 返回的是 publicTicket（会剥掉 executorInput），直接执行必须用原始记录，否则会写回一份空的执行输入。
       const created=write(record);
       if(project)touchProjectChat(project.chat,{lastTicketId:created.id});
-      if(project)takeGitSnapshot(created.id,project.project.path,project.project.id);
+      if(project&&project.project.remote!==true)takeGitSnapshot(created.id,project.project.path,project.project.id);
       // 直接执行：start() 会把工单推进到 working 并调用执行器；失败时保留现场让用户能看到原因。
       if(auto)try{return start(record);}catch(error){return get(created.id);}
       return created;
@@ -3413,7 +3453,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       }
       const created=write(record);
       touchProjectChat(project.chat,{lastTicketId:created.id});
-      takeGitSnapshot(created.id,project.project.path,project.project.id);
+      if(project.project.remote!==true)takeGitSnapshot(created.id,project.project.path,project.project.id);
       audit(created.id,'routine-suggest',activeId,'created',clientRequestId||'');
       return created;
     },

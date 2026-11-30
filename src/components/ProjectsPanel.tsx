@@ -3,11 +3,17 @@ import { Bot, Brain, ChevronLeft, ChevronRight, ClipboardCopy, Download, File as
 import { api } from '../api';
 import { Modal } from './ui';
 import { ProjectFiles } from './ProjectFiles';
+import { ReviewPanel } from './ReviewPanel';
 import { FileKindIcon, FILE_KIND_LABELS, FilePreviewBody, fileKindFromPath, formatFileSize, formatFileTime, useProjectFilePreview } from './ProjectFilePreview';
 import type { WorkProject, WorkProjectBrief, WorkProjectChange, WorkProjectChat, WorkProjectMemory, WorkProjectSession, WorkWorktree } from '../superagent';
 import { STATUS_LABELS } from '../status';
 import { EXECUTOR_LABELS } from '../executor-label';
 import '../projects.css';
+
+const WORKSPACE_STATUS: Record<string, string> = {
+  ready: '待开始', working: '执行中', review: '待复核', committed: '已提交',
+  merged: '已合并', released: '已释放', removed: '已删除', failed: '失败'
+};
 
 type Props = {
   notify: (text: string, error?: boolean) => void;
@@ -22,6 +28,17 @@ type Props = {
   onOpenChat?: (projectId: string, chatId: string) => void;
   onBackToProjects?: () => void;
 };
+
+// 节点上报的工作区被服务端归一化成小写正斜杠，本机选中的路径可能是反斜杠，比较前要统一。
+function workspaceCovers(root: string, target: string) {
+  const clean = (value: string) => value.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  const dir = clean(root);
+  if (!dir) return false;
+  const windows = /^[a-z]:[\\/]/i.test(target);
+  const base = windows ? clean(target).toLowerCase() : clean(target);
+  const rootDir = windows ? dir.toLowerCase() : dir;
+  return base === rootDir || base.startsWith(`${rootDir}/`);
+}
 
 export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'codex'], focusProjectId = null, focusChatId = null, requestImport = 0, onState, onFocusProject, mode = 'manage', onOpenChat, onBackToProjects }: Props) {
   const projectMode = mode === 'project';
@@ -54,9 +71,13 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
   const [brief, setBrief] = useState<WorkProjectBrief | null>(null);
   const [briefDraft, setBriefDraft] = useState({ goal: '', summary: '', keyPoints: '', decisions: '', constraints: '', openQuestions: '', nextSteps: '', verifyCommands: '' });
   const [changes, setChanges] = useState<WorkProjectChange[]>([]);
-  // 隔离执行：项目开关 + 进行中的工作树。服务端未开 LAGENT_WORKTREE 时列表为空。
+  // 隔离执行：项目开关 + 工作区列表。服务端 LAGENT_WORKTREE=0 时列表为空。
   const [worktrees, setWorktrees] = useState<WorkWorktree[]>([]);
   const [isolationBusy, setIsolationBusy] = useState(false);
+  // 工作区详情：行级评审 + 提交/合并/清理。
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
+  const [workspaceBusy, setWorkspaceBusy] = useState('');
+  const [sharedDraft, setSharedDraft] = useState('');
   const [archiveBusy, setArchiveBusy] = useState('');
   const [confirm, setConfirm] = useState<{ title: string; body?: string; quote?: string; notes?: string[]; label: string; run: () => Promise<void> } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
@@ -64,6 +85,8 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
   const [changeSummary, setChangeSummary] = useState('');
 
   const project = useMemo(() => projects.find(item => item.id === activeProjectId) || null, [projects, activeProjectId]);
+  const sharedKey = (project?.worktreeShared || []).join('\n');
+  useEffect(() => { setSharedDraft(sharedKey); }, [project?.id, sharedKey]);
   const chat = useMemo(() => project?.chats.find(item => item.id === activeChatId) || null, [project, activeChatId]);
   // 产物不看工单，只看项目变更档案：同一路径可能被多次改动，合并成一行。
   const artifactRows = useMemo(() => {
@@ -113,7 +136,9 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
       const next = project.isolation === 'worktree' ? 'direct' : 'worktree';
       const result = await api.workSetIsolation(project.id, next);
       setProjects(previous => previous.map(item => item.id === result.project.id ? { ...item, ...result.project } : item));
-      notify(next === 'worktree' ? '已开启隔离执行：之后的任务在独立工作树里运行。' : '已关闭隔离执行，任务直接在当前项目目录运行。');
+      if (next === 'worktree' && activeProjectId) await reloadWorktrees(activeProjectId);
+      else setWorktrees([]);
+      notify(next === 'worktree' ? '已开启隔离执行：之后的写任务在独立工作区里运行。' : '已关闭隔离执行，任务直接在当前项目目录运行。');
     } catch (cause) { notify((cause as Error).message, true); }
     finally { setIsolationBusy(false); }
   };
@@ -123,29 +148,56 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
     catch { setWorktrees([]); }
   };
 
-  const commitWorktree = async (id: string) => {
-    try {
-      const result = await api.workCommitWorktree(id);
-      notify(`已提交到分支 ${result.worktree.branch}；合并时机由你决定。`);
-      if (activeProjectId) await reloadWorktrees(activeProjectId);
-    } catch (cause) { notify((cause as Error).message, true); }
+  const openWorkspace = (item: WorkWorktree) => { setWorkspaceId(item.id); };
+  const currentWorkspace = worktrees.find(item => item.id === workspaceId) || null;
+  const refreshWorkspace = async () => {
+    if (!activeProjectId) return;
+    await reloadWorktrees(activeProjectId);
+    await loadProjects(true);
   };
 
-  const releaseWorktree = async (id: string) => {
+  const commitWorkspace = async (id: string) => {
+    setWorkspaceBusy('commit');
+    try {
+      const result = await api.workCommitWorktree(id);
+      notify(`已提交到分支 ${result.workspace.branch}；下一步可以合并回主工作区。`);
+      await refreshWorkspace();
+    } catch (cause) { notify((cause as Error).message, true); }
+    finally { setWorkspaceBusy(''); }
+  };
+
+  const mergeWorkspace = async (id: string) => {
+    setWorkspaceBusy('merge');
+    try {
+      const result = await api.workMergeWorkspace(id, { confirm: true, strategy: 'squash' });
+      notify(result.workspace.status === 'merged' ? '已合并回主工作区；没有推送远程。' : '合并完成。');
+      await refreshWorkspace();
+    } catch (cause) { notify((cause as Error).message, true); }
+    finally { setWorkspaceBusy(''); }
+  };
+
+  const releaseWorkspace = async (id: string) => {
+    setWorkspaceBusy('release');
     try {
       const result = await api.workReleaseWorktree(id);
-      notify(`已清理工作树目录，分支 ${result.branch} 保留在主仓库里。`);
-      if (activeProjectId) await reloadWorktrees(activeProjectId);
+      notify(`已清理工作区目录，分支 ${result.branch} 保留在主仓库里。`);
+      if (workspaceId === id) setWorkspaceId(null);
+      await refreshWorkspace();
     } catch (cause) { notify((cause as Error).message, true); }
+    finally { setWorkspaceBusy(''); }
   };
-  // 侧栏「添加本地文件夹」：打开导入表单，并把焦点放进路径输入框。
-  useEffect(() => {
-    if (!requestImport) return;
-    setEditorOpen(true);
-    setPathDraft('');
-    setNameDraft('');
-    setBrowserOpen(false);
-  }, [requestImport]);
+
+  const saveSharedDirs = async () => {
+    if (!project) return;
+    setIsolationBusy(true);
+    try {
+      const shared = sharedDraft.split(/\r?\n|,/).map(value => value.trim()).filter(Boolean);
+      const result = await api.workSetWorktreeShared(project.id, shared);
+      setProjects(previous => previous.map(item => item.id === result.project.id ? { ...item, ...result.project } : item));
+      notify(shared.length ? '共享目录已保存，下一个工作区生效。' : '已清空共享目录配置。');
+    } catch (cause) { notify((cause as Error).message, true); }
+    finally { setIsolationBusy(false); }
+  };
   // 把项目 / 会话的选择同步给外壳侧栏，侧栏据此高亮。
   useEffect(() => {
     onState?.({ projects, projectId: activeProjectId, chatId: activeChatId });
@@ -156,6 +208,7 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
     if (!activeProjectId) return;
     setSessionsOpen(false); setSessions(null);
     setTab('chat'); setBrief(null); setChanges([]); setChangeTitle(''); setChangeSummary(''); setMemory(null); setArtifactPath(null);
+    setWorkspaceId(null);
   }, [activeProjectId]);
   useEffect(() => {
     if (!activeProjectId) { setActiveChatId(null); return; }
@@ -204,7 +257,16 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
     if (!value) { notify('请填写项目文件夹的绝对路径。', true); return; }
     setBusy('import');
     try {
-      const result = await api.workImportProject(value, name?.trim() || undefined);
+      let result;
+      try {
+        result = await api.workImportProject(value, name?.trim() || undefined);
+      } catch (cause) {
+        // 云端服务看不到本机路径：改走已映射该目录的本机执行节点。
+        const { nodes } = await api.workNodes().catch(() => ({ nodes: [] }));
+        const node = nodes.find(item => item.online && item.workspaces?.some(root => workspaceCovers(root, value)));
+        if (!node) throw cause;
+        result = await api.workImportRemoteProject(node.nodeId, value, name?.trim() || undefined);
+      }
       await loadProjects(true);
       setActiveProjectId(result.project.id);
       setEditorOpen(false); setPathDraft(''); setNameDraft('');
@@ -212,6 +274,15 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
     } catch (cause) { notify((cause as Error).message, true); }
     finally { setBusy(''); }
   };
+  // 侧栏「添加本地文件夹」：桌面端直接弹系统文件夹选择框，浏览器端退回手动输入。
+  useEffect(() => {
+    if (!requestImport) return;
+    setPathDraft('');
+    setNameDraft('');
+    setBrowserOpen(false);
+    if (window.lagentDesktop?.pickFolder) { void pickFolder(); return; }
+    setEditorOpen(true);
+  }, [requestImport]);
   const openSessions = async () => {
     if (!project) return;
     setSessionsOpen(true);
@@ -460,23 +531,48 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
               <div className="pj-overview-stat"><span>最近更新</span><strong>{brief ? new Date(brief.updatedAt).toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' }) : '—'}</strong></div>
             </div>
             <section className="pj-overview-block pj-isolation">
-              <h3>隔离执行</h3>
+              <h3>工作区</h3>
               <p>{project?.isolation === 'worktree'
-                ? '已开启：任务在独立工作树里执行，你正在编辑的文件不会被改动；结束后改动提交到独立分支，合并时机由你决定。'
-                : '关闭：任务直接在项目目录里执行。开启后 Agent 改坏代码也只影响工作树，主工作区保持原样。'}</p>
+                ? '已开启：写任务在独立 git 工作区里执行，主工作区文件不动；结束后停在「待复核」，由你提交和合并。'
+                : '关闭：任务直接在项目目录里执行。开启后 Agent 改坏代码也只影响工作区，主工作区保持原样。'}</p>
               <div className="pj-head-actions">
                 <button type="button" className={`pj-btn ${project?.isolation === 'worktree' ? '' : 'pj-primary'}`} disabled={isolationBusy} onClick={() => void toggleIsolation()}>
                   {isolationBusy ? '处理中…' : project?.isolation === 'worktree' ? '关闭隔离执行' : '开启隔离执行'}
                 </button>
+                {project?.isolation === 'worktree' && <button type="button" className="pj-btn" onClick={() => activeProjectId && void reloadWorktrees(activeProjectId)}>刷新</button>}
               </div>
-              {project?.isolation === 'worktree' && (worktrees.length
-                ? <ul className="pj-worktrees">{worktrees.map(item => <li key={item.id}>
-                    <code>{item.branch}</code>
-                    <span>{item.ticketId ? `工单 ${item.ticketId.slice(0, 8)}` : '等待任务'}{item.files?.length ? ` · ${item.files.length} 个文件` : ''}</span>
-                    <button type="button" className="pj-link" onClick={() => void commitWorktree(item.id)}>提交</button>
-                    <button type="button" className="pj-link" onClick={() => void releaseWorktree(item.id)}>清理</button>
-                  </li>)}</ul>
-                : <p>还没有进行中的隔离工作树，下一次任务开始时自动创建。</p>)}
+              {project?.isolation === 'worktree' && <>
+                <label className="pj-workspace-shared">
+                  <span>共享目录（每行一个，必须已在 .gitignore 中）</span>
+                  <textarea rows={2} value={sharedDraft} onChange={event => setSharedDraft(event.target.value)} placeholder={'node_modules\n.cache'} />
+                  <button type="button" className="pj-btn" disabled={isolationBusy} onClick={() => void saveSharedDirs()}>保存共享目录</button>
+                </label>
+                {worktrees.length
+                  ? <ul className="pj-workspaces">{worktrees.map(item => <li key={item.id}>
+                      <button type="button" className="pj-workspace-main" onClick={() => openWorkspace(item)}>
+                        <span className="pj-workspace-title"><code>{item.branch}</code><em className={`pj-workspace-status is-${item.status}`}>{WORKSPACE_STATUS[item.status] || item.status}</em></span>
+                        <span className="pj-workspace-meta">{item.name && item.name !== item.branch ? `${item.name} · ` : ''}{item.ticketId ? `工单 ${item.ticketId.slice(0, 8)} · ` : ''}{item.changedFiles ? `${item.changedFiles} 个文件` : '暂无改动'}{item.additions ? ` +${item.additions}` : ''}{item.deletions ? ` -${item.deletions}` : ''}</span>
+                      </button>
+                      <span className="pj-workspace-actions">
+                        {['review', 'working', 'ready', 'active'].includes(item.status) && <button type="button" className="pj-link" disabled={workspaceBusy === 'commit'} onClick={() => void commitWorkspace(item.id)}>提交</button>}
+                        {item.status === 'committed' && <button type="button" className="pj-link" disabled={workspaceBusy === 'merge'} onClick={() => setConfirm({
+                          title: '合并回主工作区？',
+                          body: `分支 ${item.branch} 会以 squash 方式合进当前分支。合并前要求主工作区没有未提交改动；冲突会自动中止。`,
+                          quote: item.branch,
+                          label: '合并',
+                          run: () => mergeWorkspace(item.id)
+                        })}>合并</button>}
+                        <button type="button" className="pj-link" disabled={workspaceBusy === 'release'} onClick={() => setConfirm({
+                          title: '清理这个工作区？',
+                          body: '目录会被删除；分支保留在主仓库里，之后仍可手动合并。未提交的改动会丢失。',
+                          quote: item.branch,
+                          label: '清理',
+                          run: () => releaseWorkspace(item.id)
+                        })}>清理</button>
+                      </span>
+                    </li>)}</ul>
+                  : <p>还没有进行中的工作区，下一次写任务开始时自动创建。</p>}
+              </>}
             </section>
 
             <section className="pj-overview-block">
@@ -694,6 +790,48 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
         </footer>
       </div>
     </div>}
+
+    {currentWorkspace && <Modal
+      title={`工作区 ${currentWorkspace.branch}`}
+      subtitle={`${WORKSPACE_STATUS[currentWorkspace.status] || currentWorkspace.status} · ${currentWorkspace.changedFiles || 0} 个文件改动`}
+      close={() => { if (!workspaceBusy) setWorkspaceId(null); }}
+      wide
+    >
+      <div className="pj-workspace-drawer">
+        <div className="pj-workspace-drawer-head">
+          <span>
+            {currentWorkspace.name && currentWorkspace.name !== currentWorkspace.branch ? <strong>{currentWorkspace.name}</strong> : null}
+            <span>{currentWorkspace.ticketId ? `工单 ${currentWorkspace.ticketId.slice(0, 8)} · ` : ''}{currentWorkspace.startRef ? `基线 ${currentWorkspace.startRef.slice(0, 8)}` : '以任务开始为基线'}</span>
+          </span>
+          <span className="pj-head-actions">
+            {['review', 'working', 'ready', 'active'].includes(currentWorkspace.status) && <button type="button" className="pj-btn pj-primary" disabled={workspaceBusy === 'commit'} onClick={() => void commitWorkspace(currentWorkspace.id)}>提交</button>}
+            {currentWorkspace.status === 'committed' && <button type="button" className="pj-btn pj-primary" disabled={workspaceBusy === 'merge'} onClick={() => setConfirm({
+              title: '合并回主工作区？',
+              body: `分支 ${currentWorkspace.branch} 会以 squash 方式合进当前分支。合并前要求主工作区没有未提交改动；冲突会自动中止。`,
+              quote: currentWorkspace.branch,
+              label: '合并',
+              run: () => mergeWorkspace(currentWorkspace.id)
+            })}>合并</button>}
+            <button type="button" className="pj-btn pj-danger" disabled={workspaceBusy === 'release'} onClick={() => setConfirm({
+              title: '清理这个工作区？',
+              body: '目录会被删除；分支保留在主仓库里。未提交的改动会丢失。',
+              quote: currentWorkspace.branch,
+              label: '清理',
+              run: () => releaseWorkspace(currentWorkspace.id)
+            })}>清理</button>
+          </span>
+        </div>
+        {currentWorkspace.shared?.linked?.length ? <p className="pj-note">共享目录：{currentWorkspace.shared.linked.join('、')}</p> : null}
+        {currentWorkspace.includes?.skipped?.length ? <p className="pj-note">未复制的文件：{currentWorkspace.includes.skipped.map(item => `${item.path}（${item.reason}）`).join('；')}</p> : null}
+        <ReviewPanel
+          key={`${currentWorkspace.id}-${currentWorkspace.status}`}
+          workspaceId={currentWorkspace.id}
+          threadId={currentWorkspace.threadId}
+          executors={allowedExecutors.map(id => ({ id, name: EXECUTOR_LABELS[id] || id }))}
+          notify={notify}
+        />
+      </div>
+    </Modal>}
 
     {confirm && <Modal title={confirm.title} subtitle={confirm.quote ? '这一步无法撤销。' : confirm.body} close={() => { if (!confirmBusy) setConfirm(null); }}>
       <div className="pj-confirm">

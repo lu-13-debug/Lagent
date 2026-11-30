@@ -270,6 +270,23 @@ export function createCheckpointService(store, {
     }
   }
 
+  // 供行级评审使用：按会话或检查点返回完整（不截断）的 per-file diff 文本。
+  // 直接模式没有工作区，评审只能基于检查点基线；截断会导致后半段行无法锚定。
+  function reviewDiff({ threadId = '', checkpointId = '' } = {}) {
+    const input = text(threadId, 120) ? { threadId, scope: 'session' } : { checkpointId, scope: 'workspace' };
+    const { rows } = resolveScope(input);
+    const project = rows[0].projectPath;
+    const paths = [...new Set(rows.flatMap(row => row.files.map(file => file.path)))].slice(0, maxFiles);
+    const files = [];
+    for (const relative of paths) {
+      try {
+        const output = String(git(project, ['diff', '--no-color', 'HEAD', '--', relative], { timeout: 8000, maxBuffer: 16 * 1024 * 1024 }));
+        if (output.trim()) files.push({ path: relative, diff: output });
+      } catch { /* 单个文件读不到不影响其它文件。 */ }
+    }
+    return { projectPath: project, files };
+  }
+
   // 执行回滚：必须带 preview 返回的 token，并要求 confirm === true。
   function restore(input = {}) {
     if (input.confirm !== true) throw checkpointError('回滚需要显式二次确认（confirm: true）', 400);
@@ -328,5 +345,5 @@ export function createCheckpointService(store, {
       .slice(0, limit);
   }
 
-  return { capture, list, get, preview, restore, restores, prune, remove, root: () => root };
+  return { capture, list, get, preview, restore, restores, reviewDiff, prune, remove, root: () => root };
 }

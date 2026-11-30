@@ -63,3 +63,14 @@ test('未就绪时不能缓存任务摘要或通过旧菜单触发新建', () =>
   assert.equal(menu.some(item => item.label?.includes('旧账号任务')), false);
   controller.setState('login'); staleNew.click(); assert.equal(created, 0);
 });
+
+test('未读数进托盘提示与「需要你」入口，登录前不显示', () => {
+  let menu, tooltip = '', opened = 0;
+  const tray = { setToolTip(value) { tooltip = value; }, setContextMenu(value) { menu = value; }, on() {}, destroy() {} };
+  const controller = createTrayController({ create: () => tray, buildMenu: value => value, attention: () => { opened++; }, initialCloseToTray: false });
+  controller.start(); controller.setState('ready'); controller.setAttention(3);
+  assert.equal(tooltip, 'Lagent · 3 个需要你');
+  menu.find(item => item.label === '需要你（3）').click(); assert.equal(opened, 1);
+  controller.setAttention(1000); assert.match(tooltip, /999/);
+  controller.setState('login'); assert.equal(tooltip, 'Lagent');
+});

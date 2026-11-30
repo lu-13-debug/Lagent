@@ -1,5 +1,53 @@
 # 更新记录
 
+## 1.4.0 — 2026-11-30
+
+- 新增可选编排协议（`LAGENT_ORCH_PROTOCOL=1`）：Run 下的 Task、每次执行尝试 Dispatch、worker 邮箱与显式 Gate；重试后旧 Dispatch 迟到的 `worker_done` 只记 `stale`，不结算新尝试。
+- Dispatch 只有拿到退出码或明确确认进程退出才能结算；心跳超时标 `unverifiable` 并把任务退回可派发，不把失联当完成。
+- worker 提问/回答进入结构化邮箱；Gate 未决议时任务不能派发，重复决议幂等、冲突决议 409；依赖未完成同样拒绝派发。
+- 运行详情新增「执行尝试」：状态、工作区、最后活动、待回答问题输入框与闸门放行/拒绝；CLI 新增 `workers` 与 `gates` 命令。
+- 新增 GitHub 连接器：`GET/PUT /api/work/connectors/github` 配置仓库到项目的映射、触发标签、@提及与是否回帖；`POST /api/work/connectors/github/webhook` 用 HMAC-SHA256 验签，`X-GitHub-Delivery` 幂等，重复投递只回 202 不再建单。
+- Issue、Issue 评论、PR 行级评审与失败检查都可以建单；没有映射的仓库、机器人账号、未命中标签/提及的事件直接忽略；工单进入终态后只回帖摘要与线程链接，不回日志、提示词或密钥。
+- 连接器默认关闭；webhook 密钥与回帖令牌只从 `LAGENT_GITHUB_WEBHOOK_SECRET`、`LAGENT_GITHUB_TOKEN` 读取，不落库；`LAGENT_GITHUB_CONNECTOR=0` 可整体关闭。云端在鉴权前明确返回 `CONNECTOR_CLOUD_UNSUPPORTED`。
+- 新增 Bot 身份（SOUL / MEMORY）：`GET/PUT /api/work/agents/:id/profile` 按执行器保存，各 8KB 上限，疑似密钥拒绝保存；作为稳定前缀注入项目任务提示词，执行器之间互不串档。
+- 设置页新增「GitHub 连接器」卡片：启用开关、密钥配置状态、仓库映射、触发规则、回帖开关与 Agent 身份编辑；新增 `docs/connectors.md`。
+- 修复连接器与注意力按错误集合名读取项目对话的问题：统一走 `engine.projectChats` / `engine.projectOfChat`，不再直接猜 `project-chat` 存储键。
+- 新增手机后台通知（Web Push）：订阅接口 `GET /api/mobile/push/config`、`POST /api/mobile/push/subscribe|unsubscribe`；服务端用 `node:crypto` 实现 RFC 8291 aes128gcm 加密与 RFC 8292 VAPID，不引入第三方推送库。
+- 注意力通知在「需要你 / 完成 / 失败」时同时投递 PWA；沿用静音、安静时段与 30 秒完成合并，通知只带标题、摘要与 `/m?ticket=` 深链，不含提示词、命令或文件内容。
+- VAPID 私钥自动生成并保存到 `data/web-push-vapid.json`（0600），也可用 `LAGENT_VAPID_PRIVATE_KEY` / `LAGENT_VAPID_SUBJECT` 覆盖；`LAGENT_WEB_PUSH=0` 可整体关闭。
+- 每个账号最多保留 20 个订阅；推送 404/410 立即清理，其它失败累计 5 次后清理；手机设置页新增「后台通知」开关，`public/sw.js` 只处理推送与点击，不缓存页面。
+- 新增 `docs/web-push.md`，说明开关、密钥、接口、隐私边界、iPhone/iOS 限制与测试方式。
+- 新增第二台电脑接入：`POST /api/node/pair` 生成 10 分钟有效、最多使用 5 次的配对码；节点首次用配对码注册，之后用节点令牌续注册并保持同一 `nodeId`。`LAGENT_NODE_PAIRING_CODE` 或状态目录的 `pairing-code.txt` 均可提供配对码，成功后自动删除文件。
+- 节点注册时上报允许的工作目录（`LAGENT_NODE_WORKSPACES` 按系统路径分隔符追加）；未声明的目录一律拒绝执行与文件请求，声明目录下的子项目允许。旧节点未上报时保持兼容。
+- 节点掉线不再立刻把排队任务判失败：默认保留 5 分钟（`LAGENT_NODE_OFFLINE_GRACE_MS`），期间重连会把任务接回队列，超时才标失败并写明原因；服务重启同样保留。节点进程重启时，上一进程遗留的运行中任务在首次注册时明确失败并通知引擎，不会永远停在“执行中”。
+- 项目支持绑定第二台电脑：`PUT/DELETE /api/work/projects/:id/remote`，也可以直接 `POST /api/work/projects` 带 `{nodeId, path}` 导入远程项目（服务器不校验本地是否存在）；派发给该节点执行器时工作目录自动换成那台电脑的路径，本机执行器仍用本地路径。
+- 设置页新增「第二台电脑」卡片：生成/复制配对码、查看在线状态与允许目录、导入远程项目或绑定现有项目、解除绑定；新增 `docs/second-computer.md`。
+- 新增质量棘轮 `scripts/check-ratchets.mjs` 与 `config/` 基线：`engine.js` 行数、超大文件数、`application/` 违禁依赖、路由层同步文件操作、适配器外的 `execFileSync` 只许下降；`npm run gate:arch` 同时跑分层依赖与棘轮，`npm run check:changed` 串联类型检查、架构闸门与完整测试。
+- 新增 `AGENTS.md`：复用优先、命名与注释、跨平台/远程/手机/非 git 项目的底线、测试规则、质量闸门与密钥边界。
+- `lagent doctor` 扩展为执行前体检：在服务、工作台、执行器之外增加网络延迟、Node 版本（≥22）、磁盘可用空间检查；`--bundle [--out 文件]` 生成 0600 诊断包，只含版本、平台、检查结果、执行器安装/登录状态与工单状态计数，不含提示词、命令输出、凭据或项目路径。服务不可达时仍检查本机并给出诊断包，有阻断项时退出码为 1。
+- 桌面端新增应用内更新：启动连接服务后 30 秒安静检查 GitHub 最新稳定发布，有新版本才弹窗，离线或无更新不打扰；下载后二次校验 SHA256，可「立即安装」退出当前程序并启动安装向导，「显示文件」手动运行，或稍后再装。
+- 安装向导按 appId 覆盖升级，不需要先卸载旧版本；更新地址、重定向域名、发布文件唯一名称与 SHA256 都做白名单校验，安装包未签名时明确提示 SmartScreen 风险。
+
+## 1.3.0 — 2026-11-28
+
+- 工作区产品化：新建项目默认为隔离执行（`LAGENT_WORKTREE=0` 可关闭），写任务自动在独立 git 工作树里跑，只读任务仍直接执行；工单完成不再自动提交并合回，而是停在 `review` 等待人看。
+- 工作区成为一等对象：`/api/work/workspaces` 提供列表、新建、结构化 diff（基线/当前两档）、提交、合并、清理；`status=active` 作为 `ready`/`working`/`review` 的别名，旧接口与旧数据继续可用。
+- 合并必须显式 `confirm: true`，默认 squash 也可选 no-ff；要求工作区与主工作区都干净、工作区已提交，冲突自动中止后恢复原状态；合并只做本地 git 操作，不 push。
+- 工作区准备时按 `.worktreeinclude` 复制文件、按项目配置链接共享目录（Windows 用 junction），并把用户未提交的改动带进去，避免 Agent 基于旧代码开工。
+- 新增行级评审：在 diff 的任意行写批注，锚定 `line + lineHash`；代码移动后在 ±50 行内重新定位，再尝试全文件唯一匹配，失败标 `stale` 而不是悄悄挂错行。
+- 评审可批量发送：只发未发送或发送后又改过的批注，拼成一条带文件、行号与上下文的提示（3000 字上限，超出返回 `PROMPT_TOO_LONG`），一次派发一个工单，发完回写 `ticketId` 与 `sentAt`。
+- 直接模式（无工作区）也能评审：从「本轮改动」的检查点取完整 diff，不套用 3000 字截断。
+- 桌面端项目页新增工作区列表（分支、状态、文件数、增删行、提交/合并/清理）与共享目录配置；会话「本轮改动」页内嵌三栏评审面板，可写批注、解决/重开、预览并发送。
+- 新增 `lagent` CLI（零依赖，Node ≥ 22）：`status`、`doctor`、`login/logout`、`projects`、`agents`、`tickets`（含 `--wait`）、`runs`、`workspaces`、`reviews`、`memory`、`routines`；`--json` 固定输出 `{"ok":true,"result":...}`，错误写 stderr 为 `error: <CODE>: <message>`。
+- CLI 合并类动作同样要求 `--confirm`，审批与停止仍由人决定；会话 Cookie 只保存在本机，且只在登录时的同一地址下使用。
+- 新增 `docs/lagent-cli.md` 与 `docs/skills/lagent-cli/SKILL.md`，说明命令、输出契约、退出码与 Agent 使用边界。
+- 新增统一注意力状态（`queued/working/needs_you/done/failed/idle`）：工单、审批事件折算到同一线程记录，收件箱与托盘共用一份未读数；`status=active` 之外不再靠客户端各自拼状态。
+- 通知只在需要你、完成、失败时发：按「线程 + 状态 + 事件 id」去重，重连补发与刷新不重复弹；同一线程 30 秒内的多次完成合并为一次，失败与待确认不合并。
+- 桌面端新增系统通知与深链：点击通知或 `lagent://thread/<id>` / `lagent://inbox` 回到对应线程；主进程二次校验标题、正文与线程 id，不传提示词与命令原文。
+- 通知设置支持分类静音、项目静音、安静时段（跨午夜）与「只显示通用文案」；只停弹窗，收件箱照常记录。`LAGENT_ATTENTION=0` 可整体关闭。
+- 工作详情收件箱新增「最近状态」与通知设置入口，未读数同步到托盘提示与「需要你」菜单；新增 `docs/notifications.md`。
+- 版本号同步到 1.3.0（Android `versionCode 10300`）；新增 `docs/workspaces.md`。
+
 ## 1.2.4 — 2026-11-27
 
 - 新增 append-only 的 run-event 日志：每次运行事件带自增 `seq` 与时间戳，先落库再广播；桌面与手机都按序号对齐，解决刷新/重连后状态接不上、两端看到的事件顺序不一致的问题。

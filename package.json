@@ -1,9 +1,12 @@
 {
   "name": "lagent",
-  "version": "1.2.4",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
   "main": "desktop/main.cjs",
+  "bin": {
+    "lagent": "cli/index.mjs"
+  },
   "author": "Lagent",
   "description": "面向个人与小团队的多 Agent 指挥台",
   "scripts": {
@@ -14,8 +17,10 @@
     "start": "node server/index.js",
     "cloud": "node server/cloud-index.js",
     "cloud:dev": "node --watch server/cloud-index.js",
-    "test": "node --test server/*.test.js server/eval/*.test.js desktop/*.test.cjs src/*.test.mjs src/mobile/*.test.mjs",
+    "test": "node --test server/*.test.js server/eval/*.test.js desktop/*.test.cjs src/*.test.mjs src/mobile/*.test.mjs cli/*.test.mjs",
     "lint:arch": "node scripts/check-architecture.mjs",
+    "gate:arch": "node scripts/check-architecture.mjs && node scripts/check-ratchets.mjs",
+    "check:changed": "tsc --noEmit && npm run gate:arch && npm test",
     "p0:acceptance": "node scripts/p0-acceptance.mjs",
     "bench:dataset": "node scripts/bench-dataset.mjs",
     "desktop:dev": "npm run build && electron .",

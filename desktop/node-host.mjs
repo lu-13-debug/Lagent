@@ -11,6 +11,8 @@
  *   LAGENT_NODE_COOKIE     登录后的 Cookie 头，只在注册时用一次
  *   LAGENT_NODE_STATE      节点状态目录（存 nodeId / token）
  *   LAGENT_NODE_WORKSPACE  默认工作目录，默认 ~/Lagent Workspace
+ *   LAGENT_NODE_WORKSPACES 额外允许的工作目录，按系统路径分隔符（Windows 为 ;）拆开
+ *   LAGENT_NODE_PAIRING_CODE 首次注册的配对码；也可以写到 <stateDir>/pairing-code.txt
  */
 import { mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -24,8 +26,16 @@ import { createProjectFiles } from '../server/work/project-files.js';
 const origin = String(process.env.LAGENT_NODE_URL || '').replace(/\/+$/, '');
 const stateDir = process.env.LAGENT_NODE_STATE || path.join(homedir(), '.lagent-node');
 const workspace = process.env.LAGENT_NODE_WORKSPACE || path.join(homedir(), 'Lagent Workspace');
+// 声明允许派发的工作区：主电脑只能把项目绑定到这些目录，节点拒绝其它路径。
+const workspaces = [...new Set([
+  workspace,
+  ...String(process.env.LAGENT_NODE_WORKSPACES || '').split(path.delimiter)
+].map(item => String(item || '').trim()).filter(Boolean))];
+const pairingFile = path.join(stateDir, 'pairing-code.txt');
 const stateFile = path.join(stateDir, 'node-state.json');
 const pidFile = path.join(stateDir, 'node.pid');
+// 每个进程只把第一次成功注册标记成 fresh；之后的令牌刷新重连不算重启。
+let registeredOnce = false;
 const log = (...args) => console.log(new Date().toISOString(), ...args);
 
 // 单实例锁：pid 文件里记着还活着的节点，新进程直接退出，交给旧节点继续领任务。
@@ -124,19 +134,66 @@ function readCookie() {
   return String(process.env.LAGENT_NODE_COOKIE || '');
 }
 
-async function register() {
-  // 本地服务不需要登录；云端没登录时会返回 401，外层会隔一会儿重试。
-  const cookie = readCookie();
-  const response = await fetch(`${origin}/api/node/register`, {
+function readPairingCode() {
+  try {
+    const value = readFileSync(pairingFile, 'utf8').trim();
+    if (value) return value;
+  } catch { /* 没有配对码文件，看环境变量。 */ }
+  return String(process.env.LAGENT_NODE_PAIRING_CODE || '').trim();
+}
+
+async function postRegister(payload, headers = {}) {
+  return fetch(`${origin}/api/node/register`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
-    body: JSON.stringify({ agents, detected: await detectedProducts, features: ['files'] })
+    headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify(payload)
   });
-  if (!response.ok) throw new Error(`注册失败：HTTP ${response.status} ${(await response.text()).slice(0, 200)}`);
-  const body = await response.json();
+}
+
+async function acceptRegistration(response) {
+  if (!response.ok) return null;
+  const body = await response.json().catch(() => null);
+  if (typeof body?.nodeId !== 'string' || typeof body?.token !== 'string') return null;
   const state = { nodeId: body.nodeId, token: body.token };
   saveState(state);
-  log(`节点已注册：${body.nodeId}`);
+  registeredOnce = true;
+  return state;
+}
+
+async function register(previous) {
+  // fresh 只在新进程的第一次注册时上报：服务端据此把上一进程遗留的「运行中」任务标失败。
+  const base = { agents, detected: await detectedProducts, features: ['files'], workspaces, ...(registeredOnce ? {} : { fresh: true }) };
+  // 1. 已有令牌：续注册保持同一个 nodeId，服务端会把离线期间排队的任务接回队列。
+  if (previous?.token) {
+    const response = await postRegister(base, { authorization: `Bearer ${previous.token}` });
+    const state = await acceptRegistration(response);
+    if (state) {
+      log(`节点已重连：${state.nodeId}`);
+      return state;
+    }
+    if (response.status !== 401) {
+      throw new Error(`注册失败：HTTP ${response.status} ${(await response.text()).slice(0, 200)}`);
+    }
+    log('节点令牌已失效，尝试配对码或登录会话');
+    try { unlinkSync(stateFile); } catch { /* 状态文件可能已不存在 */ }
+  }
+  // 2. 配对码：第二台电脑第一次接入时用，主电脑生成一次即可。
+  const pairingCode = readPairingCode();
+  if (pairingCode) {
+    const response = await postRegister({ ...base, pairingCode });
+    if (response.status === 401) throw new Error('配对码无效或已过期，请在主电脑重新生成');
+    const state = await acceptRegistration(response);
+    if (!state) throw new Error(`注册失败：HTTP ${response.status} ${(await response.text()).slice(0, 200)}`);
+    try { unlinkSync(pairingFile); } catch { /* 环境变量提供的配对码没有文件 */ }
+    log(`节点已用配对码注册：${state.nodeId}`);
+    return state;
+  }
+  // 3. 本机登录会话：本地服务不需要登录；云端没登录时返回 401，外层隔一会儿重试。
+  const cookie = readCookie();
+  const response = await postRegister(base, cookie ? { cookie } : {});
+  const state = await acceptRegistration(response);
+  if (!state) throw new Error(`注册失败：HTTP ${response.status} ${(await response.text()).slice(0, 200)}`);
+  log(`节点已注册：${state.nodeId}`);
   return state;
 }
 
@@ -277,7 +334,7 @@ async function main() {
     if (!refreshing) {
       refreshing = (async () => {
         while (!state) {
-          try { state = await register(); }
+          try { state = await register(state || readState()); }
           catch (error) {
             log(`等待注册：${error?.message || error}`);
             await sleep(10_000);

@@ -19,6 +19,8 @@ const MAX_AGENTS = 12;
 const MAX_PRODUCTS = 32;
 const MAX_QUEUE = 32;
 const MAX_FILE_PATHS = 100;
+const MAX_WORKSPACES = 20;
+const MAX_WORKSPACE_LENGTH = 500;
 const NODE_FILE_TIMEOUT_MS = 30_000;
 export const NODE_TOKEN_TTL_MS = 180 * 24 * 60 * 60 * 1000;
 export const NODE_IDLE_MS = 90_000;
@@ -31,6 +33,20 @@ const normalizeWorkspace = value => typeof value === 'string'
 function cleanFeatures(input) {
   if (!Array.isArray(input)) return [];
   return [...new Set(input.filter(item => item === 'files'))];
+}
+
+// 节点在注册时上报自己允许执行的项目目录。只有声明过的目录才接受工单与文件请求；
+// 旧版节点不上报时保持兼容（空集合 = 不限制），新版节点应尽可能显式上报。
+function cleanWorkspaces(input) {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set();
+  for (const raw of input) {
+    const value = normalizeWorkspace(typeof raw === 'string' ? raw : '');
+    if (!value || value.length > MAX_WORKSPACE_LENGTH || seen.has(value)) continue;
+    seen.add(value);
+    if (seen.size >= MAX_WORKSPACES) break;
+  }
+  return [...seen];
 }
 
 export function loadNodeSecret(dataDir, environment = process.env) {
@@ -116,11 +132,12 @@ function cleanProducts(input) {
   return products;
 }
 
-export function createNodeHub({ store, registry, engine = null, now = Date.now, idleMs = NODE_IDLE_MS }) {
+export function createNodeHub({ store, registry, engine = null, now = Date.now, idleMs = NODE_IDLE_MS, offlineGraceMs = 0 }) {
   if (!store || typeof store.put !== 'function') throw new TypeError('节点中枢需要 store');
   if (!registry || typeof registry.register !== 'function') throw new TypeError('节点中枢需要支持动态注册的执行器表');
   const nodes = new Map();
   const jobs = new Map();
+  const graceMs = Number.isFinite(offlineGraceMs) && offlineGraceMs > 0 ? offlineGraceMs : 0;
   // 文件请求不走执行器：服务器把 op 放进节点队列，节点读取后回传 JSON 或原始字节。
   const fileWaiters = new Map();
   const shortId = value => value.replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase() || 'node';
@@ -147,6 +164,8 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
       ticketId: job.ticketId,
       executorId: job.executorId,
       status: job.status,
+      // 服务端主动判失败（掉线、重启）时错误只写在 job 上，要一起带给引擎，工单才能显示原因。
+      ...(typeof job.error === 'string' && job.error ? { error: job.error } : {}),
       activity: Array.isArray(job.activity) ? job.activity.slice(-MAX_ACTIVITY) : [],
       createdAt: base.createdAt || new Date(job.createdAt).toISOString(),
       updatedAt: new Date(job.updatedAt).toISOString()
@@ -193,10 +212,31 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
     return false;
   };
 
+  // 远程节点只允许在注册时声明过的目录里执行；未声明时保持旧节点的兼容行为。
+  // 节点上报的是「允许的根目录」，根目录下的子项目也应当可以执行；
+  // 但不能把 /foo 当成 /foobar 的前缀。
+  const workspaceDeclared = (node, wanted) => {
+    if (!wanted || !node.allowedWorkspaces?.size) return false;
+    if (node.allowedWorkspaces.has(wanted)) return true;
+    for (const root of node.allowedWorkspaces) {
+      if (wanted.startsWith(`${root}/`)) return true;
+    }
+    return false;
+  };
+
+  function assertWorkspaceAllowed(node, workspace) {
+    const wanted = normalizeWorkspace(workspace);
+    if (!wanted || !node.allowedWorkspaces?.size) return;
+    if (workspaceDeclared(node, wanted)) return;
+    throw Object.assign(new Error('该目录未在远程节点上登记，已拒绝执行'), { status: 403, code: 'NODE_WORKSPACE_NOT_MAPPED' });
+  }
+
   function createRemoteExecutor(node, agent, executorId) {
     return {
       id: executorId,
       __nodeBacked: true,
+      // 引擎用 nodeId 判断「这个项目是否属于这台电脑」，从而换用远程路径。
+      nodeId: node.nodeId,
       name: `${agent.name}（本机）`,
       kind: agent.kind || 'cli',
       available: true,
@@ -208,7 +248,9 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
       start(ticket, assignment, input) {
         if (node.closed) throw Object.assign(new Error('本机节点已断开'), { status: 503, code: 'NODE_OFFLINE' });
         if (node.queue.length >= MAX_QUEUE) throw Object.assign(new Error('本机节点任务队列已满'), { status: 429, code: 'NODE_BUSY' });
-        const workspace = normalizeWorkspace(input?.executorInput?.workspace || input?.workspace);
+        const rawWorkspace = input?.executorInput?.workspace || input?.workspace;
+        assertWorkspaceAllowed(node, rawWorkspace);
+        const workspace = normalizeWorkspace(rawWorkspace);
         if (workspace) node.workspaces.add(workspace);
         const job = {
           id: `node-job-${randomUUID()}`,
@@ -260,7 +302,7 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
     } catch { /* 策略更新失败不影响节点本身可用。 */ }
   }
 
-  function unregisterNode(nodeId, { reason = '节点已断开' } = {}) {
+  function unregisterNode(nodeId, { reason = '节点已断开', preserveQueued = false } = {}) {
     const node = nodes.get(nodeId);
     if (!node) return false;
     node.closed = true;
@@ -286,25 +328,43 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
     syncPolicy(executorIds, true);
     for (const jobId of node.queue) {
       const job = readJob(jobId);
-      if (job && job.status === 'queued') {
+      if (!job || job.status !== 'queued') continue;
+      // 重连宽限期内保留排队任务，节点用同一 nodeId 重新注册后会重新领取；
+      // 宽限期结束仍未回来，由清理器统一标为失败并给出明确原因。
+      if (preserveQueued || graceMs > 0) {
+        job.nodeOfflineAt = now();
+        job.updatedAt = now();
+        persist(job);
+      } else {
         job.status = 'failed';
         job.error = reason;
         job.updatedAt = now();
         persist(job);
+        if (job.kind !== 'file') publishTask(job);
       }
     }
     nodes.delete(nodeId);
     return true;
   }
 
-  function registerNode({ nodeId, userId, agents, detected, features }) {
+  function registerNode({ nodeId, userId, agents, detected, features, workspaces, fresh }) {
     if (typeof nodeId !== 'string' || !nodeId || nodeId.length > 80) throw Object.assign(new Error('节点 id 无效'), { status: 400 });
     if (typeof userId !== 'string' || !userId) throw Object.assign(new Error('节点缺少账号'), { status: 400 });
     const list = cleanAgents(agents);
     if (!list.length) throw Object.assign(new Error('节点没有上报任何可用 Agent'), { status: 400 });
     if (!nodes.has(nodeId) && nodes.size >= MAX_NODES) throw Object.assign(new Error('本账号连接的电脑已达上限'), { status: 429 });
-    unregisterNode(nodeId);
-    const node = { nodeId, userId, agents: [], detected: cleanProducts(detected), features: cleanFeatures(features), workspaces: new Set(), executors: new Map(), previous: new Map(), queue: [], waiters: [], lastSeen: now(), closed: false };
+    // 重新注册（令牌续期/服务重启）时不要把已排队任务判失败，下面会重新接回队列。
+    unregisterNode(nodeId, { reason: '节点重新注册', preserveQueued: true });
+    const node = {
+      nodeId, userId,
+      agents: [],
+      detected: cleanProducts(detected),
+      features: cleanFeatures(features),
+      allowedWorkspaces: new Set(cleanWorkspaces(workspaces)),
+      workspaces: new Set(),
+      executors: new Map(), previous: new Map(), queue: [], waiters: [],
+      lastSeen: now(), closed: false
+    };
     for (const agent of list) {
       const existing = registry.resolve(agent.id);
       // 默认沿用原来的 id（claude-code / codex），界面上的图标、名称和策略都不用改。
@@ -326,6 +386,31 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
     }
     if (!node.agents.length) throw Object.assign(new Error('节点上报的 Agent 都无法注册'), { status: 409 });
     nodes.set(nodeId, node);
+    // 服务重启或短暂断线后，把之前保留的排队任务接回同一节点的队列（旧的先跑）。
+    try {
+      const pending = store.list(JOB_KIND)
+        .filter(job => job?.nodeId === nodeId && job.status === 'queued')
+        .reverse();
+      for (const job of pending) {
+        const { nodeOfflineAt: _offlineAt, ...rest } = job;
+        persist(rest);
+        if (!node.queue.includes(rest.id)) node.queue.push(rest.id);
+      }
+    } catch { /* 任务表读不出来时放弃恢复，不阻塞注册。 */ }
+    // 节点进程重启后，上一进程里「运行中」的任务已经没人执行了；明确失败，避免永远转圈。
+    // fresh 只在新进程第一次注册时为 true，同一进程因令牌刷新重连不会误伤正在跑的任务。
+    if (fresh === true) {
+      try {
+        for (const job of store.list(JOB_KIND)) {
+          if (job?.nodeId !== nodeId || job.status !== 'running') continue;
+          job.status = 'failed';
+          job.error = '本机节点已重启，原任务中断，请重试';
+          job.updatedAt = now();
+          persist(job);
+          if (job.kind !== 'file') publishTask(job);
+        }
+      } catch { /* 清理失败不影响节点注册。 */ }
+    }
     syncPolicy(node.agents.map(agent => agent.executorId));
     return { nodeId, agents: node.agents.map(agent => ({ ...agent })) };
   }
@@ -369,7 +454,7 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
     let found = null;
     for (const node of nodes.values()) {
       if (node.closed || !node.features.includes('files')) continue;
-      const known = node.workspaces.has(wanted) || (() => {
+      const known = workspaceDeclared(node, wanted) || node.workspaces.has(wanted) || (() => {
         try {
           return store.list(JOB_KIND).some(job => job?.nodeId === node.nodeId
             && normalizeWorkspace(job.input?.workspace || job.input?.executorInput?.workspace || job.file?.workspace) === wanted);
@@ -389,6 +474,7 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
     const op = ['describe', 'preview', 'read'].includes(input?.op) ? input.op : '';
     const workspace = typeof input?.workspace === 'string' ? input.workspace.trim() : '';
     if (!op || !workspace) throw Object.assign(new Error('文件请求参数无效'), { status: 400 });
+    assertWorkspaceAllowed(node, workspace);
     const file = { op, workspace };
     if (op === 'describe') {
       file.paths = Array.isArray(input.paths) ? input.paths.filter(item => typeof item === 'string' && item).slice(0, MAX_FILE_PATHS) : [];
@@ -497,8 +583,25 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
       lastSeen: node.lastSeen,
       agents: node.agents.map(agent => ({ ...agent })),
       detected: (node.detected || []).map(product => ({ ...product })),
-      features: [...node.features]
+      features: [...node.features],
+      workspaces: [...node.allowedWorkspaces]
     }));
+  }
+
+  // 宽限期结束后，仍无人领取的排队任务标失败；已经重新连接的节点会先清除 nodeOfflineAt。
+  function expireOfflineJobs() {
+    if (!graceMs) return;
+    const cutoff = now() - graceMs;
+    try {
+      for (const job of store.list(JOB_KIND)) {
+        if (job?.status !== 'queued' || !Number.isFinite(job.nodeOfflineAt) || job.nodeOfflineAt > cutoff) continue;
+        job.status = 'failed';
+        job.error = '本机节点离线超时，任务未执行';
+        job.updatedAt = now();
+        persist(job);
+        if (job.kind !== 'file') publishTask(job);
+      }
+    } catch { /* 任务表不可读时下个周期再试。 */ }
   }
 
   const sweeper = setInterval(() => {
@@ -506,6 +609,7 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
     for (const node of [...nodes.values()]) {
       if (node.lastSeen < cutoff) unregisterNode(node.nodeId, { reason: '本机节点已离线' });
     }
+    expireOfflineJobs();
   }, Math.max(5000, Math.min(30_000, idleMs)));
   sweeper.unref?.();
 
@@ -519,10 +623,12 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
     deliverFile,
     hasNodes,
     listNodes,
+    expireOfflineJobs,
     getJob: id => readJob(id),
     close() {
       clearInterval(sweeper);
-      for (const node of [...nodes.values()]) unregisterNode(node.nodeId);
+      // 配置了宽限期时，服务重启前的排队任务留给节点重连后继续；否则沿用旧的立即失败行为。
+      for (const node of [...nodes.values()]) unregisterNode(node.nodeId, { reason: '服务关闭', preserveQueued: Boolean(graceMs) });
     }
   };
 }

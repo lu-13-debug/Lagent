@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, shell, ipcMain, session, screen, Tray, clipboard, nativeTheme } = require('electron');
+const { app, BrowserWindow, Menu, dialog, shell, ipcMain, session, screen, Tray, Notification, clipboard, nativeTheme } = require('electron');
 
 // 旧版本的环境变量前缀是 DATAAGENT_，这里先搬到 LAGENT_ 上，保住用户已有的配置。
 for (const key of Object.keys(process.env)) {
@@ -16,10 +16,23 @@ const { runUpdate } = require('./update-ui.cjs');
 const { mkdirSync, appendFileSync, readFileSync, writeFileSync, existsSync, renameSync, openSync } = require('node:fs');
 const { spawn } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
-const { desktopPaths, allowedNavigation, isPdfViewerUrl, safeExternalUrl, buildSupportDiagnostic, loadServerUrl, isConnectionSender, probeCloudServer, saveCloudConnection, isLocalServerUrl, probeLocalServer, saveLocalConnection } = require('./runtime.cjs');
+const { desktopPaths, allowedNavigation, isPdfViewerUrl, safeExternalUrl, buildSupportDiagnostic, loadServerUrl, isConnectionSender, probeCloudServer, saveCloudConnection, isLocalServerUrl, probeLocalServer, saveLocalConnection, parseDeepLink, normalizeNotificationPayload } = require('./runtime.cjs');
 
 app.setName('Lagent');
 app.setAppUserModelId('com.lagent.desktop');
+// P0-4：注册 lagent:// 深链；开发模式带上入口脚本，打包后直接用可执行文件。
+try {
+  if (process.defaultApp && process.argv[1]) app.setAsDefaultProtocolClient('lagent', process.execPath, [path.resolve(process.argv[1])]);
+  else app.setAsDefaultProtocolClient('lagent');
+} catch { /* 注册失败不影响主流程，应用内点击仍可用。 */ }
+let pendingDeepLink = null;
+app.on('open-url', (event, url) => {
+  event.preventDefault();
+  const link = parseDeepLink(url);
+  if (!link) return;
+  if (app.isReady() && window) focusDeepLink(link);
+  else pendingDeepLink = link;
+});
 const smoke = process.argv.includes('--smoke-test');
 const customData = process.argv.find(arg => arg.startsWith('--lagent-user-data='));
 if (customData) app.setPath('userData', path.resolve(customData.slice('--lagent-user-data='.length)));
@@ -42,10 +55,14 @@ mkdirSync(paths.logs, { recursive: true });
 const log = message => appendFileSync(path.join(paths.logs, 'desktop.log'), `${new Date().toISOString()} ${message}\n`);
 let trayController;
 let updater;
-let window, connectionWindow, appearanceWindow, cloudOrigin, lastServerUrl = '', clearingSession, switching = false, quitting = false, updating = false;
+let window, connectionWindow, appearanceWindow, cloudOrigin, lastServerUrl = '', clearingSession, switching = false, quitting = false, updating = false, autoUpdateTimer = null, autoUpdateChecked = false;
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => { if (window && !window.isDestroyed()) { if (window.isMinimized()) window.restore(); window.show(); window.focus(); } });
+  app.on('second-instance', (_event, argv = []) => {
+    if (window && !window.isDestroyed()) { if (window.isMinimized()) window.restore(); window.show(); window.focus(); }
+    const link = deepLinkFromArgv(argv);
+    if (link) focusDeepLink(link);
+  });
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', () => {
     quitting = true;
@@ -58,6 +75,7 @@ else {
 
 async function start() {
   log(`启动云端客户端 ${app.getVersion()} / Electron ${process.versions.electron}`);
+  pendingDeepLink = deepLinkFromArgv(process.argv) || pendingDeepLink;
   updater = makeUpdater();
   try { await updater.initialize(); } catch (error) { log(`清理旧更新文件失败：${error.message}`); }
   ipcMain.handle('lagent:connect', async (event, value) => {
@@ -78,6 +96,23 @@ async function start() {
   ipcMain.handle('lagent:tray-summary', handleTraySummary);
   ipcMain.handle('lagent:tray-state', handleTrayState);
   ipcMain.handle('lagent:show-window', event => { if (!trustedSender(event, window?.webContents, cloudOrigin)) return false; showMainWindow(); return true; });
+  // 系统通知只接受标题、正文与线程 id；点击后跳回对应线程，不自带任何命令原文。
+  ipcMain.handle('lagent:notify', (event, value) => {
+    if (!trustedSender(event, window?.webContents, cloudOrigin)) return false;
+    const payload = normalizeNotificationPayload(value);
+    if (!payload || !Notification.isSupported()) return false;
+    try {
+      const notification = new Notification({ title: payload.title, body: payload.body });
+      notification.on('click', () => focusDeepLink(payload.threadId ? { type: 'thread', id: payload.threadId } : { type: 'inbox' }));
+      notification.show();
+      return true;
+    } catch (error) { log(`系统通知失败：${error.message}`); return false; }
+  });
+  ipcMain.handle('lagent:attention-count', (event, count) => {
+    if (!trustedSender(event, window?.webContents, cloudOrigin)) return false;
+    trayController?.setAttention(Number.isSafeInteger(count) ? count : 0);
+    return true;
+  });
   const appearance = createAppearancePolicy({ nativeTheme, getWindow: () => appearanceWindow || window, getOrigin: () => cloudOrigin });
   ipcMain.on('appearance:set-theme', (event, theme) => appearance.set(event, theme));
   nativeTheme.on('updated', appearance.update);
@@ -93,6 +128,31 @@ function showMainWindow() {
   if (!window || window.isDestroyed()) return;
   if (window.isMinimized()) window.restore();
   window.show(); window.focus();
+}
+// 深链可能早于页面加载，先存下，等 did-finish-load 再投递。
+function focusDeepLink(link) {
+  if (!link) return;
+  showMainWindow();
+  const contents = window?.webContents;
+  if (!contents || contents.isDestroyed() || !trustedSender({ sender: contents, senderFrame: contents.mainFrame }, contents, cloudOrigin)) {
+    pendingDeepLink = link;
+    return;
+  }
+  try { contents.send('lagent:open-thread', link); }
+  catch { pendingDeepLink = link; }
+}
+function flushDeepLink() {
+  if (!pendingDeepLink) return;
+  const link = pendingDeepLink;
+  pendingDeepLink = null;
+  focusDeepLink(link);
+}
+function deepLinkFromArgv(argv) {
+  for (const arg of argv || []) {
+    const link = parseDeepLink(arg);
+    if (link) return link;
+  }
+  return null;
 }
 function handleTraySummary(event, value) {
   if (!trustedSender(event, window?.webContents, cloudOrigin)) return false;
@@ -121,6 +181,7 @@ function startTray() {
       const contents = window?.webContents;
       if (contents && trustedSender({ sender: contents, senderFrame: contents.mainFrame }, contents, cloudOrigin)) contents.send('lagent:tray-new');
     },
+    attention: () => focusDeepLink({ type: 'inbox' }),
     quit: () => app.quit(),
     save: value => writeFileSync(traySettingsFile, JSON.stringify({ closeToTray: value }), 'utf8'),
     initialCloseToTray: closeToTray,
@@ -168,6 +229,7 @@ function makeWindow(local) {
   });
   if (!local) {
     trackWindowState(win, state);
+    win.webContents.on('did-finish-load', flushDeepLink);
     win.on('close', event => { if (!quitting && window === win && trayController?.shouldHide()) { event.preventDefault(); win.hide(); } });
     win.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace && window === win) trayController?.clear(); });
     if (state?.maximized) win.maximize();
@@ -311,6 +373,7 @@ async function connectToServer(target) {
   // 登录状态会变，每次页面加载后刷新一次凭据，节点据此注册或续期。
   remote.webContents.on('did-finish-load', () => { void syncNodeCookie(); });
   if (!smoke) void startNodeHost();
+  if (!smoke) scheduleUpdateCheck();
   if (smoke) await smokeTest(remote, target, serverMode);
 }
 async function switchServer() {
@@ -364,13 +427,30 @@ function copySupportDiagnostic() {
 function makeUpdater() {
   return createUpdater({ userData: app.getPath('userData'), currentVersion: app.getVersion(), showFile: file => shell.showItemInFolder(file) });
 }
-async function checkForUpdates() {
+async function checkForUpdates({ auto = false } = {}) {
   if (updating) return;
   updating = true;
   const show = options => window && !window.isDestroyed() ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options);
   try {
-    await runUpdate({ updater, show, open: url => shell.openExternal(url), status: label => { const item = Menu.getApplicationMenu()?.getMenuItemById('check-updates'); if (item) { item.label = label; item.enabled = label === '检查更新…'; } } });
+    await runUpdate({
+      updater,
+      show,
+      auto,
+      open: url => shell.openExternal(url),
+      quit: () => setTimeout(() => app.quit(), 600),
+      status: label => { const item = Menu.getApplicationMenu()?.getMenuItemById('check-updates'); if (item) { item.label = label; item.enabled = label === '检查更新…'; } }
+    });
   } finally { updating = false; }
+}
+
+// 启动后安静检查一次：只有存在新版本才打扰用户，离线或无更新不弹窗。
+function scheduleUpdateCheck() {
+  if (!app.isPackaged || smoke || autoUpdateTimer || autoUpdateChecked) return;
+  autoUpdateTimer = setTimeout(() => {
+    autoUpdateTimer = null;
+    autoUpdateChecked = true;
+    void checkForUpdates({ auto: true });
+  }, 30000);
 }
 async function smokeTest(remote, origin, mode = 'cloud') {
   const deadline = Date.now() + 25000;

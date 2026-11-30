@@ -270,7 +270,8 @@ test('Work默认关闭，开启后契约路由与 SSE 可用', async t => {
   const messages = chunks
     .filter(chunk => chunk.split('\n').some(line => line.startsWith('data: ')))
     .map(chunk => JSON.parse(chunk.split('\n').find(line => line.startsWith('data: ')).slice(6)));
-  assert.deepEqual(new Set(messages.map(message => message.type)), new Set(['ticket', 'assignment', 'report']));
+  // attention 是 P0-4 的派生事件，与工单状态同一条 SSE 下发。
+  assert.deepEqual(new Set(messages.map(message => message.type)), new Set(['ticket', 'assignment', 'report', 'attention']));
 });
 
 function teamArtifact() {

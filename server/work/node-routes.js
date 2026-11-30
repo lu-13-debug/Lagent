@@ -1,5 +1,5 @@
 import express from 'express';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -16,6 +16,24 @@ export function registerNodeRoutes(mount, { resolveHub, authenticate, secret, no
 
   const router = express.Router();
   router.use(express.json({ limit: '2mb' }));
+
+  // P1-4：第二台电脑用一次性配对码注册。配对码 10 分钟有效、最多注册 5 次；
+  // 注册成功后节点拿到长期令牌，之后靠令牌重连，不再需要配对码。
+  const PAIR_TTL_MS = 10 * 60 * 1000;
+  const PAIR_MAX_USES = 5;
+  const pairingCodes = new Map();
+  const PAIR_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const newPairingCode = () => {
+    const bytes = randomBytes(8);
+    return [...bytes].map(byte => PAIR_ALPHABET[byte % PAIR_ALPHABET.length]).join('');
+  };
+  const prunePairingCodes = () => {
+    for (const [code, entry] of pairingCodes) {
+      if (entry.expiresAt <= now() || entry.uses >= PAIR_MAX_USES) pairingCodes.delete(code);
+    }
+    // 防止未认证请求反复生成配对码把内存撑大；正常使用只会有一两个。
+    while (pairingCodes.size > 50) pairingCodes.delete(pairingCodes.keys().next().value);
+  };
 
   const bearer = req => {
     const header = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
@@ -42,13 +60,49 @@ export function registerNodeRoutes(mount, { resolveHub, authenticate, secret, no
     return { hub, ...claims };
   };
 
-  router.post('/register', async (req, res, next) => {
+  // 已登录的电脑生成配对码；本地模式直接可用，云端要求会话。
+  router.post('/pair', async (req, res, next) => {
     try {
       const userId = await authenticate(req);
+      if (typeof userId !== 'string' || !userId) return res.status(401).json({ error: '请先登录后再配对第二台电脑' });
+      prunePairingCodes();
+      const code = newPairingCode();
+      const expiresAt = now() + PAIR_TTL_MS;
+      pairingCodes.set(code, { userId, expiresAt, uses: 0 });
+      res.status(201).json({ code, expiresAt: new Date(expiresAt).toISOString(), maxUses: PAIR_MAX_USES });
+    } catch (error) { next(error); }
+  });
+
+  router.post('/register', async (req, res, next) => {
+    try {
+      let userId;
+      let nodeId = randomUUID();
+      let pairingEntry = null;
+      // 令牌优先：服务重启/断线重连时同一节点用原 nodeId 回来，排队任务可以接回队列。
+      const claims = verifyNodeToken(secret, bearer(req), now());
+      if (claims) {
+        userId = claims.userId;
+        nodeId = claims.nodeId;
+      } else {
+        const code = typeof req.body?.pairingCode === 'string' ? req.body.pairingCode.trim().toUpperCase() : '';
+        if (code) {
+          prunePairingCodes();
+          const entry = pairingCodes.get(code);
+          if (!entry || entry.expiresAt <= now() || entry.uses >= PAIR_MAX_USES) {
+            pairingCodes.delete(code);
+            return res.status(401).json({ error: '配对码无效或已过期，请回到主电脑重新生成', code: 'NODE_PAIRING_INVALID' });
+          }
+          pairingEntry = entry;
+          userId = entry.userId;
+        } else {
+          userId = await authenticate(req);
+        }
+      }
       const hub = resolveHub(userId);
       if (!hub) return res.status(503).json({ error: '工作区暂不可用' });
-      const nodeId = randomUUID();
-      const result = hub.registerNode({ nodeId, userId, agents: req.body?.agents, detected: req.body?.detected, features: req.body?.features });
+      const result = hub.registerNode({ nodeId, userId, agents: req.body?.agents, detected: req.body?.detected, features: req.body?.features, workspaces: req.body?.workspaces, fresh: req.body?.fresh === true });
+      // 注册成功才消耗一次配额：参数错误或节点暂不可用时，用户可以直接重试。
+      if (pairingEntry) pairingEntry.uses++;
       const token = signNodeToken(secret, { nodeId, userId, now: now() });
       res.status(201).json({ nodeId, token, agents: result.agents });
     } catch (error) { next(error); }

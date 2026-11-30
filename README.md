@@ -26,7 +26,7 @@ npm.cmd run cloud
 
 手机端见 **[手机端说明](docs/mobile-app.md)**：`/m` 是响应式指挥台（PWA 可直接加到主屏幕），`mobile/android/` 是对应的 Android WebView 外壳，用配对码连接云端账号。
 
-桌面端连云端时会自动启动 **[本机执行节点](docs/local-agent-node.md)**，把你电脑上的 Claude Code、Codex 注册到账号下，云端的多 Agent 模式因此可以用上本机的 CLI。
+桌面端连云端时会自动启动 **[本机执行节点](docs/local-agent-node.md)**，把你电脑上的 Claude Code、Codex 注册到账号下，云端的多 Agent 模式因此可以用上本机的 CLI。第二台电脑用配对码接入、项目路径映射与离线宽限见 **[第二台电脑](docs/second-computer.md)**。
 
 云端密码使用随机盐散列，登录凭据使用 HttpOnly Cookie。旧会话模式的 API Key 只保留在内存，退出或服务重启后需重新填写；新版持久凭据库见文末配置说明。上传数据和报告保存在所连接的服务器。每次云端模型请求仅向用户指定且管理员已允许的供应商发送业务背景与聚合指标。
 
@@ -238,7 +238,7 @@ node scripts/desktop-smoke.mjs release/win-unpacked/Lagent.exe
 node scripts/desktop-check.mjs <Playwright模块路径> release/win-unpacked/Lagent.exe
 ```
 
-安装包的 SHA256 位于 `release/SHA256SUMS.txt`。首版提供 8 个内置 Skill 节点，按预定义工作流执行；新增领域、节点或分支可在源码注册。「技能与插件」页支持从推荐清单或 GitHub 仓库预览、安装、启停和更新 Skill，插件市场通过本机 Claude Code CLI 安装与更新；当前没有可视化工作流编辑器。
+安装包的 SHA256 位于 `release/SHA256SUMS.txt`。首版提供 8 个内置 Skill 节点，按预定义工作流执行；新增领域、节点或分支可在源码注册。「技能与插件」页支持从推荐清单或 GitHub 仓库预览、安装、启停和更新 Skill，插件市场通过本机 Claude Code CLI 安装与更新，推荐来源与安全边界见 **[技能与插件来源](docs/skills-and-plugins.md)**；当前没有可视化工作流编辑器。
 
 ## 代码结构
 
@@ -246,6 +246,8 @@ node scripts/desktop-check.mjs <Playwright模块路径> release/win-unpacked/Lag
 src/                  React 页面、报告、工作动态与弹窗
 server/               数据解析、指标计算、工作流、账本、模型网关与测试
 scripts/              开发启动与浏览器验收
+config/               质量棘轮基线（只许变好）
+AGENTS.md             给 Agent 的工程规则
 desktop/              Windows 桌面主进程与运行验收
 release/              Windows 安装包与校验文件（构建生成）
 docs/api-contract.md  前后端接口
@@ -255,6 +257,10 @@ data/                 本地运行数据（自动生成，不进入版本控制�
 ```
 
 新增领域时，扩展领域注册信息、数据规范、指标实现和 Skill 工作流。当前仅开放游戏运营，其他领域入口明确标注尚未开放。
+
+## 质量闸门
+
+提交前运行 `npm run check:changed`：TypeScript 类型检查、`npm run gate:arch`（分层依赖 + 质量棘轮）和完整测试。质量基线在 `config/`，只能下降；工程约定见 `AGENTS.md`。
 
 
 ## 多模型与阶段 Skill 工作流（源码新增）

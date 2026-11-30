@@ -997,6 +997,37 @@ export function registerMobilePairingRoutes(app, gateway, { desktopOwner } = {})
   });
 }
 
+// P1-3：Web Push 订阅。推送服务只保存端点与公钥，不保存通知内容；
+// 通知点击打开 /m 深链，正文遵循注意力设置里的通用文案开关。
+export function registerMobilePushRoutes(app, gateway, { ownerId, push } = {}) {
+  if (!gateway || !push) throw new TypeError('移动推送路由需要 gateway 与 push');
+  const auth = req => {
+    if (req.mobileAuthenticated === true && req.mobileDevice) {
+      if (req.mobileDevice.ownerId !== ownerId) throw mobileError('设备认证失败，请重新配对', 401);
+      return req.mobileDevice;
+    }
+    return gateway.authenticateRequest(req, { ownerId });
+  };
+  app.get('/api/mobile/push/config', (req, res) => {
+    const device = auth(req);
+    res.json(push.status(device.ownerId));
+  });
+  app.post('/api/mobile/push/subscribe', (req, res) => {
+    const device = auth(req);
+    const result = push.subscribe({
+      ownerId: device.ownerId,
+      deviceId: device.id,
+      subscription: req.body?.subscription || req.body,
+      userAgent: req.get('user-agent') || ''
+    });
+    res.status(201).json(result);
+  });
+  app.post('/api/mobile/push/unsubscribe', (req, res) => {
+    const device = auth(req);
+    res.json(push.unsubscribe(device.ownerId, req.body?.endpoint));
+  });
+}
+
 export function registerMobileWorkRoutes(app, gateway, { engine, executors, ownerId, onConnect, runEvents = null, approvals = null, decideApproval = null, toolRegistry = null } = {}) {
   if (!gateway || !engine) throw new TypeError('移动 Work 路由需要 gateway 与 engine');
   const auth = req => {

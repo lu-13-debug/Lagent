@@ -68,3 +68,21 @@ test('保存本机连接写入无注释的 serverUrl 配置', async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('lagent:// 深链只接受 thread/ticket/inbox', () => {
+  const { parseDeepLink } = require('./runtime.cjs');
+  assert.deepEqual(parseDeepLink('lagent://thread/abc-123'), { type: 'thread', id: 'abc-123' });
+  assert.deepEqual(parseDeepLink('lagent://ticket/t-1'), { type: 'thread', id: 't-1' });
+  assert.deepEqual(parseDeepLink('lagent://thread/%E4%BC%9A%E8%AF%9D'), { type: 'thread', id: '会话' });
+  assert.deepEqual(parseDeepLink('lagent://inbox'), { type: 'inbox' });
+  for (const value of ['https://example.com/thread/1', 'lagent://unknown/1', 'lagent://thread/', 'not a url', '', null, 'lagent://thread/' + 'x'.repeat(300)]) assert.equal(parseDeepLink(value), null);
+});
+
+test('通知负载只保留标题、正文与线程 id，并压平控制字符', () => {
+  const { normalizeNotificationPayload } = require('./runtime.cjs');
+  assert.deepEqual(normalizeNotificationPayload({ title: '完成\n', body: '  修复结算页  ', threadId: 'th-1', extra: 'drop' }), { title: '完成', body: '修复结算页', threadId: 'th-1' });
+  assert.deepEqual(normalizeNotificationPayload({ body: '有任务需要你' }), { title: 'Lagent', body: '有任务需要你' });
+  assert.equal(normalizeNotificationPayload({ title: 'x' }), null);
+  assert.equal(normalizeNotificationPayload(null), null);
+  assert.equal(normalizeNotificationPayload({ body: 'x'.repeat(300) }).body.length, 200);
+});

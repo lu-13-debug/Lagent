@@ -3,6 +3,7 @@ import { AlertTriangle, Check, ChevronRight, Inbox, ListChecks, MessageSquare, M
 import { mobileApi, mobileRequest, MobileApiError } from './mobile-api';
 import { MobileChat } from './MobileChat';
 import { MobileCapabilities } from './MobileCapabilities';
+import { MobilePushSettings } from './MobilePushSettings';
 import { TicketDetail } from './MobileTickets';
 import { statusNames, time } from './display';
 import type { MobileBootstrap, MobileDevice, MobileDetail, MobileEvent, MobileNotification, MobileTicket } from './types';
@@ -390,6 +391,7 @@ function SettingsView({ device, theme, onTheme, onSignOut, token, onToast }: { d
       <p className="mob-hint">凭证有效期至 {time(device.expiresAt)}</p>
       <button type="button" className="mob-secondary" onClick={onTheme}>{theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}{theme === 'dark' ? '切换到浅色' : '切换到深色'}</button>
     </div>
+    <MobilePushSettings token={token} onToast={onToast} />
     <MobileCapabilities token={token} onToast={onToast} />
     <div className="mob-settings-card">
       <h2>撤销这台设备</h2>
