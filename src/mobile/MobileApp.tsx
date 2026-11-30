@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, ChevronRight, Inbox, ListChecks, MessageSquare, Moon, RefreshCw, Settings2, ShieldCheck, Sun, Unplug } from 'lucide-react';
+import { AlertTriangle, Check, ChevronRight, Inbox, ListChecks, MessageSquare, Moon, RefreshCw, Settings2, ShieldCheck, Sun, Unplug, X } from 'lucide-react';
 import { mobileApi, mobileRequest, MobileApiError } from './mobile-api';
+import { checkMobileUpdate } from './mobile-update';
 import { MobileChat } from './MobileChat';
 import { MobileCapabilities } from './MobileCapabilities';
 import { MobilePushSettings } from './MobilePushSettings';
@@ -97,6 +98,31 @@ function useServerEvents(token: string, onEvent: (event: MobileEvent | null) => 
     return () => { stopped = true; controller.abort(); };
   }, [token]);
   return online;
+}
+
+// 前端有新版本时给一条可关闭的提示；刷新后页面和 __APP_VERSION__ 一起更新。
+function UpdateNotice() {
+  const [version, setVersion] = useState('');
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    const check = () => {
+      checkMobileUpdate(__APP_VERSION__)
+        .then(found => { if (alive && found) setVersion(found); })
+        .catch(() => {});
+    };
+    check();
+    const timer = window.setInterval(check, 5 * 60 * 1000);
+    const onVisible = () => { if (document.visibilityState === 'visible') check(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { alive = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
+  }, []);
+  if (!version || hidden) return null;
+  return <div className="mob-update" role="status">
+    <span>Lagent {version} 已发布</span>
+    <button type="button" className="mob-update-action" onClick={() => window.location.reload()}>刷新使用</button>
+    <button type="button" className="mob-update-close" aria-label="稍后提醒" onClick={() => setHidden(true)}><X size={14} /></button>
+  </div>;
 }
 
 export function MobileApp() {
@@ -298,6 +324,7 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
   const leaveDetail = () => setDetailId('');
 
   return <div className="mob-shell">
+    <UpdateNotice />
     <header className="mob-topbar">
       <div className="mob-brand"><span className="brand-dot" /><strong>Lagent</strong></div>
       <div className="mob-topbar-actions">
