@@ -2981,9 +2981,13 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       <section className="sa-conv-section" aria-label="最近的对话">
         <div className="sa-side-title"><span>最近的对话</span></div>
         {conversations.length ? <div className="sa-conversations">
-          {conversations.slice(0, 8).map(item => <button type="button" key={item.id} className={`sa-conv ${activeConversationId === item.id ? 'active' : ''}`} title={`${item.turnCount} 轮 · ${item.participants.map(id => agentLabel(id)).join(' / ') || 'Lagent'}`} onClick={() => openConversation(item.id)}>
-            <span className="sa-conv-body"><span className="sa-conv-title">{item.title}</span></span>
-          </button>)}
+          {conversations.slice(0, 8).map(item => {
+            // 每条对话都标出工作区；未绑定项目的会话按默认工作区执行。
+            const workspace = item.projectId ? (folderState.projects.find(project => project.id === item.projectId)?.name || '工作文件夹') : '默认工作区';
+            return <button type="button" key={item.id} className={`sa-conv ${activeConversationId === item.id ? 'active' : ''}`} title={`${workspace} · ${item.turnCount} 轮 · ${item.participants.map(id => agentLabel(id)).join(' / ') || 'Lagent'}`} onClick={() => openConversation(item.id)}>
+              <span className="sa-conv-body"><span className="sa-conv-title">{item.title}</span><span className="sa-conv-workspace">{workspace}</span></span>
+            </button>;
+          })}
         </div> : <p className="sa-folder-empty">还没有对话。描述一个目标，Lagent 会在这里建第一条。</p>}
       </section>
       <section className={`sa-folders ${dropActive ? 'sa-drop-active' : ''}`} aria-label="工作文件夹"

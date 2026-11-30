@@ -1340,6 +1340,9 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     const managedConversation = typeof input.conversationId === 'string' && input.conversationId.trim()
       ? conversations.getRaw(input.conversationId.trim())
       : null;
+    // 远程项目的文件只在那台电脑上：主控（Lagent）的拆解与汇总不读写文件，不能挂服务器侧工作区。
+    const managedProject = managedConversation?.projectId ? projects.getProject(managedConversation.projectId) : null;
+    const remoteManagedProject = managedProject?.remote === true ? managedProject : null;
     const clientRequestId = typeof input.clientRequestId === 'string' ? input.clientRequestId.trim() : '';
     // 显式传 autoRun 时以它为准；否则「先批准再执行」模式下逐步等确认，其余模式一路跑完。
     const autoRun = input.origin === 'mcp' ? false : (typeof input.autoRun === 'boolean' ? input.autoRun : policy.requireApproval !== true);
@@ -1350,7 +1353,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     if (!projectChat && typeof input.projectId === 'string' && input.projectId.trim()) {
       projectRecord = db.get('project', input.projectId.trim());
       if (!projectRecord) throw workError('工作文件夹不存在', 404);
-      if (!fs.existsSync(projectRecord.path)) throw workError('工作文件夹已不在本机，请重新导入', 409);
+      // 远程项目的路径在用户那台电脑上，服务器看不到，不能在本机校验。
+      if (!projectRecord.remote && !fs.existsSync(projectRecord.path)) throw workError('工作文件夹已不在本机，请重新导入', 409);
     }
     if (clientRequestId.length > 120) throw workError('clientRequestId 最长 120 字');
     // 团队协作：所有步骤共用一个上级对话，其它执行器作为从属会话挂上去，侧栏只显示这一条。
@@ -1374,7 +1378,10 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       if (managedConversation) {
         // 会话内部执行：每个 Agent 一条隐藏执行对话，按 conversationId 隔离 session。
         if (managedConversation.projectId) {
-          chat = conversationChat(managedConversation, targetId, input.permission);
+          // 主控步骤不在远程项目里读写文件，跳过工作区，避免服务器拿远程路径派活。
+          if (!remoteManagedProject || target.nodeId === remoteManagedProject.nodeId) {
+            chat = conversationChat(managedConversation, targetId, input.permission);
+          }
         } else if (targetId === LAGENT_EXECUTOR_ID) {
           chat = null;
         }
@@ -1412,7 +1419,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       return { targetId, target, text: brief ? `${text}\n\n${brief}` : text, rawInput: step.executorInput, dependsOn: [...dependsOn], chat, scope, verify, contract, compensate, role };
     });
     for (const step of prepared) {
-      if (projectRecord && !step.chat && PROJECT_CHAT_EXECUTORS.includes(step.targetId)) {
+      if (projectRecord && !step.chat && PROJECT_CHAT_EXECUTORS.includes(step.targetId)
+        && !(projectRecord.remote === true && step.target.nodeId !== projectRecord.nodeId)) {
         const headline = step.text.split('\n').map(line => line.trim()).find(Boolean) || step.text;
         step.chat = ensureProjectChat(projectRecord, step.targetId, {
           ...(parentChat ? { parentChatId: parentChat.id } : {}),

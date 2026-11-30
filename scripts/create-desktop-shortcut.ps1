@@ -45,6 +45,9 @@ Function ServerUp()
 End Function
 If Not ServerUp() Then
   sh.Environment("PROCESS")("LAGENT_WORK_ENABLED") = "1"
+  rem 与「启动 Lagent.cmd」一致：本机模式默认允许外部执行器（Claude Code、Codex、ACP 等），
+  rem 否则设置页勾选了执行器，派任务时仍会被服务级开关拒绝。
+  sh.Environment("PROCESS")("LAGENT_ALLOW_EXTERNAL_EXECUTORS") = "1"
   sh.Run "node ""__REPO__\server\index.js""", 0, False
   For i = 1 To 40
     WScript.Sleep 500

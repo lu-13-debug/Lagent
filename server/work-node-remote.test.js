@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createExecutorRegistry } from './work/executors/index.js';
+import { modelExecutor } from './work/executors/model.js';
 import { createNodeHub } from './work/node-hub.js';
 import { registerNodeRoutes } from './work/node-routes.js';
 import { projectService } from './work/projects.js';
@@ -234,6 +235,87 @@ test('远程项目：导入不校验服务器本地路径，绑定后派发使�
   const unbound = engine.unbindProjectNode(local.project.id);
   assert.equal(unbound.nodeId, undefined);
   assert.throws(() => engine.unbindProjectNode(imported.project.id), error => error.status === 409, '纯远程项目不能只解除绑定');
+});
+
+test('远程项目建计划不校验服务器本地路径，路径交给那台电脑执行', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'lagent-node-remote-plan-'));
+  const home = join(root, 'home');
+  mkdirSync(home, { recursive: true });
+  const store = new Store(join(root, 'data'));
+  const remote = {
+    id: 'claude-code', name: 'Claude Code', kind: 'cli', available: true,
+    nodeId: 'pc-remote-1', capabilities: [],
+    validateInput: value => value,
+    start: () => ({ id: 'x', status: 'completed', activity: [], artifacts: {} }),
+    get: () => null, stop() {}
+  };
+  const engine = createWorkEngine(store, createExecutorRegistry([remote]), () => {}, {
+    policy: { allowedExecutors: ['claude-code'], requireApproval: false },
+    env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1', LAGENT_ALLOW_UNMANAGED_EXTERNAL: '1' },
+    home
+  });
+  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+
+  const imported = engine.importProject({ nodeId: 'pc-remote-1', path: 'E:\\remote\\demo', name: '远程计划' });
+  assert.equal(imported.project.remote, true);
+  // 受管回合只传 projectId、不带 projectChatId；服务器本机没有 E:\remote\demo。
+  const plan = engine.plan({
+    goal: '在远程项目里完成两段工作',
+    projectId: imported.project.id,
+    steps: [
+      { executorId: 'claude-code', text: '先分析项目结构' },
+      { executorId: 'claude-code', text: '再按分析结果修改', dependsOn: [0] }
+    ],
+    deferLaunch: true
+  });
+  assert.equal(plan.status, 'active');
+  assert.equal(plan.steps.length, 2);
+  assert.equal(plan.projectId, imported.project.id);
+});
+
+test('远程项目的受管回合：Lagent 拆解与汇总不挂服务器工作区，执行步骤用那台电脑的路径', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'lagent-node-remote-managed-'));
+  const home = join(root, 'home');
+  mkdirSync(home, { recursive: true });
+  const store = new Store(join(root, 'data'));
+  const model = modelExecutor({
+    store,
+    cwd: root,
+    context: () => ({ settings: { provider: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' }, key: 'test-key', maxTokens: 800, timeoutMs: 5000 }),
+    fetchImpl: async () => { throw new Error('测试不应该真的调用模型'); }
+  });
+  const remote = {
+    id: 'claude-code', name: 'Claude Code', kind: 'cli', available: true,
+    nodeId: 'pc-remote-1', capabilities: [],
+    validateInput: value => value,
+    start: () => ({ id: 'x', status: 'completed', activity: [], artifacts: {} }),
+    get: () => null, stop() {}
+  };
+  const engine = createWorkEngine(store, createExecutorRegistry([model, remote]), () => {}, {
+    policy: { allowedExecutors: ['claude-code'], requireApproval: false },
+    managedProjectChats: true,
+    brain: { availability: () => ({ ok: true, model: 'deepseek-chat' }) },
+    env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1', LAGENT_ALLOW_UNMANAGED_EXTERNAL: '1' },
+    home
+  });
+  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+
+  const imported = engine.importProject({ nodeId: 'pc-remote-1', path: 'E:\\remote\\demo', name: '远程受管' });
+  const { conversation } = engine.createConversation({ goal: '修远程项目', projectId: imported.project.id, agentIds: ['claude-code'] });
+  const result = await engine.conversationMessage(conversation.id, {
+    text: '修一下远程项目的页面',
+    mode: 'review',
+    agentIds: ['claude-code'],
+    autoRun: false
+  });
+  assert.deepEqual(result.tickets.map(ticket => ticket.role), ['coordination', 'answer', 'synthesis']);
+  const [coordination, answer, synthesis] = result.tickets;
+  // 主控两步不在服务器上读写文件，因此不绑定项目工作区。
+  assert.equal(coordination.projectChatId, undefined);
+  assert.equal(synthesis.projectChatId, undefined);
+  assert.ok(answer.projectChatId, '执行步骤仍挂在远程项目对话上');
+  // 执行步骤的路径由节点侧接手；本机路径校验只对非远程项目生效。
+  assert.equal(result.plan.steps.length, 3);
 });
 
 test('项目服务：远程路径必须绝对，重复导入幂等', () => {

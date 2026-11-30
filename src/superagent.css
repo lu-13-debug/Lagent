@@ -515,6 +515,20 @@ html[data-theme="dark"] .sa-newchat kbd {
   color: var(--sa-accent-ink);
 }
 
+.sa-conv-workspace {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--sa-fs-xs, 11px);
+  color: var(--sa-text-3);
+}
+
+.sa-conv.active .sa-conv-workspace {
+  color: var(--sa-accent-ink);
+  opacity: .75;
+}
+
 .sa-sidebar-foot {
   display: flex;
   flex-direction: column;

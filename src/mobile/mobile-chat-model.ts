@@ -92,6 +92,19 @@ export function conversationTitle(conversation: MobileConversationSummary): stri
   return conversation.title?.trim() || conversation.lastPrompt?.trim().slice(0, 60) || '新对话';
 }
 
+export const DEFAULT_WORKSPACE = '默认工作区';
+
+// 会话列表始终给出工作区：绑定项目时用项目名，未绑定的按默认工作区显示。
+// 默认工作区就是执行器启动时的工作目录，手机端没有项目路径，只用固定名称指代。
+export function conversationWorkspace(
+  conversation: { projectId?: string | null } | null | undefined,
+  projects: { id: string; name: string }[]
+): string {
+  const projectId = conversation?.projectId;
+  if (!projectId) return DEFAULT_WORKSPACE;
+  return projects.find(project => project.id === projectId)?.name?.trim() || '项目';
+}
+
 export function ticketIdsOfTurn(turn: MobileTurn): string[] {
   const ids = turn.runs.map(run => run.ticketId).filter(Boolean);
   if (turn.synthesisTicketId && !ids.includes(turn.synthesisTicketId)) ids.push(turn.synthesisTicketId);

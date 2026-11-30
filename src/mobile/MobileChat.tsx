@@ -6,7 +6,7 @@ import { mobileApi, MobileApiError } from './mobile-api';
 import { MobileCommand } from './MobileCommand';
 import { MobileThinking } from './MobileThinking';
 import {
-  assistantReport, collaboratorEfforts, conversationTitle, groupConversations, lagentEfforts,
+  assistantReport, collaboratorEfforts, conversationTitle, conversationWorkspace, groupConversations, lagentEfforts,
   mergeActivity, removeEffort, sanitizeEfforts, sanitizeSettings, setEffort, thinkingGroups, ticketIdsOfTurn,
   type ThinkingGroup
 } from './mobile-chat-model';
@@ -374,6 +374,7 @@ export function MobileChat({ token, bootstrap, event, refreshKey, onOpenTicket, 
   };
 
   const projectName = (id?: string | null) => id ? (projects.find(project => project.id === id)?.name || '项目') : '';
+  const workspaceLabel = (id?: string | null) => conversationWorkspace({ projectId: id }, projects);
   const activeProfile = settings?.profileId ? models.find(item => item.id === settings.profileId) : null;
   const modelLabel = activeProfile?.name || '默认模型';
   const canSend = Boolean(draft.trim() && draft.trim().length <= MAX_LENGTH && !busy && (mode === 'auto' || collaborators.length > 0));
@@ -424,7 +425,7 @@ export function MobileChat({ token, bootstrap, event, refreshKey, onOpenTicket, 
         <button type="button" className={mode === 'multi' ? 'active' : ''} onClick={() => setMode('multi')}>多 Agent</button>
         {mode === 'multi' && <button type="button" className={collaborators.length ? 'active' : ''} onClick={() => setSheet('agents')}>协作 Agent ({collaborators.length})</button>}
         {!conversation && <button type="button" className={projectId ? 'active' : ''} onClick={() => setSheet('project')}>{projectId ? projectName(projectId) : '工作文件夹'}</button>}
-        {conversation?.projectId && <span className="mob-chip">{projectName(conversation.projectId)}</span>}
+        {conversation && <span className="mob-chip" title="会话工作区">{workspaceLabel(conversation.projectId)}</span>}
       </div>
       <div className="mob-composer-input">
         <textarea
@@ -452,9 +453,13 @@ export function MobileChat({ token, bootstrap, event, refreshKey, onOpenTicket, 
               <div className={`mob-drawer-item ${item.id === activeId ? 'active' : ''}`}>
                 <button type="button" className="mob-drawer-open" onClick={() => { setActiveId(item.id); setDrawer(false); setMenuId(''); }}>
                   <span className={`mob-dot mob-dot-${item.status}`} aria-hidden="true" />
-                  <span>{conversationTitle(item)}</span>
-                  {item.projectId && <small>{projectName(item.projectId)}</small>}
-                  <time>{time(item.updatedAt)}</time>
+                  <span className="mob-drawer-main">
+                    <span className="mob-drawer-title">{conversationTitle(item)}</span>
+                    <span className="mob-drawer-meta">
+                      <small className="mob-drawer-workspace" title={item.projectId ? projects.find(project => project.id === item.projectId)?.path || workspaceLabel(item.projectId) : '未绑定项目，使用默认工作区'}>{workspaceLabel(item.projectId)}</small>
+                      <time>{time(item.updatedAt)}</time>
+                    </span>
+                  </span>
                 </button>
                 <button type="button" className="mob-icon" aria-label={`操作 ${conversationTitle(item)}`} onClick={() => setMenuId(menuId === item.id ? '' : item.id)}><MoreHorizontal size={16} /></button>
               </div>

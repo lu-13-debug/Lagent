@@ -1102,7 +1102,7 @@ export function registerMobileWorkRoutes(app, gateway, { engine, executors, owne
         name: String(profile.name || profile.id).slice(0, 80),
         model: String(profile.model || '').slice(0, 120),
         available: profile.unavailable !== true,
-        efforts: ['default', ...new Set((Array.isArray(profile.capabilities?.efforts) ? profile.capabilities.efforts : []).filter(item => efforts.includes(item)))]
+        efforts: [...new Set(['default', ...(Array.isArray(profile.capabilities?.efforts) ? profile.capabilities.efforts : []).filter(item => efforts.includes(item))])]
       })),
       defaultProfileId: state.workflow?.defaultProfileId || null
     });

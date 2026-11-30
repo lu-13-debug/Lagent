@@ -44,6 +44,14 @@ test('分页游标只返回更早轮次', () => {
   assert.equal(second.nextBefore, null);
 });
 
+test('会话列表始终显示工作区：未绑定的会话落到默认工作区', () => {
+  const projects = [{ id: 'p1', name: '销售看板' }];
+  assert.equal(model.conversationWorkspace({ projectId: 'p1' }, projects), '销售看板');
+  assert.equal(model.conversationWorkspace({ projectId: null }, projects), model.DEFAULT_WORKSPACE);
+  assert.equal(model.conversationWorkspace({}, projects), '默认工作区');
+  assert.equal(model.conversationWorkspace({ projectId: 'gone' }, projects), '项目');
+});
+
 test('模型选项：Lagent 按能力过滤，协作方全档位', () => {
   assert.deepEqual(model.lagentEfforts({ efforts: ['low', 'high', 'bogus'] }), ['default', 'low', 'high']);
   assert.deepEqual(model.collaboratorEfforts(), ['default', 'low', 'medium', 'high', 'xhigh', 'max']);

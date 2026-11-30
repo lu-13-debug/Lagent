@@ -17,9 +17,7 @@
 import { mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { claudeCodeExecutor } from '../server/work/executors/claude-code.js';
-import { codexExecutor } from '../server/work/executors/codex.js';
-import { localAgentExecutors } from '../server/work/executors/local-agent.js';
+import { createNodeAgentExecutors } from './node-agents.mjs';
 import { createProviderRegistry } from '../server/work/providers.js';
 import { createProjectFiles } from '../server/work/project-files.js';
 
@@ -84,12 +82,9 @@ const store = {
   get: (kind, id) => tasks.get(`${kind}:${id}`) || undefined
 };
 
-// Claude Code / Codex 有专门的结构化解析；其余（opencode、dsh、gemini 等）用通用适配器。
-const executors = [
-  claudeCodeExecutor({ store, cwd: workspace }),
-  codexExecutor({ store, cwd: workspace }),
-  ...localAgentExecutors({ store, cwd: workspace })
-];
+// Claude Code / Codex 有专门的结构化解析；其余（opencode、dsh、gemini 等）用通用适配器，
+// ACP 与 WorkBuddy 也一并注册：不注册的话，用户电脑上装了也无法从手机或云端派活。
+const executors = createNodeAgentExecutors({ store, cwd: workspace });
 const agents = executors
   .filter(executor => executor.available)
   .map(executor => ({ id: executor.id, name: executor.name, kind: executor.kind, capabilities: executor.capabilities || [] }));
