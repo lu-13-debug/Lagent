@@ -140,13 +140,15 @@ export function MobileApp() {
     return () => { alive = false; };
   }, []);
   const [device, setDevice] = useState<MobileDevice | null>(() => readDevice());
-  if (capability === 'checking') return <main className="mob-pair"><p className="mob-loading"><RefreshCw size={16} className="mob-spin" />正在确认指挥服务…</p></main>;
-  if (capability === 'off') return <main className="mob-pair">
+  // 配对页、不可用页和主界面都要能提示前端更新，所以提示挂在外层。
+  const notice = <UpdateNotice />;
+  if (capability === 'checking') return <>{notice}<main className="mob-pair"><p className="mob-loading"><RefreshCw size={16} className="mob-spin" />正在确认指挥服务…</p></main></>;
+  if (capability === 'off') return <>{notice}<main className="mob-pair">
     <header className="mob-brand"><span className="brand-dot" /><strong>Lagent</strong><small>个人 Agent</small></header>
     <section className="mob-pair-card"><p className="mob-eyebrow">远程指挥</p><h1>手机指挥尚未启用</h1><p>请在电脑端启用 Work 指挥服务后再打开本页。云端账号版默认提供此能力。</p><p className="mob-note"><ShieldCheck size={13} />本地服务默认启用；若被显式关闭，可设置 <code>LAGENT_WORK_ENABLED=1</code>。</p></section>
-  </main>;
-  if (!device) return <PairScreen onPaired={device => { saveDevice(device); setDevice(device); }} />;
-  return <MobileHome device={device} onSignOut={() => { clearDevice(); setDevice(null); }} />;
+  </main></>;
+  if (!device) return <>{notice}<PairScreen onPaired={device => { saveDevice(device); setDevice(device); }} /></>;
+  return <>{notice}<MobileHome device={device} onSignOut={() => { clearDevice(); setDevice(null); }} /></>;
 }
 
 function PairScreen({ onPaired }: { onPaired: (device: MobileDevice) => void }) {
@@ -324,7 +326,6 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
   const leaveDetail = () => setDetailId('');
 
   return <div className="mob-shell">
-    <UpdateNotice />
     <header className="mob-topbar">
       <div className="mob-brand"><span className="brand-dot" /><strong>Lagent</strong></div>
       <div className="mob-topbar-actions">
