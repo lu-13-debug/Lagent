@@ -170,7 +170,7 @@ async function acceptRegistration(response) {
 
 async function register(previous) {
   // fresh 只在新进程的第一次注册时上报：服务端据此把上一进程遗留的「运行中」任务标失败。
-  const base = { agents, detected: await detectedProducts, features: ['files'], workspaces: declaredWorkspaces(), ...(registeredOnce ? {} : { fresh: true }) };
+  const base = { agents, detected: await detectedProducts, features: ['files', 'files-list'], workspaces: declaredWorkspaces(), ...(registeredOnce ? {} : { fresh: true }) };
   // 注册时永远带上桌面端当前登录会话：换了账号后服务端才能把节点转到新账号，而不是继续用旧令牌。
   const cookie = readCookie();
   registeredCookie = cookie;
@@ -283,7 +283,11 @@ async function runFileJob(state, job) {
     }
     const result = file.op === 'describe'
       ? { entries: describeNodeFiles(service, file.paths) }
-      : await service.preview('node', file.path);
+      : file.op === 'list'
+        ? service.list('node', file.path || '')
+        : file.op === 'search'
+          ? service.search('node', file.query)
+          : await service.preview('node', file.path);
     const response = await call(`/api/node/jobs/${encodeURIComponent(job.id)}`, {
       method: 'POST', body: JSON.stringify({ status: 'completed', result })
     }, state);

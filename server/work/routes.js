@@ -229,7 +229,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     dataDir: path.dirname(store.dbPath),
     enabled: (process.env.LAGENT_WORKTREE || '1').trim() !== '0'
   });
-  const engine=createWorkEngine(store,executor,publish,{planner,windowBridge,workspace,brain,runEvents,approvals,checkpoints,worktrees,outboxEnabled:process.env.LAGENT_WORK_OUTBOX==='1'});
+  const engine=createWorkEngine(store,executor,publish,{planner,windowBridge,workspace,brain,runEvents,approvals,checkpoints,worktrees,nodeHub:()=>app.locals.nodeHub,outboxEnabled:process.env.LAGENT_WORK_OUTBOX==='1'});
   // 评审发回 Agent：优先落到来源工单所在的项目对话；其次是会话本身。
   const dispatchReview=async input=>{
     let chatId='';
@@ -406,8 +406,8 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   app.delete('/api/work/projects/:id/remote',(req,res)=>res.json({project:engine.unbindProjectNode(req.params.id)}));
   app.get('/api/work/projects/:id',(req,res)=>res.json({project:engine.getProject(req.params.id)}));
   // 项目文件：列表与搜索只读元数据；预览按格式返回文本/表格/幻灯片，原始文件走 file 接口。
-  app.get('/api/work/projects/:id/files',(req,res)=>res.json(engine.projectFiles(req.params.id,req.query?.path)));
-  app.get('/api/work/projects/:id/files/search',(req,res)=>res.json(engine.searchProjectFiles(req.params.id,req.query?.q)));
+  app.get('/api/work/projects/:id/files',async(req,res)=>res.json(await engine.projectFiles(req.params.id,req.query?.path)));
+  app.get('/api/work/projects/:id/files/search',async(req,res)=>res.json(await engine.searchProjectFiles(req.params.id,req.query?.q)));
   app.get('/api/work/projects/:id/file/preview',async(req,res)=>res.json(await engine.projectFilePreview(req.params.id,req.query?.path)));
   app.get('/api/work/projects/:id/file',(req,res)=>{
     const file=engine.projectFileSource(req.params.id,req.query?.path);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { KeyRound, LogOut, ShieldCheck, Smartphone } from 'lucide-react';
+import { KeyRound, LogOut, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react';
 import { api } from '../api';
 import { passwordChangeError } from '../account-validation';
 import { useAuth } from '../auth-context';
@@ -117,12 +117,15 @@ export function AccountModal({ close }: { close: () => void }) {
     finally { setBusy(''); }
   }
 
-  async function logout() {
+  async function logout(switching = false) {
     if (busy) return;
-    setBusy('logout');
+    setBusy(switching ? 'switch' : 'logout');
     setError('');
-    try { await api.logout(); endSession('你已安全退出当前账号。'); }
-    catch (cause) { setError((cause as Error).message); }
+    try {
+      await api.logout();
+      // 切换账号与退出登录是同一个动作：会话失效后回到登录页。桌面节点的看门狗会随新会话重新注册。
+      endSession(switching ? '已退出当前账号，请登录另一个账号；本机 Agent 会自动迁移到新账号。' : '你已安全退出当前账号。');
+    } catch (cause) { setError((cause as Error).message); }
     finally { setBusy(''); }
   }
 
@@ -170,6 +173,6 @@ export function AccountModal({ close }: { close: () => void }) {
       </form>
       <p className="account-admin-note">无法登录或需要账号协助，请联系本服务管理员。</p>
     </div>
-    <div className="modal-footer"><span className="field-help">退出会清除本次登录会话的模型 Key。</span><button className="button secondary" type="button" onClick={() => void logout()} disabled={!!busy}>{busy === 'logout' ? <Spinner size={15} /> : <LogOut size={15} />}{busy === 'logout' ? '正在退出…' : '退出登录'}</button></div>
+    <div className="modal-footer"><span className="field-help">退出会清除本次登录会话的模型 Key；切换账号后本机 Agent 会自动迁到新账号。</span><div className="account-inline-actions"><button className="button secondary" type="button" onClick={() => void logout()} disabled={!!busy}>{busy === 'logout' ? <Spinner size={15} /> : <LogOut size={15} />}{busy === 'logout' ? '正在退出…' : '退出登录'}</button><button className="button primary" type="button" onClick={() => void logout(true)} disabled={!!busy}>{busy === 'switch' ? <Spinner size={15} /> : <RefreshCw size={15} />}{busy === 'switch' ? '正在切换…' : '切换账号'}</button></div></div>
   </Modal>;
 }

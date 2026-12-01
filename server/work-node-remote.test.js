@@ -188,6 +188,15 @@ test('远程项目：导入不校验服务器本地路径，绑定后派发使�
   mkdirSync(home, { recursive: true });
   const store = new Store(join(root, 'data'));
   const started = [];
+  const fileCalls = [];
+  let nodeOnline = true;
+  const hub = {
+    listNodes: () => (nodeOnline ? [{ nodeId: 'pc-remote-1' }] : []),
+    requestFile: async (nodeId, input) => {
+      fileCalls.push({ nodeId, input });
+      return { op: input.op, path: input.path || '', entries: [] };
+    }
+  };
   const remote = {
     id: 'claude-code', name: 'Claude Code', kind: 'cli', available: true,
     nodeId: 'pc-remote-1', capabilities: [],
@@ -201,6 +210,7 @@ test('远程项目：导入不校验服务器本地路径，绑定后派发使�
   const engine = createWorkEngine(store, createExecutorRegistry([remote]), () => {}, {
     policy: { allowedExecutors: ['claude-code'], requireApproval: false },
     env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1', LAGENT_ALLOW_UNMANAGED_EXTERNAL: '1' },
+    nodeHub: () => hub,
     home
   });
   t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
@@ -212,7 +222,22 @@ test('远程项目：导入不校验服务器本地路径，绑定后派发使�
   assert.equal(imported.project.nodePath, 'D:/work/demo');
   assert.equal(imported.project.nodeId, 'pc-remote-1');
   assert.equal(imported.project.remote, true);
-  assert.throws(() => engine.projectFiles(imported.project.id), error => error.code === 'PROJECT_REMOTE');
+  // 文件浏览交给绑定节点在它本机执行，服务器不读远程路径。
+  const listing = await engine.projectFiles(imported.project.id, '');
+  assert.equal(listing.op, 'list');
+  assert.deepEqual(fileCalls[0], { nodeId: 'pc-remote-1', input: { op: 'list', path: '', workspace: 'D:/work/demo' } });
+  const found = await engine.searchProjectFiles(imported.project.id, 'read');
+  assert.equal(found.op, 'search');
+  assert.equal(fileCalls[1].input.query, 'read');
+  const preview = await engine.projectFilePreview(imported.project.id, 'README.md');
+  assert.equal(preview.op, 'preview');
+  assert.equal(fileCalls[2].input.path, 'README.md');
+  // 节点离线时明确告诉用户，而不是显示空目录。
+  nodeOnline = false;
+  assert.throws(() => engine.projectFiles(imported.project.id), error => error.code === 'NODE_OFFLINE');
+  nodeOnline = true;
+  // 原始文件下载仍要求在本机，云端没有可 sendFile 的远程路径。
+  assert.throws(() => engine.projectFileSource(imported.project.id, 'README.md'), error => error.code === 'PROJECT_REMOTE');
 
   const { chat } = engine.createProjectChat(imported.project.id, { executorId: 'claude-code' });
   engine.projectChatMessage(chat.id, { text: '看看项目结构' });
@@ -397,4 +422,66 @@ test('账号重建后旧节点令牌失效，节点改用桌面当前登录账�
   assert.equal(hub.listNodes().some(node => node.nodeId === fresh.nodeId), true);
   const works = await fetch(`${base}/api/node/next?wait=0`, { headers: { authorization: `Bearer ${fresh.token}` } });
   assert.equal(works.status, 204);
+});
+
+test('远程项目里 Lagent 主控可以对话：用服务器侧工作区，不碰那台电脑的路径', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'lagent-node-remote-coordinator-'));
+  const home = join(root, 'home');
+  mkdirSync(home, { recursive: true });
+  const store = new Store(join(root, 'data'));
+  const started = [];
+  const model = {
+    id: 'model', name: 'Lagent', kind: 'model', available: true, capabilities: [],
+    validateInput: value => value,
+    start(ticket, assignment, options) {
+      started.push(options?.executorInput || {});
+      return { id: assignment.id, ticketId: ticket.id, status: 'completed', activity: [], artifacts: { summary: 'ok' } };
+    },
+    get: () => null,
+    stop() {}
+  };
+  const engine = createWorkEngine(store, createExecutorRegistry([model]), () => {}, {
+    policy: { allowedExecutors: ['model'], requireApproval: false },
+    managedProjectChats: true,
+    brain: { availability: () => ({ ok: true, model: 'deepseek-chat' }) },
+    workspace: home,
+    env: { ...process.env },
+    home
+  });
+  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+
+  const imported = engine.importProject({ nodeId: 'pc-remote-1', path: 'E:/remote/demo', name: '远程单主控' });
+  const { conversation } = engine.createConversation({ goal: '总结远程项目', projectId: imported.project.id });
+  const result = await engine.conversationMessage(conversation.id, {
+    text: '总结一下这个项目',
+    mode: 'review',
+    agentIds: [],
+    autoRun: true
+  });
+  assert.equal(result.tickets.length, 1);
+  await waitFor(() => started.length === 1, '主控任务未启动');
+  assert.equal(started[0].workspace, home, '主控只能用服务器侧工作区');
+  assert.equal(started[0].write, false, '主控不写文件');
+  assert.match(started[0].prompt, /远程工作文件夹/);
+});
+
+test('文件请求支持列目录与搜索：旧节点明确提示升级，新节点按原样回传结果', async () => {
+  const clock = { value: 1_700_000_000_000 };
+  const { hub } = harness({ clock });
+  const old = hub.registerNode({ nodeId: 'pc-old-files', userId: 'u1', agents: [cliAgent], features: ['files'], workspaces: ['D:/work'] });
+  assert.throws(() => hub.requestFile(old.nodeId, { op: 'list', workspace: 'D:/work', path: '' }), error => error.code === 'NODE_FILES_UNSUPPORTED');
+  const { nodeId } = hub.registerNode({ nodeId: 'pc-new-files', userId: 'u1', agents: [cliAgent], features: ['files', 'files-list'], workspaces: ['D:/work'] });
+
+  const listing = hub.requestFile(nodeId, { op: 'list', workspace: 'D:/work', path: '' });
+  const listJob = await hub.nextJob(nodeId, 0, 'file');
+  assert.deepEqual(listJob.job.file, { op: 'list', workspace: 'D:/work', path: '' });
+  hub.updateJob(nodeId, listJob.job.id, { status: 'completed', result: { path: '', entries: [{ name: 'README.md', path: 'README.md', type: 'file' }] } });
+  assert.equal((await listing).entries[0].name, 'README.md');
+
+  const search = hub.requestFile(nodeId, { op: 'search', workspace: 'D:/work', query: 'read' });
+  const searchJob = await hub.nextJob(nodeId, 0, 'file');
+  assert.deepEqual(searchJob.job.file, { op: 'search', workspace: 'D:/work', query: 'read' });
+  hub.updateJob(nodeId, searchJob.job.id, { status: 'completed', result: { query: 'read', entries: [] } });
+  assert.deepEqual(await search, { query: 'read', entries: [] });
+  hub.close();
 });

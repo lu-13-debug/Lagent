@@ -68,6 +68,13 @@ export function isExecutorAllowed(policy, executorId) {
 }
 
 /**
+ * 远程项目里的 Lagent 只是主控：文件在那台电脑上，它只负责拆解、派活和汇总。
+ */
+export function isRemoteCoordinator(project, executor) {
+  return project?.remote === true && executor?.id === LAGENT_EXECUTOR_ID;
+}
+
+/**
  * 一轮受管任务需要哪些角色：
  * - 只有 Lagent：直接作答，不再多造协调/汇总步骤；
  * - 多 Agent：Lagent 拆解分发 → 协作方执行 → 协作方互相验收 → Lagent 汇总；

@@ -14,6 +14,7 @@ import { decideTeamProposal, projectTeamTask, reviewTeamNode, teamEventKey } fro
 import { cancelTicketEffects, claimDue, complete, effectForLaunch, enqueue, fail as failOutbox, listEffects, recoverRunningEffects, retryEffect, sanitizeOutboxError, WORK_EFFECT_KIND } from './outbox.js';
 import { PROJECT_CHAT_EXECUTORS, projectService } from './projects.js';
 import { createProjectFiles } from './project-files.js';
+import { createProjectFileAccess } from './project-file-access.js';
 import { createProjectMemory, deriveFailureLesson, summarizeExecution } from './project-memory.js';
 import { isKeyChange, normalizePrompts, refineLocal } from './prompt-refiner.js';
 import { buildPreview, previewQuestion } from './risk.js';
@@ -33,7 +34,7 @@ import { conversationStatus, createConversationService } from './conversations.j
 import { agentEffort, isEffort, normalizeEfforts } from './efforts.js';
 import { reportTextOfReport } from './report-text.js';
 import { createReportCenter } from './report-center.js';
-import { CONVERSATION_ROLES, isExecutorAllowed, LAGENT_EXECUTOR_ID, lagentReadiness, managedTurnShape, normalizeManagedAgents } from '../application/conversation/model.js';
+import { CONVERSATION_ROLES, isExecutorAllowed, isRemoteCoordinator, LAGENT_EXECUTOR_ID, lagentReadiness, managedTurnShape, normalizeManagedAgents } from '../application/conversation/model.js';
 import { handoffBrief, normalizeHandoff } from './handoff.js';
 import { buildSheetMarkdown } from './sheet.js';
 import { isExternalSource, wrapUntrusted } from './untrusted.js';
@@ -111,8 +112,11 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
   const verifyingTickets = new Set();
   const windowBridge = options.windowBridge || null;
   const projects = projectService(db, { environment: env, home: options.home });
+  // 远程项目的文件在那台电脑上，服务器 fs 读不到；列表与预览要经节点回传。
+  const nodeHub = typeof options.nodeHub === 'function' ? options.nodeHub : () => options.nodeHub || null;
   // 项目文件预览：路径始终相对项目根目录解析，越界与敏感文件在服务层直接拒绝。
   const projectFileService = createProjectFiles({ getProject: id => projects.getProject(id) });
+  const projectFileAccess = createProjectFileAccess({ getProject: id => projects.getProject(id), localFiles: projectFileService, nodeHub });
   // 远程项目的文件在另一台电脑上，服务器读不到；直接说明原因，避免界面显示空目录。
   const localProjectFiles = id => {
     const project = projects.getProject(id);
@@ -461,8 +465,10 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       };
     }
     if (!executor || !['cli', 'model'].includes(executor.kind)) throw workError('该执行器暂不支持项目对话', 400);
-    // 远程导入的项目只存在于那台电脑上；服务器上的执行器（内置模型、本机 CLI）没有这些文件。
-    if (project.remote === true && executor.nodeId !== project.nodeId) {
+    // 远程导入的项目只存在于那台电脑上；服务器上的执行器（本机 CLI）没有这些文件。
+    // Lagent 主控例外：它不碰文件，只拆解、派活和汇总。
+    const remoteCoordinator = isRemoteCoordinator(project, executor);
+    if (project.remote === true && !remoteCoordinator && executor.nodeId !== project.nodeId) {
       throw workError('这是第二台电脑上的项目，请选择那台电脑上的执行器', 409);
     }
     const requestedTurns = Number(options?.maxTurns);
@@ -494,7 +500,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     const profilePermission = profiles.permissionForProject(project.id);
     const permission = chatPermission || (PERMISSIONS.includes(profilePermission) ? profilePermission : (PERMISSIONS.includes(policy.permission) ? policy.permission : 'workspace'));
     const isModel = executor?.id === 'model';
-    const write = chat.writable !== false && permission !== 'read';
+    // 主控只负责组织任务，远程项目里连服务器侧工作区也不写。
+    const write = !remoteCoordinator && chat.writable !== false && permission !== 'read';
     // 计划步骤可以带一份已经写好的任务书（协作派单就是这么给的）；
     // 有就用它当正文，别再退回到一句标题。
     const body = typeof options?.prompt === 'string' && options.prompt.trim() ? options.prompt.trim() : text;
@@ -502,7 +509,11 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     // skills/mcpServers 只作为清单提示（它们目前没有可生成的内容）。
     const libraryBlock = buildLibraryContext(activeLibrary(project.id), { executorId });
     const botBlock = botProfile.block(executorId);
-    const prompt = [context, libraryBlock, botBlock, body].filter(Boolean).join('\n');
+    // 主控看不到远程文件，要明确告诉它边界，否则会假装读过文件或自己写交付物。
+    const remoteNote = remoteCoordinator
+      ? '【远程工作文件夹】这个项目在用户另一台电脑上，你读不到也改不了其中的文件；你只负责拆解任务、把步骤派给那台电脑上的 Agent、并汇总它们的结果。不要声称自己查看或修改了文件。'
+      : '';
+    const prompt = [context, libraryBlock, botBlock, remoteNote, body].filter(Boolean).join('\n');
     const skillIndex = isModel ? modelSkillIndex(project.id) : [];
     // 绑定到第二台电脑的项目：派给该节点上的执行器时，工作目录换成那台电脑的路径。
     // 本机执行器仍用 project.path，避免把 /home/... 之类路径塞给本机 CLI。
@@ -513,7 +524,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       prompt,
       maxTurns,
       ...(timeoutMs ? { timeoutMs } : {}),
-      workspace: remoteWorkspace || project.path,
+      // 主控没有远程路径概念：给它服务器侧工作区，别把另一台电脑的绝对路径塞进模型文件工具。
+      ...(remoteCoordinator ? (workspace ? { workspace } : {}) : { workspace: remoteWorkspace || project.path }),
       write,
       // CLI 执行器按档位决定确认策略：full 才完全放行，read/workspace 保持各自限制。
       ...(['cli', 'model'].includes(executor.kind) ? { permission } : {}),
@@ -638,8 +650,9 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     const context = projectContext(ticket.projectChatId, { required: true });
     const target = executors.resolve(ticket.executor || context.chat.executorId);
     if (!target) return ticket;
-    // 远程项目不能在服务器上执行；旧工单或执行器切换也不能绕过。
-    if (context.project.remote === true && target.nodeId !== context.project.nodeId) {
+    // 远程项目不能在服务器上执行；旧工单或执行器切换也不能绕过。Lagent 主控不碰文件，允许。
+    const coordinator = isRemoteCoordinator(context.project, target);
+    if (context.project.remote === true && !coordinator && target.nodeId !== context.project.nodeId) {
       throw workError('这是第二台电脑上的项目，请选择那台电脑上的执行器', 409);
     }
     if (['cli', 'model'].includes(target.kind)) {
@@ -651,7 +664,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         : '';
       let isolated = null;
       // 远程节点项目不开服务端 worktree：git 仓库在另一台电脑上，服务器这边看不见。
-      if (worktrees && !boundPath && context.project.isolation === 'worktree' && context.chat.writable !== false) {
+      if (worktrees && !boundPath && !coordinator && context.project.isolation === 'worktree' && context.chat.writable !== false) {
         try {
           isolated = worktrees.byTicket(ticket.id) || worktrees.prepare({
             projectPath: context.project.path,
@@ -668,8 +681,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         executorInput: {
           ...current,
           prompt: typeof current.prompt === 'string' && current.prompt.trim() ? current.prompt : String(ticket.command || ''),
-          workspace: isolated?.path || boundPath || context.project.path,
-          write: current.write === undefined ? context.chat.writable !== false : current.write === true,
+          ...(coordinator ? (workspace ? { workspace } : {}) : { workspace: isolated?.path || boundPath || context.project.path }),
+          write: coordinator ? false : (current.write === undefined ? context.chat.writable !== false : current.write === true),
           ...(context.chat.sessionId && !current.resume ? { resume: context.chat.sessionId } : {})
         }
       };
@@ -2755,9 +2768,10 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     },
     renameProject(id,input){return projects.renameProject(id,input);},
     listDirectory(input){return projects.listDirectory(input);},
-    projectFiles(id,input){localProjectFiles(id);return projectFileService.list(id,typeof input==='string'?input:input?.path);},
-    searchProjectFiles(id,query){localProjectFiles(id);return projectFileService.search(id,query);},
-    projectFilePreview(id,file){localProjectFiles(id);return projectFileService.preview(id,file);},
+    projectFiles(id,input){return projectFileAccess.list(id,typeof input==='string'?input:String(input?.path||''));},
+    searchProjectFiles(id,query){return projectFileAccess.search(id,typeof query==='string'?query:'');},
+    projectFilePreview(id,file){return projectFileAccess.preview(id,typeof file==='string'?file:'');},
+    // 原始文件下载仍要求在本机：节点回传的是临时文件，云端没有可供 sendFile 的路径。
     projectFileSource(id,file){localProjectFiles(id);return projectFileService.file(id,file);},
     projectBrief(id){return projects.getBrief(id);},
     saveProjectBrief(id,input,meta){return projects.saveBrief(id,input,meta);},

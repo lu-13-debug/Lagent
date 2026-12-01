@@ -32,7 +32,7 @@ const normalizeWorkspace = value => typeof value === 'string'
 
 function cleanFeatures(input) {
   if (!Array.isArray(input)) return [];
-  return [...new Set(input.filter(item => item === 'files'))];
+  return [...new Set(input.filter(item => item === 'files' || item === 'files-list'))];
 }
 
 // 节点在注册时上报自己允许执行的项目目录。只有声明过的目录才接受工单与文件请求；
@@ -478,12 +478,16 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
     return found ? { nodeId: found.nodeId } : null;
   }
 
-  // 让节点读取项目文件。describe 返回条目，preview 返回预览 JSON，read 通过上传接口回传原始字节。
+  // 让节点读取项目文件。describe 返回条目，list 列目录，search 搜文件名，preview 返回预览 JSON，
+  // read 通过上传接口回传原始字节。
   function requestFile(nodeId, input = {}, timeoutMs = NODE_FILE_TIMEOUT_MS) {
     const node = touch(nodeId);
     if (!node) throw Object.assign(new Error('本机节点已离线'), { status: 503, code: 'NODE_OFFLINE' });
     if (!node.features.includes('files')) throw Object.assign(new Error('本机节点版本过旧，暂不支持文件回传'), { status: 409, code: 'NODE_FILES_UNSUPPORTED' });
-    const op = ['describe', 'preview', 'read'].includes(input?.op) ? input.op : '';
+    if (['list', 'search'].includes(input?.op) && !node.features.includes('files-list')) {
+      throw Object.assign(new Error('那台电脑上的 Lagent 版本过旧，请更新后再浏览项目文件'), { status: 409, code: 'NODE_FILES_UNSUPPORTED' });
+    }
+    const op = ['describe', 'preview', 'read', 'list', 'search'].includes(input?.op) ? input.op : '';
     const workspace = typeof input?.workspace === 'string' ? input.workspace.trim() : '';
     if (!op || !workspace) throw Object.assign(new Error('文件请求参数无效'), { status: 400 });
     assertWorkspaceAllowed(node, workspace);
@@ -491,6 +495,12 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
     if (op === 'describe') {
       file.paths = Array.isArray(input.paths) ? input.paths.filter(item => typeof item === 'string' && item).slice(0, MAX_FILE_PATHS) : [];
       if (!file.paths.length) throw Object.assign(new Error('文件请求参数无效'), { status: 400 });
+    } else if (op === 'list') {
+      // 空路径代表项目根目录。
+      file.path = typeof input.path === 'string' ? input.path : '';
+    } else if (op === 'search') {
+      file.query = typeof input.query === 'string' ? input.query.trim().slice(0, 200) : '';
+      if (!file.query) throw Object.assign(new Error('文件请求参数无效'), { status: 400 });
     } else {
       file.path = typeof input.path === 'string' ? input.path : '';
       if (!file.path) throw Object.assign(new Error('文件请求参数无效'), { status: 400 });
