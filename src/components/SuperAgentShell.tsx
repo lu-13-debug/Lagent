@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { Activity, AlertTriangle, AppWindow, ArrowLeft, Bot, Brain, Check, ChevronRight, Clock, Database, FileText, FolderGit2, GitBranch, Globe, ListChecks, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Plus, Puzzle, RefreshCw, Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, Square, SunMoon, Terminal, Trash2, Users, Wrench, X } from 'lucide-react';
+import { Activity, AlertTriangle, AppWindow, ArrowLeft, Bell, Bot, Brain, Check, ChevronRight, Clock, Database, FileText, FolderGit2, GitBranch, Globe, Info, ListChecks, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Plus, Puzzle, RefreshCw, Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, Square, SunMoon, Terminal, Trash2, Users, Wrench, X } from 'lucide-react';
 import { api } from '../api';
 import { useAppearance } from '../appearance-context';
 import type { Settings, User } from '../types';
 import type { WorkAction, WorkApproval, WorkAttentionEventPayload, WorkAttentionRecord, WorkAttentionSettings, WorkAttentionState, WorkBootstrap, WorkCheckpoint, WorkCheckpointPreview, WorkConversation, WorkConversationRun, WorkConversationSummary, WorkConversationTurn, WorkInboxItem, WorkMcpToken, WorkPlan, WorkPolicy, WorkProject, WorkProjectChange, WorkProjectChat, WorkReport, WorkRosterEntry, WorkRun, WorkOrchestrationAttempt, WorkWorkersView, WorkTeamTemplate, WorkThread, WorkThreadTimelineRow, WorkTicket, WorkTicketDetail, WorkTrace, WorkUsageReport } from '../superagent';
 import { notifyDesktop, setDesktopAttention, subscribeDesktopOpenThread } from '../desktop-tray';
+import { checkMobileUpdate } from '../mobile/mobile-update';
 import { MemoryPanel } from './MemoryPanel';
 import { AgentConclusionList, AgentThinkingPanel } from './AgentThinkingPanel';
 import { ResultMarkdown } from './ResultMarkdown';
@@ -429,6 +430,9 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const [handoffExecutor, setHandoffExecutor] = useState('');
   const [handoffText, setHandoffText] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState('general');
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const [updateHint, setUpdateHint] = useState('');
   const [accountOpen, setAccountOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [localSettings, setLocalSettings] = useState(settings);
@@ -2823,7 +2827,35 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     </article>;
   })}{!tools.length && <p className="sa-empty">工具状态载入中。</p>}</div><ToolRegistryPanel notify={notify} /></section>;
 
-  const settingsPage = <section className="sa-page"><header className="sa-page-head"><div><p className="sa-eyebrow">偏好</p><h1>设置</h1><p>主题、模型与执行权限。</p></div></header><div className="sa-settings-grid"><article className="sa-card"><h2>外观与模型</h2><p>主题与显示密度，以及 Agent 使用的默认模型和凭据。</p><div className="sa-settings-actions"><button className="sa-button" onClick={() => setAppearanceOpen(true)}><SunMoon size={15} />显示设置</button><button className="sa-button" onClick={() => setSettingsOpen(true)}><Settings2 size={15} />模型与 API</button></div></article>{runtime.mode === 'cloud' && <article className="sa-card"><h2><ShieldCheck size={16} />账号与安全</h2><p>修改密码、绑定手机号，或退出当前账号。</p><div className="sa-settings-actions"><button className="sa-button" onClick={() => setAccountOpen(true)}><ShieldCheck size={15} />账号与安全</button></div></article>}<article className="sa-card sa-policy-card"><h2>执行器与权限</h2><p>与「Agent」页的开关同步，勾选即时生效；这里还可设置权限模式、预算与额外目录。外部执行器还需 <code>LAGENT_ALLOW_EXTERNAL_EXECUTORS=1</code>。</p>
+  const settingsSections = [
+    { id: 'general', label: '常规', icon: Settings2, description: '外观、默认模型与工作区配置。' },
+    { id: 'executors', label: '执行器与权限', icon: ShieldCheck, description: '允许哪些 Agent 执行，以及权限、预算与可访问目录。' },
+    { id: 'mobile', label: '通知与移动', icon: Smartphone, description: '手机指挥、配对设备与系统通知。' },
+    { id: 'connections', label: '连接与远程', icon: Globe, description: '外部 Agent、GitHub 与第二台电脑。' },
+    { id: 'data', label: '数据与备份', icon: Database, description: '导出、恢复与诊断。' },
+    { id: 'automation', label: '协作与自动化', icon: Users, description: 'Library、例行任务、市场、IM 与团队房间。' },
+    ...(runtime.mode === 'cloud' ? [{ id: 'account', label: '账号与安全', icon: ShieldCheck, description: '密码、手机号与登录状态。' }] : []),
+    { id: 'about', label: '关于', icon: Info, description: '版本与更新。' },
+  ];
+  const activeSettingsSection = settingsSections.find(item => item.id === settingsSection) || settingsSections[0];
+  const checkAppUpdate = async () => {
+    if (updateBusy) return;
+    setUpdateBusy(true); setUpdateHint('');
+    try {
+      const bridge = window.lagentDesktop;
+      if (typeof bridge?.checkForUpdates === 'function') {
+        const result = await bridge.checkForUpdates() as { ok?: boolean; error?: string } | undefined;
+        if (result && result.ok === false) setUpdateHint(result.error || '当前无法检查更新。');
+        else setUpdateHint('已打开更新检查。');
+      } else {
+        const found = await checkMobileUpdate(__APP_VERSION__);
+        setUpdateHint(found ? `发现 Lagent ${found}，刷新页面即可使用。` : '当前已是最新版本。');
+      }
+    } catch { setUpdateHint('检查更新失败，请检查网络后重试。'); }
+    finally { setUpdateBusy(false); }
+  };
+  const settingsPage = <section className="sa-page sa-settings-page"><div className="sa-settings-layout"><nav className="sa-settings-nav" aria-label="设置分类">{settingsSections.map(item => <button type="button" key={item.id} className={settingsSection === item.id ? 'active' : ''} aria-current={settingsSection === item.id ? 'page' : undefined} onClick={() => setSettingsSection(item.id)}><item.icon size={15} /><span>{item.label}</span></button>)}</nav><div className="sa-settings-panel"><header className="sa-settings-head"><h1>{activeSettingsSection.label}</h1><p>{activeSettingsSection.description}</p></header>
+  {settingsSection === 'general' && <article className="sa-card"><h2>外观与模型</h2><p>主题与显示密度，以及 Agent 使用的默认模型和凭据。</p><div className="sa-settings-actions"><button className="sa-button" onClick={() => setAppearanceOpen(true)}><SunMoon size={15} />显示设置</button><button className="sa-button" onClick={() => setSettingsOpen(true)}><Settings2 size={15} />模型与 API</button></div></article>}{runtime.mode === 'cloud' && settingsSection === 'account' && <article className="sa-card"><h2><ShieldCheck size={16} />账号与安全</h2><p>修改密码、绑定手机号，或退出当前账号。</p><div className="sa-settings-actions"><button className="sa-button" onClick={() => setAccountOpen(true)}><ShieldCheck size={15} />账号与安全</button></div></article>}{settingsSection === 'executors' && <article className="sa-card sa-policy-card"><h2>执行器与权限</h2><p>与「Agent」页的开关同步，勾选即时生效；这里还可设置权限模式、预算与额外目录。外部执行器还需 <code>LAGENT_ALLOW_EXTERNAL_EXECUTORS=1</code>。</p>
     {work?.externalExecutors === false && <p className="sa-policy-alert"><AlertTriangle size={14} />服务未开启外部执行器总开关，下面勾选的 CLI/ACP Agent 不会生效。请设置 <code>LAGENT_ALLOW_EXTERNAL_EXECUTORS=1</code> 后重启服务；用「启动 Lagent.cmd」或 <code>npm run dev</code> 启动会自动开启。</p>}
     {policy ? <><div className="sa-policy-executors">{executorIds.map(id => <label key={id}><input type="checkbox" checked={(policy.allowedExecutors || []).includes(id)} disabled={executorBusy === id} onChange={() => void setExecutorEnabled(id, !(policy.allowedExecutors || []).includes(id))} />{executorNames[id]}</label>)}</div>
       <div className="sa-permissions" role="radiogroup" aria-label="权限模式">{[{ id: 'read', name: '仅查看', desc: '只能读文件、跑只读命令，不改任何东西。' }, { id: 'workspace', name: '仅工作区内修改', desc: '项目目录里直接改；目录之外、递归删除、非白名单命令会弹窗问你。' }, { id: 'full', name: '完全权限', desc: '不再逐次确认；系统目录、.git、.ssh、密钥仍然拒绝。' }].map(option => <button key={option.id} type="button" role="radio" aria-checked={(policy.permission || 'workspace') === option.id} className={`sa-permission${(policy.permission || 'workspace') === option.id ? ' is-on' : ''}`} onClick={() => setPolicy(previous => previous ? { ...previous, permission: option.id as 'read' | 'workspace' | 'full' } : previous)}><strong>{option.name}</strong><em>{option.desc}</em></button>)}</div>
@@ -2841,19 +2873,19 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         <label>浏览器主机<input value={(policy.limits?.browserHosts || []).join(', ')} placeholder="example.com" onChange={event => setPolicy(previous => previous ? { ...previous, limits: { ...(previous.limits || { browserHosts: [], githubRepos: [] }), browserHosts: event.target.value.split(',').map(item => item.trim()).filter(Boolean) } } : previous)} /></label>
         <label>GitHub 仓库<input value={(policy.limits?.githubRepos || []).join(', ')} placeholder="owner/repo" onChange={event => setPolicy(previous => previous ? { ...previous, limits: { ...(previous.limits || { browserHosts: [], githubRepos: [] }), githubRepos: event.target.value.split(',').map(item => item.trim()).filter(Boolean) } } : previous)} /></label>
       </div><div className="sa-policy-actions"><button className="sa-button sa-primary" disabled={policySaving} onClick={() => void savePolicy()}>{policySaving ? '保存中…' : '保存策略'}</button><span className="sa-tag-ok"><ShieldCheck size={14} />{`当前：${policy.permission === 'read' ? '仅查看' : policy.permission === 'full' ? '完全权限' : '仅工作区内修改'}`}</span></div></> : <p className="sa-empty">策略载入中…</p>}
-  </article><article className="sa-card"><h2><ListChecks size={16} />工作区配置档</h2><p>把模型、思考强度、权限、预算、允许的执行器与 Library 存成命名快照；一键切换，也能恢复默认。</p>
+  </article>}{settingsSection === 'general' && <article className="sa-card"><h2><ListChecks size={16} />工作区配置档</h2><p>把模型、思考强度、权限、预算、允许的执行器与 Library 存成命名快照；一键切换，也能恢复默认。</p>
     {work?.activeProfile?.effective ? <p className="sa-inline-note sa-tag-ok"><ShieldCheck size={13} />当前配置档：{work.activeProfile.effective.profile?.name || '已删除的配置档'} · {work.activeProfile.effective.settings.permission === 'read' ? '仅查看' : work.activeProfile.effective.settings.permission === 'full' ? '完全权限' : '仅工作区内修改'}</p> : <p className="sa-inline-note">当前使用默认工作方式。</p>}
     <div className="sa-code-note"><input value={profileName} placeholder="名称，例如：省钱模式 / 质量优先 / 只读审计" onChange={event => setProfileName(event.target.value)} /><input value={profileSkills} placeholder="Skills，逗号分隔（登记名称，会随任务上下文注入）" onChange={event => setProfileSkills(event.target.value)} /><input value={profileMcpServers} placeholder="MCP Servers，逗号分隔（登记名称）" onChange={event => setProfileMcpServers(event.target.value)} /><input value={profileInstructions} placeholder="工作约定，逗号分隔（会注入执行者；可写 [codex] 前缀只给某个 Agent）" onChange={event => setProfileInstructions(event.target.value)} /><button className="sa-button" disabled={!profileName.trim() || Boolean(profileBusy)} onClick={() => void saveProfile()}>{profileBusy === 'save' ? '保存中…' : '保存当前设置为配置档'}</button></div>
     {(work?.profiles || []).length > 0 ? <ul className="sa-mobile-devices">{work?.profiles?.map(profile => <li key={profile.id}><div><strong>{profile.name}</strong><span>{profile.settings.model || profile.settings.profileId || '默认模型'} · {profile.settings.effort || '默认强度'} · {profile.settings.permission === 'read' ? '仅查看' : profile.settings.permission === 'full' ? '完全权限' : '工作区内修改'}</span></div><span><button className="sa-link" disabled={Boolean(profileBusy)} onClick={() => void applyProfile(profile.id)}>{profileBusy === profile.id ? '应用中…' : '应用'}</button> <button className="sa-link" disabled={Boolean(profileBusy)} onClick={() => void deleteProfile(profile.id)}>删除</button></span></li>)}</ul> : <p className="sa-inline-note">还没有配置档。先调整上面的权限与模型，再保存成一套。</p>}
     <button className="sa-link" disabled={Boolean(profileBusy)} onClick={() => void resetProfile()}>恢复默认工作方式</button>
-  </article><article className="sa-card"><h2><Database size={16} />加密备份与诊断</h2><p>导出项目、记忆、策略、配置档与凭据（可选），口令加密；换机后可恢复。诊断包只含版本、配置与健康信息，不含密钥和完整手机号。</p>
+  </article>}{settingsSection === 'data' && <article className="sa-card"><h2><Database size={16} />加密备份与诊断</h2><p>导出项目、记忆、策略、配置档与凭据（可选），口令加密；换机后可恢复。诊断包只含版本、配置与健康信息，不含密钥和完整手机号。</p>
     <label className="field">备份口令<input type="password" value={backupPassphrase} onChange={event => setBackupPassphrase(event.target.value)} placeholder="至少 8 个字符，恢复时还要用它" autoComplete="new-password" /></label>
     <label className="sa-policy-toggle"><input type="checkbox" checked={backupIncludeCredentials} onChange={event => setBackupIncludeCredentials(event.target.checked)} /><span>包含模型凭据<em>凭据本身仍是工作区主密钥加密后的密文；换机恢复后需要相同主密钥才能使用。</em></span></label>
     <div className="sa-settings-actions"><button className="sa-button" disabled={Boolean(backupBusy)} onClick={() => void exportBackup()}>{backupBusy === 'export' ? '导出中…' : '导出加密备份'}</button><button className="sa-button" disabled={Boolean(backupBusy)} onClick={() => void exportDiagnostics()}>{backupBusy === 'diagnostics' ? '打包中…' : '导出诊断包'}</button></div>
     <div className="sa-code-note"><input type="file" accept=".lagentbackup,application/octet-stream" onChange={event => setBackupFile(event.target.files?.[0] || null)} /><button className="sa-button" disabled={!backupFile || !backupPassphrase || Boolean(backupBusy)} onClick={() => void restoreBackup()}>{backupBusy === 'restore' ? '恢复中…' : '从备份恢复'}</button></div>
     {backupLog.length > 0 && <p className="sa-inline-note">最近备份记录：{time(backupLog[0].at)} · {backupLog[0].kind} · {backupLog[0].result}{typeof backupLog[0].bytes === 'number' ? ` · ${Math.round(backupLog[0].bytes / 1024)} KB` : ''}</p>}
     <p className="sa-inline-note"><ShieldCheck size={13} />定时备份可用 <code>LAGENT_BACKUP_INTERVAL_HOURS</code>、<code>LAGENT_BACKUP_DIR</code>、<code>LAGENT_BACKUP_PASSPHRASE</code> 配置。</p>
-  </article><article className="sa-card"><h2><Terminal size={16} />作用域 MCP 令牌</h2><p>给 Claude Code、Codex 等外部 Agent 一个只读、只限某项目、带有效期与预算的令牌；越权调用返回 403 并写入审计。</p>
+  </article>}{settingsSection === 'connections' && <article className="sa-card"><h2><Terminal size={16} />作用域 MCP 令牌</h2><p>给 Claude Code、Codex 等外部 Agent 一个只读、只限某项目、带有效期与预算的令牌；越权调用返回 403 并写入审计。</p>
     <div className="sa-policy-budgets">
       <label>名称<input value={scopedForm.name} onChange={event => setScopedForm(previous => ({ ...previous, name: event.target.value }))} /></label>
       <label>绑定项目<select value={scopedForm.projectId} onChange={event => setScopedForm(previous => ({ ...previous, projectId: event.target.value }))}><option value="">全部项目（可写令牌慎用）</option>{(work?.projects || projects || []).map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
@@ -2867,18 +2899,23 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     <button className="sa-button" disabled={Boolean(scopedBusy)} onClick={() => void createScopedToken()}>{scopedBusy === 'create' ? '生成中…' : '生成作用域令牌'}</button>
     {scopedTokenRow && <div className="sa-mcp-token"><div><span>端点</span><code>{location.origin}{scopedTokenRow.endpoint}</code></div><div><span>Bearer 令牌</span><code>{scopedTokenRow.token}</code></div><p className="sa-inline-note"><ShieldCheck size={13} />明文只显示一次；有效至 {time(scopedTokenRow.record.expiresAt)}。</p></div>}
     {scopedTokens.length > 0 ? <ul className="sa-mobile-devices">{scopedTokens.map(token => <li key={token.id}><div><strong>{token.name}{token.revokedAt ? '（已撤销）' : ''}</strong><span>{token.readOnly ? '只读' : '可写'} · {token.projectId ? '绑定项目' : '全部项目'} · 调用 {token.calls}{token.maxCalls ? `/${token.maxCalls}` : ''} · Token {token.usedTokens.toLocaleString()}{token.budgetTokens ? `/${token.budgetTokens.toLocaleString()}` : ''} · 有效至 {time(token.expiresAt)}</span></div>{!token.revokedAt && <button className="sa-link" disabled={Boolean(scopedBusy)} onClick={() => void revokeScopedToken(token.id)}>撤销</button>}</li>)}</ul> : <p className="sa-inline-note">还没有作用域令牌。</p>}
-  </article><article className="sa-card sa-mobile-card"><h2><Smartphone size={16} />手机指挥</h2><p>{runtime.mode === 'cloud' ? <>在手机浏览器打开 <code>{location.origin}/m</code>，输入一次性配对码即可远程查看、审批和下达指令。</> : <>本地服务只监听 <code>127.0.0.1</code>，手机无法直接访问。请使用云端账号版，或通过 HTTPS 反向代理暴露服务后打开 <code>/m</code>。</>}</p>
+  </article>}{settingsSection === 'mobile' && <article className="sa-card sa-mobile-card"><h2><Smartphone size={16} />手机指挥</h2><p>{runtime.mode === 'cloud' ? <>在手机浏览器打开 <code>{location.origin}/m</code>，输入一次性配对码即可远程查看、审批和下达指令。</> : <>本地服务只监听 <code>127.0.0.1</code>，手机无法直接访问。请使用云端账号版，或通过 HTTPS 反向代理暴露服务后打开 <code>/m</code>。</>}</p>
     {mobilePair && <div className="sa-mobile-code" role="status"><strong>{mobilePair.code}</strong><span>{mobilePairSeconds > 0 ? `${mobilePairSeconds} 秒后过期` : '已过期，请重新生成'}</span></div>}
     <button className="sa-button" disabled={mobileBusy === 'pair'} onClick={() => void createMobilePair()}>{mobileBusy === 'pair' ? <RefreshCw size={15} className="sa-spin" /> : <Smartphone size={15} />}{mobilePair ? '重新生成配对码' : '生成配对码'}</button>
     {mobileDevices.length > 0 ? <ul className="sa-mobile-devices">{mobileDevices.map(device => <li key={device.id}><div><strong>{device.name}</strong><span>配对时间 {time(device.createdAt)} · 有效至 {time(device.expiresAt)}</span></div><button className="sa-link" disabled={mobileBusy === device.id} onClick={() => void revokeMobileDevice(device.id)}>{mobileBusy === device.id ? '撤销中…' : '撤销'}</button></li>)}</ul> : <p className="sa-inline-note">还没有已配对的手机。</p>}
     <p className="sa-inline-note"><ShieldCheck size={13} />配对码 5 分钟有效且只能使用一次；设备凭证 90 天后过期。</p>
-  </article><article className="sa-card sa-mobile-card"><h2><Terminal size={16} />MCP 外部 Agent</h2><p>让 Claude Code、Codex 或其他 MCP Agent 通过 <code>{location.origin}/api/mcp</code> 反向读取工单与报告、查看执行器、创建计划、发送指令和审批。</p>
+  </article>}{settingsSection === 'mobile' && <article className="sa-card"><h2><Bell size={16} />系统通知</h2><p>「需要你」「完成」或「失败」时发系统通知；静音、安静时段与按项目屏蔽都在这里调整。</p>{attentionSettings || attentionStates.length > 0 ? renderAttentionSettings() : <p className="sa-inline-note">连接指挥服务后即可配置通知。</p>}</article>}{settingsSection === 'connections' && <article className="sa-card sa-mobile-card"><h2><Terminal size={16} />MCP 外部 Agent</h2><p>让 Claude Code、Codex 或其他 MCP Agent 通过 <code>{location.origin}/api/mcp</code> 反向读取工单与报告、查看执行器、创建计划、发送指令和审批。</p>
     {mcpToken ? <div className="sa-mcp-token"><div><span>端点</span><code>{location.origin}{mcpToken.endpoint}</code></div><div><span>Bearer 令牌</span><code>{mcpToken.token}</code></div><p className="sa-inline-note"><ShieldCheck size={13} />令牌只显示一次，请现在复制；有效至{time(mcpToken.expiresAt)}。</p></div> : <button className="sa-button" disabled={mcpBusy} onClick={() => void createMcpToken()}>{mcpBusy ? <RefreshCw size={15} className="sa-spin" /> : <Terminal size={15} />}{mcpBusy ? '生成中…' : '生成 MCP 令牌'}</button>}
     <div className="sa-code-note"><span>Claude Code 示例</span><code>claude mcp add --transport http lagent {location.origin}/api/mcp --header "Authorization: Bearer &lt;令牌&gt;"</code></div>
-  </article><ConnectorsPanel notify={notify} agents={work?.agents || []} projects={projects || work?.projects || []} /><RemoteNodesPanel notify={notify} projects={projects || work?.projects || []} onChanged={() => {
+  </article>}{settingsSection === 'connections' && <ConnectorsPanel notify={notify} agents={work?.agents || []} projects={projects || work?.projects || []} />}{settingsSection === 'connections' && <RemoteNodesPanel notify={notify} projects={projects || work?.projects || []} onChanged={() => {
       void refresh();
       void api.workProjects().then(result => setProjects(result.projects)).catch(() => {});
-    }} /><WorkOpsPanel projects={projects || work?.projects || []} executors={allowedExecutors.filter(id => projectExecutorIds.includes(id) && id !== 'window')} windows={windows} notify={notify} /></div></section>;
+    }} />}{settingsSection === 'automation' && <WorkOpsPanel projects={projects || work?.projects || []} executors={allowedExecutors.filter(id => projectExecutorIds.includes(id) && id !== 'window')} windows={windows} notify={notify} />}{settingsSection === 'about' && <article className="sa-card"><h2><Info size={16} />关于</h2>
+    <p>Lagent {__APP_VERSION__} · {runtime.mode === 'cloud' ? '云端账号版' : '本机版'}{user?.displayName ? ` · ${user.displayName}` : ''}</p>
+    <div className="sa-settings-actions"><button type="button" className="sa-button" disabled={updateBusy} onClick={() => void checkAppUpdate()}>{updateBusy ? '检查中…' : '检查更新'}</button></div>
+    {updateHint && <p className="sa-inline-note" role="status">{updateHint}</p>}
+    <p className="sa-inline-note"><ShieldCheck size={13} />桌面版启动后检查更新，并每 2 小时静默复查；浏览器版随页面自动更新。</p>
+  </article>}</div></div></section>;
 
   const runsPage = <section className="sa-page"><header className="sa-page-head"><div><p className="sa-eyebrow">编排</p><h1>运行</h1><p>深度编排的实时状态、步骤与产物。</p></div></header>
     {selectedRunId && runDetail ? <div className="sa-run-detail">

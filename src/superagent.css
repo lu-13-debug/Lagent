@@ -2140,6 +2140,126 @@ html[data-theme="dark"] .sa-newchat kbd {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+/* 设置页：ChatGPT 式左右分栏，左边分类，右边只显示当前分类。 */
+.sa-settings-page {
+  max-width: 1080px;
+}
+
+.sa-settings-layout {
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  gap: clamp(20px, 4vw, 48px);
+  align-items: start;
+}
+
+.sa-settings-nav {
+  position: sticky;
+  top: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sa-settings-nav button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sa-text-2);
+  font: inherit;
+  font-size: var(--sa-fs-base);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sa-settings-nav button:hover {
+  background: var(--sa-surface-2);
+  color: var(--sa-text);
+}
+
+.sa-settings-nav button.active {
+  background: var(--sa-surface-3);
+  color: var(--sa-text);
+  font-weight: 600;
+}
+
+.sa-settings-nav button svg {
+  flex: none;
+  opacity: .8;
+}
+
+.sa-settings-panel {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.sa-settings-head {
+  padding-bottom: 16px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--sa-line);
+}
+
+.sa-settings-head h1 {
+  font-family: var(--sa-font-serif);
+  font-size: var(--sa-fs-2xl);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -.01em;
+  color: var(--sa-text);
+}
+
+.sa-settings-head p {
+  margin-top: 5px;
+  font-size: var(--sa-fs-sm);
+  line-height: 1.6;
+  color: var(--sa-text-2);
+}
+
+/* 分类内容沿用卡片结构，但去掉浮起的外观，像 ChatGPT 一样用分隔线分组。 */
+.sa-settings-panel > .sa-card {
+  gap: 10px;
+  padding: 22px 0;
+  border: 0;
+  border-bottom: 1px solid var(--sa-line);
+  border-radius: 0;
+  background: transparent;
+}
+
+.sa-settings-panel > .sa-card:last-child {
+  border-bottom: 0;
+}
+
+.sa-settings-panel > .sa-card > h2 {
+  font-family: inherit;
+  font-size: var(--sa-fs-lg);
+}
+
+@media (max-width: 860px) {
+  .sa-settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .sa-settings-nav {
+    position: static;
+    flex-direction: row;
+    overflow-x: auto;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--sa-line);
+  }
+
+  .sa-settings-nav button {
+    width: auto;
+    flex: none;
+    white-space: nowrap;
+  }
+}
+
 .sa-settings-actions {
   display: flex;
   flex-wrap: wrap;

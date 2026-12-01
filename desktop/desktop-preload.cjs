@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('lagentDesktop', {
   setTrayState: state => ipcRenderer.invoke('lagent:tray-state', state),
   showWindow: () => ipcRenderer.invoke('lagent:show-window'),
   pickFolder: () => ipcRenderer.invoke('lagent:pick-folder'),
+  checkForUpdates: () => ipcRenderer.invoke('lagent:check-updates'),
   setTaskSummaries: summaries => ipcRenderer.invoke('lagent:tray-summary', summaries),
   onNewAnalysis: callback => {
     if (typeof callback !== 'function') return () => {};

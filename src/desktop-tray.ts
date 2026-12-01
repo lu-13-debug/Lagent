@@ -7,6 +7,7 @@ export interface DesktopBridge {
   setTrayState?: (state: 'login' | 'ready') => unknown;
   showWindow?: () => unknown;
   pickFolder?: () => Promise<string | null>;
+  checkForUpdates?: () => Promise<{ ok?: boolean; error?: string } | undefined>;
   notify?: (payload: { title: string; body: string; threadId?: string }) => unknown;
   setAttentionCount?: (count: number) => unknown;
   onOpenThread?: (callback: (link: DeepLink) => void) => unknown;

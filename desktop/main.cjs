@@ -98,6 +98,14 @@ async function start() {
   ipcMain.handle('lagent:tray-summary', handleTraySummary);
   ipcMain.handle('lagent:tray-state', handleTrayState);
   ipcMain.handle('lagent:show-window', event => { if (!trustedSender(event, window?.webContents, cloudOrigin)) return false; showMainWindow(); return true; });
+  // 设置页「检查更新」按钮：走和帮助菜单相同的流程，结果由对话框告知用户。
+  ipcMain.handle('lagent:check-updates', async event => {
+    if (!trustedSender(event, window?.webContents, cloudOrigin)) return { ok: false, error: '请求来源无效。' };
+    if (!app.isPackaged) return { ok: false, error: '开发模式不检查更新，请使用打包后的客户端。' };
+    if (updating) return { ok: false, error: '更新操作正在进行，请稍候。' };
+    await checkForUpdates();
+    return { ok: true };
+  });
   // 系统通知只接受标题、正文与线程 id；点击后跳回对应线程，不自带任何命令原文。
   ipcMain.handle('lagent:notify', (event, value) => {
     if (!trustedSender(event, window?.webContents, cloudOrigin)) return false;
