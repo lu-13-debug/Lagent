@@ -477,13 +477,15 @@ async function checkForUpdates({ auto = false } = {}) {
 }
 
 // 启动后安静检查一次：只有存在新版本才打扰用户，离线或无更新不弹窗。
+// 之后每 2 小时复查一次，长开的客户端也能在发版当天收到提示；用户点「稍后」后下轮再提醒。
+const AUTO_UPDATE_INTERVAL = 2 * 60 * 60 * 1000;
 function scheduleUpdateCheck() {
-  if (!app.isPackaged || smoke || autoUpdateTimer || autoUpdateChecked) return;
+  if (!app.isPackaged || smoke || autoUpdateTimer) return;
   autoUpdateTimer = setTimeout(() => {
     autoUpdateTimer = null;
     autoUpdateChecked = true;
-    void checkForUpdates({ auto: true });
-  }, 30000);
+    void checkForUpdates({ auto: true }).finally(() => scheduleUpdateCheck());
+  }, autoUpdateChecked ? AUTO_UPDATE_INTERVAL : 30000);
 }
 async function smokeTest(remote, origin, mode = 'cloud') {
   const deadline = Date.now() + 25000;
