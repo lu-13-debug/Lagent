@@ -19,7 +19,7 @@ const KINDS = new Set(APPROVAL_KINDS);
 const OPTIONS = new Set(APPROVAL_OPTIONS);
 const RISKS = new Set(['low', 'medium', 'high']);
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
-// 执行器交互授权底层有 5 分钟超时（模型）或更短（ACP），审批也跟着收口。
+// 执行器交互授权底层有 5 分钟超时（模型）或更短（命令行工具），审批也跟着收口。
 const EXECUTOR_TTL_MS = 5 * 60 * 1000;
 
 function text(value, max = 300) {

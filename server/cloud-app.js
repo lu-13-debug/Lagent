@@ -137,6 +137,8 @@ export function createCloudApp(options = {}) {
     registerNodeRoutes(nodeRouter, {
       resolveHub: userId => workspaceFor(userId).app.locals.nodeHub,
       authenticate: req => requireSession(req).user.id,
+      // 账号被删除/重建后，旧节点令牌不能再落到一个没人看得到的工作区。
+      isKnownUser: userId => Boolean(accounts.userById(userId)),
       secret: loadNodeSecret(dataDir, process.env)
     });
   }

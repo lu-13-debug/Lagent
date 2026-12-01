@@ -232,7 +232,7 @@ export function AgentThinkingPanel({ orchestrator, agents, defaultOpen = true, d
             : null}
         {active.output ? <div className="sa-tp-output">
           <div className="sa-tp-output-head"><Check size={12} />结论</div>
-          {/* ACP 的正文是逐片拼的，片与片之间带着换行，直接 pre-wrap 会变成一行一个词 */}
+          {/* 流式正文是逐片拼的，片与片之间带着换行，直接 pre-wrap 会变成一行一个词 */}
           <p>{flatten(active.output)}</p>
         </div> : null}
       </div>}

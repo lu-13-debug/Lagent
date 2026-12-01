@@ -493,7 +493,6 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     // 会话自己的档位 > 项目配置档 > 全局策略。
     const profilePermission = profiles.permissionForProject(project.id);
     const permission = chatPermission || (PERMISSIONS.includes(profilePermission) ? profilePermission : (PERMISSIONS.includes(policy.permission) ? policy.permission : 'workspace'));
-    const isAcp = Array.isArray(executor.capabilities) && executor.capabilities.includes('acp');
     const isModel = executor?.id === 'model';
     const write = chat.writable !== false && permission !== 'read';
     // 计划步骤可以带一份已经写好的任务书（协作派单就是这么给的）；
@@ -689,7 +688,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
   const reviewQuestion = (id, projectMode) => projectMode === 'window' ? '请确认在该窗口的 Agent 会话中发送指令'
     : projectMode === 'write' ? '请确认让 Agent 读取并修改项目文件'
     : id === 'terminal' ? '请确认受控终端命令'
-    : id === 'codex' || id === 'claude-code' || id === 'opencode' || id.endsWith('-acp') ? '请确认只读 CLI 任务'
+    : id === 'codex' || id === 'claude-code' || id === 'opencode' ? '请确认只读 CLI 任务'
     : id === 'browser' ? '请确认受控浏览器读取'
     : id === 'github' ? '请确认 GitHub 只读查询'
     : '请确认执行此任务';
@@ -964,7 +963,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     if(!active)return;
     const team=projectTeamTask(task);
     if(team)announceTeam(ticket.id, task, team);
-    // P0.2：执行器在 running 中挂起的文件授权（ACP）也要进审批收件箱；
+    // P0.2：执行器在 running 中挂起的文件授权也要进审批收件箱；
     // 这里每轮 sync 都会走，approvals.request 按 fingerprint 去重。
     if(approvals&&Array.isArray(task.activity)){
       for(const row of task.activity.filter(item=>item.kind==='permission'&&item.requestId&&!item.decided).slice(-3)){

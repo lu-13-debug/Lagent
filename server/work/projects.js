@@ -14,7 +14,7 @@ export const PROJECT_LIMITS = Object.freeze({
   headBytes: 64 * 1024
 });
 
-export const PROJECT_CHAT_EXECUTORS = Object.freeze(['claude-code', 'codex', 'claude-acp', 'dsh-acp', 'codex-acp', 'opencode', 'gemini', 'qwen', 'cursor-agent', 'dsh', 'codebuddy', 'qoder', 'iflow', 'kimi', 'workbuddy', 'model', 'window']);
+export const PROJECT_CHAT_EXECUTORS = Object.freeze(['claude-code', 'codex', 'opencode', 'gemini', 'qwen', 'cursor-agent', 'dsh', 'codebuddy', 'qoder', 'iflow', 'kimi', 'workbuddy', 'model', 'window']);
 
 // 新建会话的占位标题必须用执行器的真实名称：以前只判断了 window/codex，
 // 结果所有其它执行器（包括内置 Lagent）都会被写成「Claude Code」。
@@ -22,9 +22,6 @@ const PROJECT_CHAT_TITLES = Object.freeze({
   model: 'Lagent',
   'claude-code': 'Claude Code',
   codex: 'Codex',
-  'claude-acp': 'Claude ACP',
-  'dsh-acp': 'DSH ACP',
-  'codex-acp': 'Codex ACP',
   opencode: 'OpenCode',
   gemini: 'Gemini CLI',
   qwen: 'Qwen Code',

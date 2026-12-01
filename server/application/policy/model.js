@@ -7,9 +7,6 @@ export const EXTERNAL_EXECUTORS = Object.freeze([
   'claude-code',
   'browser',
   'github',
-  'codex-acp',
-  'claude-acp',
-  'dsh-acp',
   'opencode',
   'gemini',
   'qwen',
@@ -25,7 +22,7 @@ export const EXTERNAL_EXECUTORS = Object.freeze([
 export const WORK_POLICY_ID = 'default';
 
 // 已下线的执行器：只在读取旧策略时用于静默丢弃，不再出现在可选项里。
-const LEGACY_EXECUTORS = new Set(['analysis']);
+const LEGACY_EXECUTORS = new Set(['analysis', 'claude-acp', 'codex-acp', 'dsh-acp']);
 
 const defaults = Object.freeze({
   mode: 'personal',

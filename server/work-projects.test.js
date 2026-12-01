@@ -843,7 +843,7 @@ test('同一条项目消息可以并行交给多个 Agent，各开一张工单',
   assert.equal(codexCalls.length, 1);
   assert.equal(engine.getProject(imported.project.id).chats[0].executorId, 'claude-code', '批量执行不能改写会话默认 Agent');
 
-  assert.throws(() => engine.projectChatMessages(chat.id, { text: '太多人', executorIds: ['claude-code', 'codex', 'claude-acp', 'codex-acp', 'opencode'] }), { status: 400 });
+  assert.throws(() => engine.projectChatMessages(chat.id, { text: '太多人', executorIds: ['claude-code', 'codex', 'opencode', 'gemini', 'qwen', 'cursor-agent'] }), { status: 400 });
   assert.throws(() => engine.projectChatMessages(chat.id, { text: '越权', executorIds: ['claude-code', 'analysis'] }), { status: 400 });
 });
 

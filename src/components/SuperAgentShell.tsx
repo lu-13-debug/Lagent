@@ -79,14 +79,14 @@ function approvalEvidence(ticket: WorkTicket | undefined, access?: { mode?: stri
   return { touch, run, done };
 }
 const proposalNames: Record<string, string> = { proposed: '待决策', needsApproval: '需确认', accepted: '已接受', rejected: '已拒绝' };
-const executorIds = ['terminal', 'codex', 'claude-code', 'claude-acp', 'codex-acp', 'dsh-acp', 'browser', 'github', 'window'];
+const executorIds = ['terminal', 'codex', 'claude-code', 'browser', 'github', 'window'];
 // 可在对话/项目里直接派活的执行器（不含終端、浏览器、GitHub 这类内置工具）。
-const conversationExecutorIds = ['codex', 'claude-code', 'claude-acp', 'codex-acp', 'dsh-acp', 'opencode', 'gemini', 'qwen', 'cursor-agent', 'dsh', 'codebuddy', 'qoder', 'iflow', 'kimi', 'workbuddy', 'model'];
+const conversationExecutorIds = ['codex', 'claude-code', 'opencode', 'gemini', 'qwen', 'cursor-agent', 'dsh', 'codebuddy', 'qoder', 'iflow', 'kimi', 'workbuddy', 'model'];
 // 项目工作文件夹里能建会话的执行器：终端、浏览器这类受控工具不能进项目。
 const projectExecutorIds = ['window', ...conversationExecutorIds];
 const terminalStatuses = ['completed', 'failed', 'blocked', 'cancelled'];
 // 各家 Agent 的品牌标：能拿到官方图形就用图形（simple-icons / gilbarbara logos / 官网 favicon），
-// 拿不到的退回「品牌色 + 缩写」。同一个产品的 ACP / 桌面版复用同一枚。
+// 拿不到的退回「品牌色 + 缩写」。同一个产品的桌面版复用同一枚。
 // 放在模块级：思考面板在组件靠前的位置就要用到它，写在组件体内会被提前引用（TDZ）。
 const BRAND_MARKS: Record<string, { text: string; bg: string; icon?: string; mono?: boolean }> = {
   codex: { text: 'CX', bg: '#101014', icon: 'openai.svg', mono: true },
@@ -108,7 +108,7 @@ const BRAND_MARKS: Record<string, { text: string; bg: string; icon?: string; mon
   codegeex: { text: 'GX', bg: '#3859ff', icon: 'codegeex.png' },
   workbuddy: { text: 'WB', bg: '#0ea5a4', icon: 'workbuddy.svg' }
 };
-const brandOf = (id: string) => BRAND_MARKS[baseExecutorId(id).replace(/-(acp|desktop)$/, '')] || null;
+const brandOf = (id: string) => BRAND_MARKS[baseExecutorId(id).replace(/-desktop$/, '')] || null;
 // 本机节点连上来时，执行器 id 可能带 node-<短id>- 前缀，但它在对话里和内置的同名 Agent 是一类。
 const isConversationExecutor = (id: string) => conversationExecutorIds.includes(id) || conversationExecutorIds.includes(baseExecutorId(id));
 const time = (value?: string) => value ? new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '–';
@@ -2064,7 +2064,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       };
     });
   }, [activeGroup, groupDetails, liveActivity]);
-  // ACP 的权限请求：界面只给「允许一次 / 拒绝」，超时由执行器自动拒绝。
+  // 执行器的权限请求：界面只给「允许一次 / 拒绝」，超时由执行器自动拒绝。
   const decidePermission = async (ticketId: string, requestId: string, decision: 'allow' | 'deny') => {
     try {
       await api.workPermissionDecision(ticketId, requestId, decision);
@@ -2705,10 +2705,10 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
 
   const dshWindow = windows.find(window => /deepseek/i.test(`${window.process} ${window.title}`));
   const windowFallbackFor = (provider: { id: string; name: string }) => /deepseek/i.test(`${provider.id} ${provider.name}`) && dshWindow
-    ? `已检出运行中的「${dshWindow.process}」窗口，无需安装 ACP：在左下角选择「窗口 · ${dshWindow.process}」即可直接发送指令。`
+    ? `已检出运行中的「${dshWindow.process}」窗口，无需额外适配器：在左下角选择「窗口 · ${dshWindow.process}」即可直接发送指令。`
     : '';
-  const providerIcon = (id: string) => /desktop|dsh/.test(id) ? <AppWindow size={18} /> : /acp/.test(id) ? <Bot size={18} /> : <Terminal size={18} />;
-  const providerKind = (provider: { id: string; kind?: string }) => provider.kind === 'desktop' ? '桌面版' : provider.id.endsWith('-acp') ? 'ACP' : 'CLI';
+  const providerIcon = (id: string) => /desktop|dsh/.test(id) ? <AppWindow size={18} /> : <Terminal size={18} />;
+  const providerKind = (provider: { id: string; kind?: string }) => provider.kind === 'desktop' ? '桌面版' : 'CLI';
   const enabledExecutors = policy?.allowedExecutors || work?.policy?.allowedExecutors || [];
   const sortedProviders = [...providers].sort((left, right) => Number(right.installed) - Number(left.installed));
   const installedProviders = sortedProviders.filter(provider => provider.installed);
@@ -2781,7 +2781,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     </section>
     <section className="sa-providers">
       <p className="sa-inline-note"><ShieldCheck size={13} />按 PATH / PATHEXT 解析命令并读取版本，探测结果不会保存输出原文；开关写入执行器策略，停用的 Agent 不会出现在新对话的选择里。</p>
-      {work?.externalExecutors === false && <p className="sa-policy-alert"><AlertTriangle size={14} />服务未开启外部执行器总开关，这里的 CLI/ACP 开关虽然能打开，派任务时仍会被拒绝。请设置 <code>LAGENT_ALLOW_EXTERNAL_EXECUTORS=1</code> 后重启服务；用「启动 Lagent.cmd」或 <code>npm run dev</code> 启动会自动开启。</p>}
+      {work?.externalExecutors === false && <p className="sa-policy-alert"><AlertTriangle size={14} />服务未开启外部执行器总开关，这里的 CLI 开关虽然能打开，派任务时仍会被拒绝。请设置 <code>LAGENT_ALLOW_EXTERNAL_EXECUTORS=1</code> 后重启服务；用「启动 Lagent.cmd」或 <code>npm run dev</code> 启动会自动开启。</p>}
       <div className="sa-agent-group"><h2>内置</h2><span>不用安装，用「规划设置」里的默认模型运行</span></div>
       <ul className="sa-agent-list">
         <li className={`sa-agent-row${enabledExecutors.includes('model') ? ' is-on' : ''}${modelAgentStatus === 'available' ? '' : ' is-off'}`}>
@@ -2806,7 +2806,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         <ul className="sa-agent-list">{missingProviders.map(providerRow)}</ul>
       </>}
       {!providers.length && !providersLoading && <p className="sa-empty">尚未探测到本机 Agent。</p>}
-      <p className="sa-inline-note">可选 ACP 入口：<code>npm i -g @agentclientprotocol/claude-agent-acp</code>（Claude Code）、<code>npm i -g dsh-acp</code>（DeepSeek Harness）。内置工具（受控终端 / 浏览器 / GitHub）在<button type="button" className="sa-link" onClick={() => setView('tools')}>工具页</button>管理。</p>
+      <p className="sa-inline-note">只支持命令行 Agent（Claude Code、Codex、OpenCode、Gemini CLI 等）；装好后点「重新探测」即可打开开关。内置工具（受控终端 / 浏览器 / GitHub）在<button type="button" className="sa-link" onClick={() => setView('tools')}>工具页</button>管理。</p>
     </section>
     <section className="sa-windows"><div className="sa-section-head"><h2>已打开的 Agent 窗口</h2><button type="button" className="sa-link" disabled={windowsLoading} onClick={() => void loadWindows()}>{windowsLoading ? '刷新中…' : '刷新窗口'}</button></div>
       <p className="sa-inline-note"><ShieldCheck size={13} />只向白名单进程窗口发送；发送会直接键入该窗口并回车，请先确认标题。DeepSeek Harness 与 Codex 桌面版已加入默认白名单。</p>
@@ -2856,7 +2856,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   };
   const settingsPage = <section className="sa-page sa-settings-page"><div className="sa-settings-layout"><nav className="sa-settings-nav" aria-label="设置分类">{settingsSections.map(item => <button type="button" key={item.id} className={settingsSection === item.id ? 'active' : ''} aria-current={settingsSection === item.id ? 'page' : undefined} onClick={() => setSettingsSection(item.id)}><item.icon size={15} /><span>{item.label}</span></button>)}</nav><div className="sa-settings-panel"><header className="sa-settings-head"><h1>{activeSettingsSection.label}</h1><p>{activeSettingsSection.description}</p></header>
   {settingsSection === 'general' && <article className="sa-card"><h2>外观与模型</h2><p>主题与显示密度，以及 Agent 使用的默认模型和凭据。</p><div className="sa-settings-actions"><button className="sa-button" onClick={() => setAppearanceOpen(true)}><SunMoon size={15} />显示设置</button><button className="sa-button" onClick={() => setSettingsOpen(true)}><Settings2 size={15} />模型与 API</button></div></article>}{runtime.mode === 'cloud' && settingsSection === 'account' && <article className="sa-card"><h2><ShieldCheck size={16} />账号与安全</h2><p>修改密码、绑定手机号，或退出当前账号。</p><div className="sa-settings-actions"><button className="sa-button" onClick={() => setAccountOpen(true)}><ShieldCheck size={15} />账号与安全</button></div></article>}{settingsSection === 'executors' && <article className="sa-card sa-policy-card"><h2>执行器与权限</h2><p>与「Agent」页的开关同步，勾选即时生效；这里还可设置权限模式、预算与额外目录。外部执行器还需 <code>LAGENT_ALLOW_EXTERNAL_EXECUTORS=1</code>。</p>
-    {work?.externalExecutors === false && <p className="sa-policy-alert"><AlertTriangle size={14} />服务未开启外部执行器总开关，下面勾选的 CLI/ACP Agent 不会生效。请设置 <code>LAGENT_ALLOW_EXTERNAL_EXECUTORS=1</code> 后重启服务；用「启动 Lagent.cmd」或 <code>npm run dev</code> 启动会自动开启。</p>}
+    {work?.externalExecutors === false && <p className="sa-policy-alert"><AlertTriangle size={14} />服务未开启外部执行器总开关，下面勾选的 CLI Agent 不会生效。请设置 <code>LAGENT_ALLOW_EXTERNAL_EXECUTORS=1</code> 后重启服务；用「启动 Lagent.cmd」或 <code>npm run dev</code> 启动会自动开启。</p>}
     {policy ? <><div className="sa-policy-executors">{executorIds.map(id => <label key={id}><input type="checkbox" checked={(policy.allowedExecutors || []).includes(id)} disabled={executorBusy === id} onChange={() => void setExecutorEnabled(id, !(policy.allowedExecutors || []).includes(id))} />{executorNames[id]}</label>)}</div>
       <div className="sa-permissions" role="radiogroup" aria-label="权限模式">{[{ id: 'read', name: '仅查看', desc: '只能读文件、跑只读命令，不改任何东西。' }, { id: 'workspace', name: '仅工作区内修改', desc: '项目目录里直接改；目录之外、递归删除、非白名单命令会弹窗问你。' }, { id: 'full', name: '完全权限', desc: '不再逐次确认；系统目录、.git、.ssh、密钥仍然拒绝。' }].map(option => <button key={option.id} type="button" role="radio" aria-checked={(policy.permission || 'workspace') === option.id} className={`sa-permission${(policy.permission || 'workspace') === option.id ? ' is-on' : ''}`} onClick={() => setPolicy(previous => previous ? { ...previous, permission: option.id as 'read' | 'workspace' | 'full' } : previous)}><strong>{option.name}</strong><em>{option.desc}</em></button>)}</div>
       {(policy.permission || 'workspace') === 'workspace' && <label className="sa-policy-toggle"><input type="checkbox" checked={policy.limits?.confirmDanger !== false} onChange={event => setPolicy(previous => previous ? { ...previous, limits: { ...(previous.limits || { browserHosts: [], githubRepos: [] }), confirmDanger: event.target.checked } } : previous)} /><span>危险操作再确认<em>递归删除、白名单外的命令，即使目录已授权也会再弹一次窗。</em></span></label>}
@@ -3308,7 +3308,7 @@ function PlanBuilder({ agents, allowedExecutors, windows, initialGoal, close, on
   const isWindowAgent = (id: string) => can(id, 'window');
   const wantsPrompt = (id: string) => can(id, 'stream-json') || can(id, 'jsonl');
   const targets = agents.filter(agent => allowedExecutors.includes(agent.id) && agent.status === 'available'
-    && (can(agent.id, 'project-write') || can(agent.id, 'window') || can(agent.id, 'acp'))
+    && (can(agent.id, 'project-write') || can(agent.id, 'window'))
     && (!isWindowAgent(agent.id) || windows.length > 0));
   const defaultExecutor = targets.find(agent => can(agent.id, 'project-write'))?.id || targets[0]?.id || '';
   const [goal, setGoal] = useState(initialGoal);

@@ -4,7 +4,6 @@ import { workEnabled } from './work/policy.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { terminalExecutor } from './work/executors/terminal.js';
 import { windowExecutor } from './work/executors/window.js';
-import { acpExecutors } from './work/executors/acp.js';
 import { createProviderRegistry } from './work/providers.js';
 import { createAgentPlanner } from './work/agent-planner.js';
 import { createWorkBrain } from './work/brain.js';
@@ -104,7 +103,6 @@ export function createApp(options = {}) {
   app.locals.modelHub = modelHub;
   if (enableWork) {
     const workCwd = options.cloud ? storeDir : root;
-    const acp = acpExecutors({ store, cwd: workCwd });
     const terminal = terminalExecutor({ store, cwd: workCwd });
     const cliTimeoutMs = Number(process.env.LAGENT_CLI_TIMEOUT_MS);
     const cliTimeout = Number.isFinite(cliTimeoutMs) && cliTimeoutMs > 0 ? { timeoutMs: cliTimeoutMs } : {};
@@ -141,7 +139,7 @@ export function createApp(options = {}) {
     const window = windowBridge ? windowExecutor({ store, bridge: windowBridge, ...(process.env.LAGENT_WINDOW_WAIT_MS ? { maxWaitMs: Number(process.env.LAGENT_WINDOW_WAIT_MS) } : {}) }) : null;
     // WorkBuddy 桌面端：通过 Chromium 调试端口派发任务并读取回复，没有可用的 CLI。
     const workbuddy = options.cloud ? null : workbuddyExecutor({ store });
-    const executors = createExecutorRegistry([terminal, codex, claudeCode, ...localAgents, browser, github, modelAgent, ...(window ? [window] : []), ...(workbuddy ? [workbuddy] : []), ...acp]);
+    const executors = createExecutorRegistry([terminal, codex, claudeCode, ...localAgents, browser, github, modelAgent, ...(window ? [window] : []), ...(workbuddy ? [workbuddy] : [])]);
     mobileGateway = options.mobileGateway || new MobileGateway({ dataDir: path.join(storeDir, 'mobile'), now: options.now });
     ownsMobileGateway = !options.mobileGateway;
     // 云端由外层应用统一注册配对接口，子工作区应用不重复注册同一组路由。

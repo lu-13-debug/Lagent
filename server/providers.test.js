@@ -62,11 +62,7 @@ test('Provider 把运行中的桌面版 DeepSeek Harness 识别为已安装', as
   assert.equal(dsh.kind, 'desktop');
   assert.equal(dsh.command, 'DeepSeek Harness');
   assert.match(dsh.message, /桌面版/);
-  const acp = rows.find(item => item.id === 'dsh-acp');
-  assert.equal(acp.installed, false);
-  assert.equal(acp.status, 'not_installed');
-  assert.match(acp.message, /已检出桌面版/);
-  assert.doesNotMatch(acp.message, /undefined/);
+  assert.equal(rows.some(item => item.id.endsWith('-acp')), false, 'ACP 入口已下线，只保留 CLI');
 });
 
 test('Provider 把运行中的 Codex 桌面版识别为桌面执行器', async () => {

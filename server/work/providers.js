@@ -19,9 +19,6 @@ const PROVIDERS = Object.freeze([
   { id: 'opencode', name: 'OpenCode', executorId: 'opencode', commands: ['opencode'], versionArgs: ['--version'], authArgs: ['auth', 'list'], authKind: 'opencode' },
   // 桌面版按运行中的窗口识别（走窗口 Agent）；同名 CLI 走 headless 一次性任务适配器。
   { id: 'dsh', name: 'DeepSeek Harness CLI', executorId: 'dsh', commands: ['dsh', 'deepseek'], versionArgs: ['--version'], authArgs: [], authKind: 'generic' },
-  { id: 'codex-acp', name: 'Codex ACP', executorId: 'codex-acp', commands: ['codex-acp'], versionArgs: ['--version'], authArgs: [], authKind: 'generic' },
-  { id: 'claude-acp', name: 'Claude ACP', executorId: 'claude-acp', commands: ['claude-agent-acp', 'claude-code-acp', 'claude-acp'], versionArgs: ['--version'], authArgs: [], authKind: 'generic' },
-  { id: 'dsh-acp', name: 'DeepSeek Harness ACP', executorId: 'dsh-acp', commands: ['dsh-acp'], versionArgs: ['--version'], authArgs: [], authKind: 'generic' },
   // 只做识别：常见编码 Agent CLI，暂未提供调用适配器（列表里标记为「仅识别」）。
   { id: 'gemini', name: 'Gemini CLI', executorId: 'gemini', commands: ['gemini'], versionArgs: ['--version'], authArgs: [], authKind: 'generic' },
   { id: 'cursor-agent', name: 'Cursor Agent', executorId: 'cursor-agent', commands: ['cursor-agent'], versionArgs: ['--version'], authArgs: [], authKind: 'generic' },
@@ -240,16 +237,15 @@ function authOf(kind, result) {
 
 function normalizeSnapshot(def, resolved, versionResult, authResult, error) {
   const installed = Boolean(resolved);
-  const isAcp = def.id.endsWith('-acp');
   const version = versionResult ? versionOf(versionResult.stdout) || versionOf(versionResult.stderr) : null;
-  const auth = isAcp ? { loggedIn: null, method: null, message: '登录状态由 ACP 适配器管理' } : authResult ? authOf(def.authKind, authResult) : { loggedIn: null, method: null, message: '未探测登录状态' };
+  const auth = authResult ? authOf(def.authKind, authResult) : { loggedIn: null, method: null, message: '未探测登录状态' };
   let status = installed ? 'ready' : 'not_installed';
   let message = installed ? '已安装' : '未安装或不在 PATH';
   if (!installed && def.desktopOnly) message = '未检测到桌面版窗口；打开应用后点「重新探测」';
   // 只能在桌面窗口里使用的执行器，即使未运行也按桌面类型展示，避免被当成 CLI。
   const kind = def.desktopOnly ? 'desktop' : 'cli';
   if (installed && versionResult?.error) { status = 'error'; message = '无法执行版本探测'; }
-  // 部分 ACP 适配器不支持 --version 会一直挂住；命令存在就算可用，只是版本未知。
+  // 有的 CLI 执行 --version 会一直挂住；命令存在就算可用，只是版本未知。
   if (installed && versionResult?.timedOut) { status = 'ready'; message = '版本探测超时（命令存在，可直接使用）'; }
   if (installed && auth.loggedIn === false && def.id !== 'codex') { status = 'needs_auth'; message = auth.message; }
   if (installed && def.id === 'codex' && auth.loggedIn === false) message = '未登录；执行器会使用 Codex 自定义 provider 配置（如已配置）';
@@ -265,7 +261,7 @@ function normalizeSnapshot(def, resolved, versionResult, authResult, error) {
     status,
     message,
     auth,
-    capabilities: isAcp ? ['acp', 'agent', 'chat'] : def.id === 'codex' || def.id === 'claude-code' ? ['cli', 'read-only', 'chat'] : ['cli', 'chat']
+    capabilities: def.id === 'codex' || def.id === 'claude-code' ? ['cli', 'read-only', 'chat'] : ['cli', 'chat']
   };
 }
 
@@ -273,7 +269,6 @@ function normalizeSnapshot(def, resolved, versionResult, authResult, error) {
 // 匹配运行中的窗口或显式安装路径，避免把已安装的桌面版误报成“未安装”。
 const DESKTOP_MATCHES = Object.freeze({
   dsh: /deepseek|harness/i,
-  'dsh-acp': /deepseek|harness/i,
   // 桌面版 Codex 的窗口进程/标题通常含 codex（Codex.exe / Codex Desktop / codex）。
   'codex-desktop': /codex/i
 });
@@ -297,13 +292,6 @@ function desktopSnapshot(def, desktop) {
       message: `已检出 Codex 桌面版「${processName}」；用「窗口 · ${processName}」新建对话即可发送指令`,
       auth: { loggedIn: null, method: null, message: '由桌面应用管理' },
       capabilities: ['desktop', 'window', 'chat']
-    };
-  }
-  if (def.id === 'dsh-acp') {
-    return {
-      ...normalizeSnapshot(def, null, null, null, null),
-      message: `未安装 ACP 适配器；已检出桌面版「${processName}」，可直接使用「窗口 · ${processName}」发送指令，无需安装 dsh-acp。`,
-      capabilities: ['desktop', 'window']
     };
   }
   return {

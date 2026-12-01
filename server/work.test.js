@@ -1061,7 +1061,7 @@ test('CLI 完成摘要优先使用执行器报告正文，而不是通用「执�
   const dir = mkdtempSync(join(tmpdir(), 'lagent-cli-summary-'));
   const store = new Store(dir);
   const executor = {
-    id: 'claude-acp', name: 'ACP', kind: 'cli', available: true, requiresDataset: false, capabilities: ['cli'],
+    id: 'opencode', name: 'OpenCode', kind: 'cli', available: true, requiresDataset: false, capabilities: ['cli'],
     start(ticket, assignment) {
       const task = { id: assignment.id, status: 'running' };
       store.put('task', task);
@@ -1073,8 +1073,8 @@ test('CLI 完成摘要优先使用执行器报告正文，而不是通用「执�
   };
   const engine = createWorkEngine(store, createExecutorRegistry([executor]), () => {}, { env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1', LAGENT_ALLOW_UNMANAGED_EXTERNAL: '1' } });
   t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
-  engine.updatePolicy({ requireApproval: false, allowedExecutors: ['claude-acp'] });
-  const ticket = engine.command({ text: '只读评审', executorId: 'claude-acp' });
+  engine.updatePolicy({ requireApproval: false, allowedExecutors: ['opencode'] });
+  const ticket = engine.command({ text: '只读评审', executorId: 'opencode' });
   if (engine.detail(ticket.id).ticket.status === 'awaiting_review') engine.action(ticket.id, 'approve');
   await waitFor(() => engine.detail(ticket.id).ticket.status === 'working', '未进入执行');
   const assignment = engine.detail(ticket.id).assignments[0];

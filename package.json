@@ -1,6 +1,6 @@
 {
   "name": "lagent",
-  "version": "1.4.5",
+  "version": "1.4.6",
   "private": true,
   "type": "module",
   "main": "desktop/main.cjs",

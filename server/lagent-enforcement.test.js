@@ -26,8 +26,8 @@ function harness(t, { modelConfigured = true } = {}) {
     availability: () => modelConfigured ? { ok: true, model: 'deepseek-chat' } : { ok: false, configured: false, reason: '未配置' }
   };
   const fake = id => ({ id, name: id, kind: 'cli', available: true, validateInput: () => null, execute: async () => ({ ok: true }) });
-  const engine = createWorkEngine(store, createExecutorRegistry([claude, model, fake('codex'), fake('claude-acp'), fake('gemini'), fake('qwen')]), () => {}, {
-    policy: { allowedExecutors: ['claude-code', 'codex', 'claude-acp', 'gemini', 'qwen'] },
+  const engine = createWorkEngine(store, createExecutorRegistry([claude, model, fake('codex'), fake('opencode'), fake('gemini'), fake('qwen')]), () => {}, {
+    policy: { allowedExecutors: ['claude-code', 'codex', 'opencode', 'gemini', 'qwen'] },
     managedProjectChats: true,
     env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1' },
     brain,
@@ -151,7 +151,7 @@ test('协作 Agent 超过 3 个时自动截断，不会让主控被挤掉', asyn
   const result = await engine.conversationMessage(conversation.id, {
     text: '对比几种实现',
     mode: 'review',
-    agentIds: ['claude-code', 'codex', 'claude-acp', 'gemini', 'qwen'],
+    agentIds: ['claude-code', 'codex', 'opencode', 'gemini', 'qwen'],
     autoRun: false
   });
   const executors = result.tickets.map(ticket => ticket.executor);

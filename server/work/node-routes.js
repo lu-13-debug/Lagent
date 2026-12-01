@@ -9,7 +9,7 @@ import { signNodeToken, verifyNodeToken } from './node-hub.js';
  * 本机执行节点的 HTTP 入口。挂在应用根部（/api/node），
  * 本地模式没有登录概念，云端模式用会话注册、用节点令牌做后续请求。
  */
-export function registerNodeRoutes(mount, { resolveHub, authenticate, secret, now = Date.now } = {}) {
+export function registerNodeRoutes(mount, { resolveHub, authenticate, secret, isKnownUser = () => true, now = Date.now } = {}) {
   if (typeof resolveHub !== 'function') throw new TypeError('节点路由需要 resolveHub');
   if (typeof authenticate !== 'function') throw new TypeError('节点路由需要 authenticate');
   if (typeof secret !== 'string' || secret.length < 16) throw new TypeError('节点路由需要至少 16 位的密钥');
@@ -43,7 +43,7 @@ export function registerNodeRoutes(mount, { resolveHub, authenticate, secret, no
   // 校验节点令牌，并把请求绑到对应账号的工作区；节点被清理后要求重新注册。
   const nodeContext = (req, res) => {
     const claims = verifyNodeToken(secret, bearer(req), now());
-    if (!claims) {
+    if (!claims || !isKnownUser(claims.userId)) {
       res.status(401).json({ error: '节点令牌无效或已过期', code: 'NODE_TOKEN_INVALID' });
       return null;
     }
@@ -79,7 +79,13 @@ export function registerNodeRoutes(mount, { resolveHub, authenticate, secret, no
       let nodeId = randomUUID();
       let pairingEntry = null;
       // 令牌优先：服务重启/断线重连时同一节点用原 nodeId 回来，排队任务可以接回队列。
-      const claims = verifyNodeToken(secret, bearer(req), now());
+      let claims = verifyNodeToken(secret, bearer(req), now());
+      // 账号被删除或重建后旧令牌仍可能有效；继续认它，节点会挂在一个看不见的工作区里。
+      if (claims && !isKnownUser(claims.userId)) claims = null;
+      // 桌面端已登录的账号优先：换了账号后节点必须跟着会话走，否则界面永远查不到本机 Agent。
+      let sessionUser = '';
+      try { sessionUser = await authenticate(req); } catch { /* 没有会话时只认令牌 */ }
+      if (claims && sessionUser && sessionUser !== claims.userId) claims = null;
       if (claims) {
         userId = claims.userId;
         nodeId = claims.nodeId;
@@ -94,6 +100,8 @@ export function registerNodeRoutes(mount, { resolveHub, authenticate, secret, no
           }
           pairingEntry = entry;
           userId = entry.userId;
+        } else if (sessionUser) {
+          userId = sessionUser;
         } else {
           userId = await authenticate(req);
         }

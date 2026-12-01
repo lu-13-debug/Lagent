@@ -360,3 +360,41 @@ test('节点用自身令牌追加桌面端选中的目录，未认证或离线�
   hub.unregisterNode(nodeId);
   assert.equal((await append(['D:\\other'])).status, 409, '节点下线后要求重新注册');
 });
+
+test('账号重建后旧节点令牌失效，节点改用桌面当前登录账号重新注册', async t => {
+  const clock = { value: 1_700_000_000_000 };
+  const { hub } = harness({ clock });
+  const secret = 'q'.repeat(32);
+  let sessionUser = 'u-deleted';
+  const { base, close } = await withServer(router => {
+    registerNodeRoutes(router, {
+      resolveHub: () => hub, secret, now: () => clock.value,
+      authenticate: () => sessionUser,
+      isKnownUser: userId => userId === 'u-current'
+    });
+  });
+  t.after(async () => { await close(); hub.close(); });
+
+  const register = headers => fetch(`${base}/api/node/register`, {
+    method: 'POST', headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify({ agents: [cliAgent] })
+  });
+
+  const first = await register({});
+  assert.equal(first.status, 201);
+  const stale = await first.json();
+
+  // 账号被删除后，旧令牌不再能领任务；否则节点会挂在没人看得到的工作区里。
+  const poll = await fetch(`${base}/api/node/next?wait=0`, { headers: { authorization: `Bearer ${stale.token}` } });
+  assert.equal(poll.status, 401);
+
+  // 桌面端换成当前账号后，令牌 + 会话一起注册时应落到会话账号，并换新的 nodeId。
+  sessionUser = 'u-current';
+  const healed = await register({ authorization: `Bearer ${stale.token}`, cookie: 'da_session=current' });
+  assert.equal(healed.status, 201);
+  const fresh = await healed.json();
+  assert.notEqual(fresh.nodeId, stale.nodeId);
+  assert.equal(hub.listNodes().some(node => node.nodeId === fresh.nodeId), true);
+  const works = await fetch(`${base}/api/node/next?wait=0`, { headers: { authorization: `Bearer ${fresh.token}` } });
+  assert.equal(works.status, 204);
+});

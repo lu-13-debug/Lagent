@@ -45,6 +45,8 @@ const stateFile = path.join(stateDir, 'node-state.json');
 const pidFile = path.join(stateDir, 'node.pid');
 // 每个进程只把第一次成功注册标记成 fresh；之后的令牌刷新重连不算重启。
 let registeredOnce = false;
+// 上次注册时使用的登录会话；桌面端换账号后这里会变，节点需要重新注册到新账号。
+let registeredCookie = '';
 const log = (...args) => console.log(new Date().toISOString(), ...args);
 
 // 单实例锁：pid 文件里记着还活着的节点，新进程直接退出，交给旧节点继续领任务。
@@ -82,8 +84,8 @@ const store = {
   get: (kind, id) => tasks.get(`${kind}:${id}`) || undefined
 };
 
-// Claude Code / Codex 有专门的结构化解析；其余（opencode、dsh、gemini 等）用通用适配器，
-// ACP 与 WorkBuddy 也一并注册：不注册的话，用户电脑上装了也无法从手机或云端派活。
+// Claude Code / Codex 有专门的结构化解析；其余（opencode、dsh、gemini 等）用通用适配器。
+// WorkBuddy 也一并注册：不注册的话，用户电脑上装了也无法从手机或云端派活。
 const executors = createNodeAgentExecutors({ store, cwd: workspace });
 const agents = executors
   .filter(executor => executor.available)
@@ -169,9 +171,13 @@ async function acceptRegistration(response) {
 async function register(previous) {
   // fresh 只在新进程的第一次注册时上报：服务端据此把上一进程遗留的「运行中」任务标失败。
   const base = { agents, detected: await detectedProducts, features: ['files'], workspaces: declaredWorkspaces(), ...(registeredOnce ? {} : { fresh: true }) };
+  // 注册时永远带上桌面端当前登录会话：换了账号后服务端才能把节点转到新账号，而不是继续用旧令牌。
+  const cookie = readCookie();
+  registeredCookie = cookie;
+  const sessionHeader = cookie ? { cookie } : {};
   // 1. 已有令牌：续注册保持同一个 nodeId，服务端会把离线期间排队的任务接回队列。
   if (previous?.token) {
-    const response = await postRegister(base, { authorization: `Bearer ${previous.token}` });
+    const response = await postRegister(base, { authorization: `Bearer ${previous.token}`, ...sessionHeader });
     const state = await acceptRegistration(response);
     if (state) {
       log(`节点已重连：${state.nodeId}`);
@@ -195,7 +201,6 @@ async function register(previous) {
     return state;
   }
   // 3. 本机登录会话：本地服务不需要登录；云端没登录时返回 401，外层隔一会儿重试。
-  const cookie = readCookie();
   const response = await postRegister(base, cookie ? { cookie } : {});
   const state = await acceptRegistration(response);
   if (!state) throw new Error(`注册失败：HTTP ${response.status} ${(await response.text()).slice(0, 200)}`);
@@ -352,6 +357,16 @@ async function main() {
     return refreshing;
   };
   await ensureState();
+
+  // 桌面端换账号后会话 cookie 会变；节点继续用旧令牌会挂在看不见的账号下。
+  const cookieWatch = setInterval(() => {
+    const current = readCookie();
+    if (!current || current === registeredCookie) return;
+    registeredCookie = current;
+    log('登录账号已变化，重新注册本机节点');
+    state = null;
+  }, 30_000);
+  cookieWatch.unref();
 
   // 第二个长轮询只领文件请求，避免 Agent 长任务把手机预览卡住。
   const fileLoop = async () => {

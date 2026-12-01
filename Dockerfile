@@ -19,9 +19,6 @@ RUN sed -i 's|deb.debian.org|mirrors.cloud.tencent.com|g' /etc/apt/sources.list.
 ENV PLAYWRIGHT_DOWNLOAD_HOST=https://cdn.npmmirror.com/binaries/playwright
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
-# DeepSeek Harness 的 ACP 适配器，供云端指挥台直接驱动。
-# dsh-acp 用官方源：npmmirror 同步新发布的 @aws-sdk 子包有延迟，曾让镜像重建直接失败。
-RUN npm i -g dsh-acp --registry=https://registry.npmjs.org && npm cache clean --force
 RUN apt-get -o Acquire::ForceIPv4=true update && apt-get -o Acquire::ForceIPv4=true install -y --no-install-recommends python3 fonts-noto-cjk git \
     && npx playwright install --with-deps chromium \
     && chmod -R a+rX /opt/playwright \
