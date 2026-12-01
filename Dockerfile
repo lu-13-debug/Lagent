@@ -6,6 +6,8 @@ RUN npm ci
 COPY index.html tsconfig.json vite.config.ts ./
 COPY src ./src
 COPY public ./public
+# vite.config.ts 从这里读取 Android 外壳版本，注入移动页用于安装包更新提示。
+COPY mobile/android/app/build.gradle ./mobile/android/app/build.gradle
 RUN npm run build
 
 FROM node:24-bookworm-slim AS runtime

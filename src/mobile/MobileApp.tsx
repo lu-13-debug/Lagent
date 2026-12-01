@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, ChevronRight, Inbox, ListChecks, MessageSquare, Moon, RefreshCw, Settings2, ShieldCheck, Sun, Unplug, X } from 'lucide-react';
 import { mobileApi, mobileRequest, MobileApiError } from './mobile-api';
-import { checkMobileUpdate } from './mobile-update';
+import { checkMobileUpdate, checkShellUpdate, isAndroidShell, shellVersion } from './mobile-update';
 import { MobileChat } from './MobileChat';
 import { MobileCapabilities } from './MobileCapabilities';
 import { MobilePushSettings } from './MobilePushSettings';
@@ -101,12 +101,20 @@ function useServerEvents(token: string, onEvent: (event: MobileEvent | null) => 
 }
 
 // 前端有新版本时给一条可关闭的提示；刷新后页面和 __APP_VERSION__ 一起更新。
+// Android 外壳是独立安装包，页面不会跟着升级，所以按外壳版本单独提示下载。
 function UpdateNotice() {
   const [version, setVersion] = useState('');
+  const [shell, setShell] = useState<{ version: string; apk: string } | null>(null);
   const [hidden, setHidden] = useState(false);
   useEffect(() => {
     let alive = true;
+    const bridge = window.LagentShell;
+    const androidShell = isAndroidShell(navigator.userAgent, bridge);
     const check = () => {
+      if (androidShell) {
+        const found = checkShellUpdate(shellVersion(bridge), __MOBILE_VERSION__, __MOBILE_APK_URL__);
+        if (alive && found) setShell(found);
+      }
       checkMobileUpdate(__APP_VERSION__)
         .then(found => { if (alive && found) setVersion(found); })
         .catch(() => {});
@@ -117,7 +125,13 @@ function UpdateNotice() {
     document.addEventListener('visibilitychange', onVisible);
     return () => { alive = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
   }, []);
-  if (!version || hidden) return null;
+  if (hidden) return null;
+  if (shell) return <div className="mob-update" role="status">
+    <span>Lagent {shell.version} 安装包已发布</span>
+    <a className="mob-update-action" href={shell.apk}>下载更新</a>
+    <button type="button" className="mob-update-close" aria-label="稍后提醒" onClick={() => setHidden(true)}><X size={14} /></button>
+  </div>;
+  if (!version) return null;
   return <div className="mob-update" role="status">
     <span>Lagent {version} 已发布</span>
     <button type="button" className="mob-update-action" onClick={() => window.location.reload()}>刷新使用</button>

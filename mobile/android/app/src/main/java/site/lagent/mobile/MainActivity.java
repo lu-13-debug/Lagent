@@ -102,6 +102,19 @@ public class MainActivity extends Activity {
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(webView, true);
 
+        // 云端页面靠它判断安装包是否过期；旧外壳没有这个对象，页面会按 UA 兜底提示。
+        webView.addJavascriptInterface(new Object() {
+            @JavascriptInterface
+            public String version() {
+                try {
+                    String name = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                    return name == null ? "" : name;
+                } catch (Exception error) {
+                    return "";
+                }
+            }
+        }, "LagentShell");
+
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
