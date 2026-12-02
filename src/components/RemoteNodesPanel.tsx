@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { KeyRound, Monitor, RefreshCw } from 'lucide-react';
 import { api } from '../api';
 import type { WorkNode, WorkPairingCode, WorkProject } from '../superagent';
+import { AsyncRegion } from './AsyncRegion';
 
 type Notify = (message: string, isError?: boolean) => void;
 
@@ -12,6 +13,7 @@ const shortId = (value: string) => value.length <= 8 ? value : value.slice(0, 8)
 export function RemoteNodesPanel({ notify, projects, onChanged }: { notify: Notify; projects: WorkProject[]; onChanged: () => void }) {
   const [nodes, setNodes] = useState<WorkNode[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [pairing, setPairing] = useState<WorkPairingCode | null>(null);
   const [pairingBusy, setPairingBusy] = useState(false);
   const [mode, setMode] = useState<'import' | 'bind'>('import');
@@ -26,12 +28,16 @@ export function RemoteNodesPanel({ notify, projects, onChanged }: { notify: Noti
 
   const load = async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const result = await api.workNodes();
       setNodes(result.nodes);
       setNodeId(previous => previous || result.nodes[0]?.nodeId || '');
-    } catch (error) { notify(error instanceof Error ? error.message : '读取第二台电脑失败', true); }
-    finally { setLoading(false); }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '读取第二台电脑失败';
+      setLoadError(message);
+      notify(message, true);
+    } finally { setLoading(false); }
   };
 
   useEffect(() => {
@@ -87,7 +93,7 @@ export function RemoteNodesPanel({ notify, projects, onChanged }: { notify: Noti
 
   return <article className="sa-card sa-connector-card">
     <h2><Monitor size={16} />第二台电脑</h2>
-    <p>在另一台电脑上运行 <code>node desktop/node-host.mjs</code> 并用配对码接入；那台电脑上的 CLI 会成为执行器。只有节点声明过的目录才会接单，其他路径一律拒绝。</p>
+    <p>在那台电脑运行 <code>node desktop/node-host.mjs</code>，用配对码接入；只有它声明过的目录才会接单。</p>
     <div className="sa-settings-actions">
       <button type="button" className="sa-button" onClick={() => void load()} disabled={loading}>{loading ? <RefreshCw size={14} className="sa-spin" /> : <RefreshCw size={14} />}刷新节点</button>
       <button type="button" className="sa-button" onClick={() => void createPairing()} disabled={pairingBusy}><KeyRound size={14} />{pairingBusy ? '生成中…' : '生成配对码'}</button>
@@ -99,18 +105,19 @@ export function RemoteNodesPanel({ notify, projects, onChanged }: { notify: Noti
     </div>}
     <div className="sa-connector-repos">
       <div className="sa-connector-repos-head"><strong>已连接的电脑</strong><em>90 秒没有心跳视为离线；离线期间排队的任务会保留 5 分钟。</em></div>
-      {!nodes.length && <p className="sa-inline-note">还没有第二台电脑接入。先生成配对码，再到那台电脑上启动节点。</p>}
-      {nodes.map(node => <div className="sa-connector-repo-row sa-remote-node-row" key={node.nodeId}>
-        <span className={`sa-node-dot${node.online ? ' is-online' : ''}`} aria-hidden="true" />
-        <div>
-          <strong>{shortId(node.nodeId)}</strong>
-          <span className="sa-inline-note">{node.online ? '在线' : '离线'} · {node.agents.map(agent => agent.name).join('、') || '未检测到 CLI'}</span>
-          {node.workspaces.length > 0 && <span className="sa-inline-note">允许目录：{node.workspaces.join('、')}</span>}
-        </div>
-      </div>)}
+      <AsyncRegion loading={loading && !nodes.length} error={loadError} empty={!nodes.length} loadingText="正在读取已连接的电脑…" emptyText="还没有第二台电脑接入。先生成配对码，再到那台电脑上启动节点。" onRetry={() => void load()}>
+        {nodes.map(node => <div className="sa-connector-repo-row sa-remote-node-row" key={node.nodeId}>
+          <span className={`sa-node-dot${node.online ? ' is-online' : ''}`} aria-hidden="true" />
+          <div>
+            <strong>{shortId(node.nodeId)}</strong>
+            <span className="sa-inline-note">{node.online ? '在线' : '离线'} · {node.agents.map(agent => agent.name).join('、') || '未检测到 CLI'}</span>
+            {node.workspaces.length > 0 && <span className="sa-inline-note">允许目录：{node.workspaces.join('、')}</span>}
+          </div>
+        </div>)}
+      </AsyncRegion>
     </div>
     <div className="sa-connector-repos">
-      <div className="sa-connector-repos-head"><strong>项目与远程目录</strong><em>派发给这台电脑上的执行器时，工作目录会自动换成下面填写的路径。</em></div>
+      <div className="sa-connector-repos-head"><strong>项目与远程目录</strong><em>派给这台电脑时，工作目录换成下面填写的路径。</em></div>
       <div className="sa-settings-actions">
         <button type="button" className={`sa-button${mode === 'import' ? ' sa-primary' : ''}`} onClick={() => setMode('import')}>导入远程项目</button>
         <button type="button" className={`sa-button${mode === 'bind' ? ' sa-primary' : ''}`} onClick={() => setMode('bind')}>绑定现有项目</button>

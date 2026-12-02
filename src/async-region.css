@@ -1,0 +1,33 @@
+/* 异步数据区四态：加载、错误、空、内容。只引用 semantic token，不写十六进制。 */
+.async-region {
+  display: grid;
+  gap: var(--space-2, 8px);
+  padding: var(--space-4, 16px);
+  border: 1px dashed var(--line, var(--border));
+  border-radius: var(--radius, 4px);
+  color: var(--text-2, var(--muted));
+  font-size: var(--text-sm, 13px);
+}
+.async-region p { margin: 0; }
+.async-region-loading { justify-items: center; }
+.async-region-skeleton {
+  width: 100%;
+  height: 72px;
+  border-radius: var(--radius, 4px);
+  background: linear-gradient(90deg, var(--surface-2) 0%, var(--surface-3) 50%, var(--surface-2) 100%);
+  background-size: 200% 100%;
+  animation: async-region-shimmer 1.2s ease-in-out infinite;
+}
+.async-region-error { border-color: var(--danger); color: var(--danger); }
+.async-region-error button { justify-self: start; }
+.async-region-empty { color: var(--text-3, var(--faint)); }
+@keyframes async-region-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+/* 骨架延迟 150ms 出现，避免快请求闪一下；出现后由内容替换。 */
+.async-region-loading > * { animation: async-region-in 1ms ease 150ms both; }
+@keyframes async-region-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .async-region-skeleton, .async-region-loading > * { animation: none; opacity: 1; }
+}

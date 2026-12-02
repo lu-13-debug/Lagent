@@ -34,11 +34,41 @@ import { MobileGateway, hasDeviceToken, registerMobilePairingRoutes } from './mo
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const statusError = (message, status = 400) => Object.assign(new Error(message), { status });
+// 错误里的 details 会直接给调用方：递归脱敏，并限制深度与宽度，避免把内部结构整块透出。
+const redactDetails = (value, key, depth = 0) => {
+  if (depth > 4) return '[已省略]';
+  if (Array.isArray(value)) return value.slice(0, 50).map(item => redactDetails(item, key, depth + 1));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).slice(0, 50).map(([name, item]) => [name, redactDetails(item, key, depth + 1)]));
+  }
+  return typeof value === 'string' ? redact(value, key) : value;
+};
+// 延迟分位只保留最近 2048 个样本：足够定位 P99，又不会把内存吃满。
+const percentile = (values, ratio) => {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((left, right) => left - right);
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * ratio) - 1));
+  return Math.round(sorted[index] * 10) / 10;
+};
 
 export function createApp(options = {}) {
   const app = express();
   const enableWork = workEnabled(options); let closeWork; let mobileGateway; let ownsMobileGateway = false;
   app.disable('x-powered-by');
+  // 最小可观测集：请求量、状态码分布、P50/P95/P99；不含用户 ID，避免基数爆炸。
+  const metrics = { startedAt: Date.now(), requests: 0, errors: 0, byStatus: new Map(), durations: [] };
+  app.use((req, res, next) => {
+    const started = process.hrtime.bigint();
+    metrics.requests += 1;
+    res.on('finish', () => {
+      const ms = Number(process.hrtime.bigint() - started) / 1e6;
+      metrics.durations.push(ms);
+      if (metrics.durations.length > 2048) metrics.durations.shift();
+      metrics.byStatus.set(res.statusCode, (metrics.byStatus.get(res.statusCode) || 0) + 1);
+      if (res.statusCode >= 500) metrics.errors += 1;
+    });
+    next();
+  });
   const storeDir = options.dataDir || process.env.LAGENT_DATA_DIR || path.join(root, 'data');
   const store = new Store(storeDir);
   let key = ''; let keyBaseUrl = '';
@@ -60,7 +90,11 @@ export function createApp(options = {}) {
   };
   let activeAsync = 0;
   const trackAsync = handler => async (req, res) => {
-    if (activeAsync >= (options.maxAsyncRequests ?? Infinity)) throw statusError('当前账号请求过多，请稍后再试', 429);
+    // 本机服务饱和用 503；云端这个计数是按账号分配的，饱和就是租户限流，仍用 429。
+    if (activeAsync >= (options.maxAsyncRequests ?? Infinity)) {
+      const limited = options.asyncOverloadStatus === 429;
+      throw Object.assign(statusError(limited ? '当前账号请求过多，请稍后再试' : '当前服务繁忙，请稍后再试', limited ? 429 : 503), { retryAfter: 1 });
+    }
     activeAsync++; try { return await handler(req, res); } finally { activeAsync--; }
   };
   app.locals.store = store;
@@ -210,6 +244,31 @@ export function createApp(options = {}) {
     } catch (error) { throw statusError(redact(error.message, requestKey), 400); }
     finally { res.off('close', abort); }
   }));
+  app.get('/api/metrics', (_req, res) => {
+    const effects = store.list('work-effect');
+    const effectCounts = effects.reduce((counts, effect) => {
+      const state = String(effect?.status || 'unknown');
+      counts[state] = (counts[state] || 0) + 1;
+      return counts;
+    }, {});
+    res.json({
+      ok: true,
+      uptimeMs: Date.now() - metrics.startedAt,
+      requests: metrics.requests,
+      errors: metrics.errors,
+      byStatus: Object.fromEntries([...metrics.byStatus.entries()].sort((left, right) => left[0] - right[0])),
+      latencyMs: {
+        p50: percentile(metrics.durations, 0.5),
+        p95: percentile(metrics.durations, 0.95),
+        p99: percentile(metrics.durations, 0.99),
+        samples: metrics.durations.length
+      },
+      work: {
+        busyTasks: store.busyTaskCount(),
+        effects: effectCounts
+      }
+    });
+  });
   // /api 的兜底必须在更具体的 /api/mobile 之前声明，否则移动端 404 永远走不到。
   app.use('/api/mobile', (_req, res) => res.status(404).json({ error: '移动接口不存在' }));
   app.use('/api', (_req, res) => res.status(404).json({ error: '接口不存在' }));
@@ -226,7 +285,23 @@ export function createApp(options = {}) {
     // LAGENT_* 是工作台自己的前置条件错误（如模型未配置），前端要据此给出设置入口；
     // 只透出白名单前缀，避免把任何内部错误码当公开契约。
     const publicCode = isModelErrorCode(error.code) || (typeof error.code === 'string' && /^LAGENT_[A-Z_]+$/.test(error.code)) ? error.code : '';
-    res.status(status).json({ error: redact(message, getKey(req)), ...(publicCode ? { code: publicCode } : {}) });
+    // 失败是常态：调用方需要知道「能不能重试」，而不是只看到一句错误文案。
+    const retryable = typeof error.retryable === 'boolean'
+      ? error.retryable
+      : [408, 425, 429, 500, 502, 503, 504].includes(status);
+    if (retryable && !res.headersSent) {
+      const retryAfter = Number.isFinite(error.retryAfter) ? error.retryAfter : status === 429 ? 60 : 5;
+      res.set('Retry-After', String(Math.max(1, Math.round(retryAfter))));
+    }
+    const details = error.details && typeof error.details === 'object' && !Array.isArray(error.details)
+      ? redactDetails(error.details, getKey(req))
+      : undefined;
+    res.status(status).json({
+      error: redact(message, getKey(req)),
+      ...(publicCode ? { code: publicCode } : {}),
+      retryable,
+      ...(details ? { details } : {})
+    });
   });
   return app;
 }

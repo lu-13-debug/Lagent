@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,10 +28,22 @@ const withChineseDescription = info => {
   return entry ? { ...info, description: entry.description || info.description } : info;
 };
 
+// 技能版本由文件哈希推导：内容不变版本不变，改一个字就换版本；运行快照可以据此冻结。
+const skillDigest = row => {
+  const files = Array.isArray(row.files) ? row.files : [];
+  if (!files.length) return '';
+  const text = files
+    .map(file => `${String(file.path || '')}:${String(file.sha256 || '')}`)
+    .sort()
+    .join('\n');
+  return createHash('sha256').update(text).digest('hex');
+};
+
 const publicSkill = row => ({
   id: row.id,
   name: row.name,
   description: row.description || '',
+  ...(skillDigest(row) ? { version: skillDigest(row).slice(0, 12), digest: skillDigest(row) } : {}),
   scope: row.scope,
   projectId: row.projectId || null,
   source: row.source,
@@ -287,6 +299,7 @@ export function createSkillService(db, { projects, home = os.homedir(), now = ()
       description: row.description || '',
       path: path.join(row.targetPath, 'SKILL.md'),
       scope: row.scope,
+      ...(skillDigest(row) ? { version: skillDigest(row).slice(0, 12) } : {}),
     }));
   }
 
@@ -310,6 +323,7 @@ export function createSkillService(db, { projects, home = os.homedir(), now = ()
     return {
       name: target.name,
       path: target.path,
+      ...(target.version ? { version: target.version } : {}),
       content: truncated ? content.slice(0, MAX_SKILL_BODY) : content,
       ...(truncated ? { truncated: true, hint: '技能正文过长，已截断到 32KB。' } : {}),
     };

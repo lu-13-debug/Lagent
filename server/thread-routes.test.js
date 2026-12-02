@@ -83,10 +83,40 @@ test('thread 路由：工单 id 深链到会话投影，事件可用 after_seq �
 test('thread 投影不写库：读取多次不会新增实体', async t => {
   const f = fixture(t);
   const created = await invoke(f.app, '/api/work/command', { method: 'POST', body: { text: '检查目录', executorId: 'terminal' } });
-  const before = f.store.list('conversation').length + f.store.list('work-ticket').length;
+  const before = f.store.list('work-conversation').length + f.store.list('work-ticket').length;
   await invoke(f.app, '/api/work/threads/:id', { params: { id: created.ticket.id } });
   await invoke(f.app, '/api/work/threads/:id', { params: { id: created.ticket.id } });
-  const after = f.store.list('conversation').length + f.store.list('work-ticket').length;
+  const after = f.store.list('work-conversation').length + f.store.list('work-ticket').length;
   assert.equal(after, before);
   assert.equal(f.store.list('thread').length, 0, 'P0 不落 thread 实体');
+});
+
+test('thread 投影默认开启，显式 LAGENT_THREAD_API=0 才关闭', t => {
+  const previous = process.env.LAGENT_THREAD_API;
+  try {
+    delete process.env.LAGENT_THREAD_API;
+    const enabled = fixture(t);
+    assert.ok(route(enabled.app, '/api/work/threads'), '未设置时默认开启');
+    process.env.LAGENT_THREAD_API = '0';
+    const disabled = fixture(t);
+    assert.equal(route(disabled.app, '/api/work/threads'), undefined, '显式 0 时路由不存在');
+  } finally {
+    if (previous === undefined) delete process.env.LAGENT_THREAD_API;
+    else process.env.LAGENT_THREAD_API = previous;
+  }
+});
+
+test('run-event 日志默认开启，显式 LAGENT_RUN_EVENTS=0 才退回旧路径', t => {
+  const previous = process.env.LAGENT_RUN_EVENTS;
+  try {
+    delete process.env.LAGENT_RUN_EVENTS;
+    const enabled = fixture(t);
+    assert.ok(enabled.app.locals.runEvents, '未设置时默认双写 run-event');
+    process.env.LAGENT_RUN_EVENTS = '0';
+    const disabled = fixture(t);
+    assert.equal(disabled.app.locals.runEvents, null, '显式 0 时不写 run-event');
+  } finally {
+    if (previous === undefined) delete process.env.LAGENT_RUN_EVENTS;
+    else process.env.LAGENT_RUN_EVENTS = previous;
+  }
 });

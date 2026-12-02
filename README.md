@@ -135,7 +135,9 @@ claude mcp add --transport http lagent http://127.0.0.1:3001/api/mcp \
 - **Library 同步**：把项目简报、约束、决定与项目记忆写入 `CLAUDE.md`、`AGENTS.md`、`.cursor/rules/lagent.mdc`，可选合并 `.mcp.json` 的 Lagent 服务。只替换 `<!-- lagent:begin -->` / `<!-- lagent:end -->` 托管块，保留用户内容；每次写入前备份到 `.lagent/library/backups/`，可一键回滚。路径被限制在项目目录内，拒绝 `.git`、`.ssh`、密钥与 `.env`。
 - **例行任务**：固定间隔、每天定时、手动、签名 Webhook、Git 提交或项目内文件变化触发，默认只生成「待确认」建议工单；只有策略未要求审批时，`auto` 模式才会自动批准。Git 触发只比较 HEAD，文件触发只比较修改时间与大小，不读取内容；不能监视 `.git`、`.ssh`、密钥或 `.env`，并支持防抖。Webhook 令牌只在创建/轮换时显示一次，数据库只存哈希。定时调度可用 `LAGENT_WORK_ROUTINES=0` 关闭。
 - **Key 池**：同一提供商、接口地址下的多把 Key 按优先级、加权轮询、最少失败或最低成本选择；429/5xx 自动换 Key，401/403 隔离当前 Key，支持每日配额、冷却与缓存亲和。成员只保存凭据 ID，不复制明文。
-- **MCP 客户端**：内置模型 Agent 可连接你显式添加的 stdio MCP 服务器，工具以 `mcp__服务器__工具` 暴露；命令限制为 node/npx/python/uvx 等，环境变量只透传安全白名单。项目 `.mcp.json` 默认不读取，需 `LAGENT_MCP_PROJECT_CONFIG=1`；`LAGENT_MCP_CLIENT=0` 可整体关闭。
+- **MCP 客户端**：内置模型 Agent 可连接你显式添加的 stdio MCP 服务器，工具以 `mcp__服务器__工具` 暴露；命令限制为 node/npx/python/uvx 等，环境变量只透传安全白名单。项目 `.mcp.json` 默认不读取，需 `LAGENT_MCP_PROJECT_CONFIG=1`；`LAGENT_MCP_CLIENT=0` 可整体关闭。工具清单标注来源（本机/第三方）与「调用前审批」，第三方工具不只靠名字判断可信度。
+- **工具守卫**：同一工具与同一参数在状态未变化前只执行一次，连续重复会被拦截并提示模型换参数或直接交付；工具失败统一返回 `{ok:false,code,retryable,message}`，参数错、权限错不会被当成瞬时错误重试。
+- **运行指标**：`GET /api/metrics` 返回请求量、错误数、状态码分布、P50/P95/P99 延迟与副作用队列积压，不含用户标识，可用于部署后快速判断「慢」还是「错」。
 - **IM 通知与远程审批**：支持 Slack、Teams、飞书、企业微信、钉钉和通用 Webhook。审批链接格式 `v1.<ticketId>.<action>.<expiresAt>.<nonce>.<hmac>`，24 小时有效、只能使用一次，打开后还需在确认页再点一次；没有未签名审批入口。Webhook 地址与签名密钥不回显。审批链接需要设置 `LAGENT_PUBLIC_URL` 或用渠道的「外部访问地址」。
 - **团队房间**：聚合计划步骤、工单状态、报告、消息、认领与决定日志；执行仍复用计划与工单，不另起调度。
 - **实时观察与接管**：对白名单窗口每秒截取一帧（仅保留内存，不落盘）。标题出现支付、银行、密码、验证码、身份证、钱包、OTP 等敏感词时立即暂停并清空画面；点「我接管」立即停止截图。`LAGENT_LIVE_VIEW=0` 可关闭，`LAGENT_LIVE_INTERVAL_MS` 调整间隔（800–5000 毫秒）。

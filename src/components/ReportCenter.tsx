@@ -13,6 +13,8 @@ interface ReportCenterProps {
   onRefresh: () => void;
   tab?: 'reports' | 'tickets';
   onTabChange?: (tab: 'reports' | 'tickets') => void;
+  /** 嵌进「运行与报告」页时不再重复渲染整页标题与内边距。 */
+  embedded?: boolean;
 }
 
 const time = (value?: string) => value ? new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '–';
@@ -40,7 +42,7 @@ const TICKET_GROUPS: Record<string, string[]> = {
   done: ['completed', 'skipped']
 };
 
-export function ReportCenter({ projects, tickets, notify, onOpenConversation, onOpenTicket, onRefresh, tab = 'reports', onTabChange }: ReportCenterProps) {
+export function ReportCenter({ projects, tickets, notify, onOpenConversation, onOpenTicket, onRefresh, tab = 'reports', onTabChange, embedded = false }: ReportCenterProps) {
   const [ticketFilter, setTicketFilter] = useState('all');
   const [ticketQuery, setTicketQuery] = useState('');
   const [group, setGroup] = useState<'conversation' | 'ticket'>('conversation');
@@ -137,14 +139,15 @@ export function ReportCenter({ projects, tickets, notify, onOpenConversation, on
     } catch (cause) { notify((cause as Error).message, true); }
   };
 
-  return <section className="sa-page sa-report-page">
-    <header className="sa-page-head">
-      <div><p className="sa-eyebrow">结果与记录</p><h1>报告</h1><p>结论与执行记录的统一入口：看结论、产物和导出，也在这里找待审批、执行中与失败的工单。</p></div>
+  return <section className={`sa-page sa-report-page${embedded ? ' sa-report-embedded' : ''}`}>
+    {!embedded && <header className="sa-page-head">
+      <div><p className="sa-eyebrow">结果与记录</p><h1>报告</h1><p>结论、产物与待审批工单。</p></div>
       <button type="button" className="sa-button" onClick={() => tab === 'tickets' ? onRefresh() : void load()}><RefreshCw size={14} />刷新</button>
-    </header>
+    </header>}
     <div className="sa-report-tabs" role="tablist" aria-label="报告与执行记录">
       <button type="button" role="tab" aria-selected={tab === 'reports'} className={tab === 'reports' ? 'on' : ''} onClick={() => onTabChange?.('reports')}>结论</button>
       <button type="button" role="tab" aria-selected={tab === 'tickets'} className={tab === 'tickets' ? 'on' : ''} onClick={() => onTabChange?.('tickets')}>执行工单{attentionCount > 0 ? <em>{attentionCount}</em> : null}</button>
+      {embedded && <button type="button" className="sa-link sa-report-refresh" onClick={() => tab === 'tickets' ? onRefresh() : void load()}><RefreshCw size={13} />刷新</button>}
     </div>
     {tab === 'tickets' ? <div className="sa-report-exec">
       <div className="sa-report-toolbar">

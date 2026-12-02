@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Bot, Github, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import type { WorkAgent, WorkBotProfile, WorkGithubConnectorStatus, WorkProject } from '../superagent';
+import { AsyncRegion } from './AsyncRegion';
 
 type Notify = (message: string, isError?: boolean) => void;
 type RepoRow = { repo: string; projectId: string };
@@ -11,6 +12,8 @@ export function ConnectorsPanel({ notify, agents, projects }: { notify: Notify; 
   const [status, setStatus] = useState<WorkGithubConnectorStatus | null>(null);
   const [disabled, setDisabled] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [reloadTick, setReloadTick] = useState(0);
   const [saving, setSaving] = useState(false);
   const [enabled, setEnabled] = useState(false);
   const [mention, setMention] = useState('@lagent');
@@ -36,18 +39,24 @@ export function ConnectorsPanel({ notify, agents, projects }: { notify: Notify; 
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
+    setLoadError('');
     void api.workGithubConnector()
       .then(result => { if (!cancelled) applyStatus(result.connector); })
       .catch(error => {
         if (cancelled) return;
         if (error?.code === 'CONNECTOR_DISABLED') setDisabled(true);
-        else notify(error instanceof Error ? error.message : '读取 GitHub 连接器失败', true);
+        else {
+          const message = error instanceof Error ? error.message : '读取 GitHub 连接器失败';
+          setLoadError(message);
+          notify(message, true);
+        }
       })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-    // notify 由父组件传入，变化频率低；只在挂载时拉取一次。
+    // notify 由父组件传入，变化频率低；只在挂载或点「重试」时拉取。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [reloadTick]);
 
   useEffect(() => {
     let cancelled = false;
@@ -98,13 +107,13 @@ export function ConnectorsPanel({ notify, agents, projects }: { notify: Notify; 
     finally { setProfileBusy(false); }
   };
 
-  if (loading) return <article className="sa-card"><h2><Github size={16} />GitHub 连接器</h2><p className="sa-empty">载入中…</p></article>;
+  if (loading || loadError) return <article className="sa-card"><h2><Github size={16} />GitHub 连接器</h2><AsyncRegion loading={loading} error={loadError} loadingText="正在读取连接器…" onRetry={() => setReloadTick(value => value + 1)}><></></AsyncRegion></article>;
 
   return <article className="sa-card sa-connector-card">
     <h2><Github size={16} />GitHub 连接器</h2>
     {disabled ? <p className="sa-inline-note">服务端已用 <code>LAGENT_GITHUB_CONNECTOR=0</code> 关闭连接器。去掉该环境变量并重启后即可配置。</p> : <>
-      <p>把 GitHub Issue、评审意见和失败的检查转成工单，完成后回帖摘要与线程链接。webhook 验签后才会建单，重复投递只处理一次。</p>
-      <label className="sa-policy-toggle"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} /><span>启用连接器<em>默认关闭。启用前需在服务端配置 <code>LAGENT_GITHUB_WEBHOOK_SECRET</code>；回帖还需要 <code>LAGENT_GITHUB_TOKEN</code>。</em></span></label>
+      <p>Issue、评审意见和失败的检查会转成工单，完成后回帖摘要。</p>
+      <label className="sa-policy-toggle"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} /><span>启用连接器<em>需配置 <code>LAGENT_GITHUB_WEBHOOK_SECRET</code>；回帖另需 <code>LAGENT_GITHUB_TOKEN</code>。</em></span></label>
       <p className="sa-inline-note">
         {status?.secretConfigured ? 'webhook 密钥已配置' : '未配置 webhook 密钥：启用会被拒绝'}
         {' · '}
@@ -117,7 +126,7 @@ export function ConnectorsPanel({ notify, agents, projects }: { notify: Notify; 
       </div>
       <label className="sa-policy-toggle"><input type="checkbox" checked={replyComments} onChange={event => setReplyComments(event.target.checked)} /><span>完成或失败后回帖<em>只发摘要和线程链接，不发执行日志、提示词或密钥。</em></span></label>
       <div className="sa-connector-repos">
-        <div className="sa-connector-repos-head"><strong>仓库 → 项目</strong><em>只有映射过的仓库会建单；未映射的事件直接忽略。</em></div>
+        <div className="sa-connector-repos-head"><strong>仓库 → 项目</strong><em>未映射的仓库不建单。</em></div>
         {repos.map((row, index) => <div className="sa-connector-repo-row" key={`${index}-${row.repo}`}>
           <input value={row.repo} placeholder="owner/repo" onChange={event => setRepos(previous => previous.map((item, at) => at === index ? { ...item, repo: event.target.value } : item))} />
           <select value={row.projectId} onChange={event => setRepos(previous => previous.map((item, at) => at === index ? { ...item, projectId: event.target.value } : item))}>
@@ -126,7 +135,7 @@ export function ConnectorsPanel({ notify, agents, projects }: { notify: Notify; 
           </select>
           <button type="button" className="sa-link" title="移除映射" onClick={() => setRepos(previous => previous.filter((_item, at) => at !== index))}><Trash2 size={14} /></button>
         </div>)}
-        {!projects.length && <p className="sa-inline-note">还没有工作文件夹。连接器建单前需要先导入项目。</p>}
+        {!projects.length && <p className="sa-inline-note">还没有项目。先导入一个文件夹。</p>}
         <button type="button" className="sa-button" disabled={!projects.length} onClick={() => setRepos(previous => [...previous, { repo: '', projectId: projects[0]?.id || '' }])}><Plus size={14} />添加仓库映射</button>
       </div>
       <div className="sa-settings-actions"><button className="sa-button sa-primary" disabled={saving} onClick={() => void saveGithub()}>{saving ? <RefreshCw size={14} className="sa-spin" /> : <Save size={14} />}{saving ? '保存中…' : '保存连接器'}</button></div>
@@ -135,7 +144,7 @@ export function ConnectorsPanel({ notify, agents, projects }: { notify: Notify; 
 
     <div className="sa-connector-profile">
       <h3><Bot size={15} />Agent 身份（SOUL / MEMORY）</h3>
-      <p>SOUL 是固定身份与工作方式，MEMORY 是长期约定；两者都会作为系统提示前缀注入该执行器的项目任务。每段最多 8KB，疑似密钥会被拒绝保存。</p>
+      <p>SOUL 与 MEMORY 会注入该执行器的项目任务；每段最多 8KB，疑似密钥会被拒绝保存。</p>
       <label className="sa-connector-profile-agent">执行器<select value={agentId} onChange={event => setAgentId(event.target.value)}>{agentChoices.map(agent => <option key={agent.id} value={agent.id}>{agent.name || agent.id}</option>)}</select></label>
       <label className="sa-connector-profile-field">SOUL<textarea value={soul} rows={5} maxLength={8192} placeholder="例如：你是 Lagent，回答简洁；先读代码再动手。" onChange={event => setSoul(event.target.value)} /></label>
       <label className="sa-connector-profile-field">MEMORY<textarea value={memory} rows={5} maxLength={8192} placeholder="例如：用户偏好简体中文；提交前必须跑测试。" onChange={event => setMemory(event.target.value)} /></label>

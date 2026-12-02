@@ -27,8 +27,9 @@ const invoke = async (app, path, req = {}) => {
 function fixture(t, { enabled = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'lagent-orch-routes-'));
   const store = new Store(join(dir, 'data'));
-  if (enabled) process.env.LAGENT_ORCH_PROTOCOL = '1';
-  else delete process.env.LAGENT_ORCH_PROTOCOL;
+  // enabled: true=显式开启；'default'=不设环境变量；false=显式关闭。
+  if (enabled === 'default') delete process.env.LAGENT_ORCH_PROTOCOL;
+  else process.env.LAGENT_ORCH_PROTOCOL = enabled ? '1' : '0';
   const executor = {
     id: 'terminal', name: '受控终端', kind: 'terminal', available: true, requiresDataset: false, capabilities: [],
     defaultInput: text => ({ command: text }), validateInput: input => input,
@@ -97,6 +98,12 @@ test('编排路由：闸门阻断派发，决议后放行；关闭开关返回 5
   });
   assert.equal(resolved.gate.decision, 'allow');
   assert.equal((await invoke(app, '/api/work/tasks/:id/dispatch', { method: 'POST', params: { id: gated.task.id }, body: {} })).status, 201);
+
+  // 不设环境变量时默认开启，只有显式设为 0 才关闭。
+  const byDefault = fixture(t, { enabled: 'default' });
+  const defaultTask = await invoke(byDefault.app, '/api/work/runs/:id/tasks', { method: 'POST', params: { id: 'r-default' }, body: { title: '默认开启' } });
+  assert.equal(defaultTask.status, 201);
+  assert.equal(defaultTask.task.status, 'ready');
 
   const off = fixture(t, { enabled: false });
   const disabled = await invoke(off.app, '/api/work/runs/:id/tasks', { method: 'POST', params: { id: 'r1' }, body: { title: 'x' } });

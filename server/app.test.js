@@ -17,7 +17,7 @@ async function setup(t, options = {}) {
   const api = async (route, method = 'GET', body, headers = {}) => {
     const res = await fetch(base + route, { method, headers: { ...(body && !(body instanceof FormData) ? { 'content-type': 'application/json' } : {}), ...headers }, ...(body ? { body: body instanceof FormData ? body : JSON.stringify(body) } : {}) });
     const data = await res.json();
-    return { status: res.status, ...data };
+    return { status: res.status, ...data, headers: Object.fromEntries(res.headers.entries()) };
   };
   const restart = async () => {
     await new Promise(resolve => server.close(resolve)); app.locals.close();
@@ -46,6 +46,36 @@ test('本地服务只暴露指挥台需要的运行时能力，旧数据分析�
   assert.equal(boot.datasets, undefined);
   assert.equal(typeof boot.settings, 'object');
   assert.equal((await api('/api/health')).ok, true);
+});
+
+test('指标端点输出延迟分位、状态码与副作用队列', async t => {
+  const { api } = await setup(t);
+  await api('/api/health');
+  const metrics = await api('/api/metrics');
+  assert.equal(metrics.status, 200);
+  assert.equal(metrics.ok, true);
+  assert.ok(metrics.requests >= 1);
+  assert.equal(typeof metrics.latencyMs.p50, 'number');
+  assert.equal(typeof metrics.latencyMs.p95, 'number');
+  assert.equal(typeof metrics.latencyMs.p99, 'number');
+  assert.ok(metrics.byStatus['200'] >= 1);
+  assert.equal(typeof metrics.work.busyTasks, 'number');
+  assert.equal(typeof metrics.work.effects, 'object');
+  assert.equal(JSON.stringify(metrics).includes('userId'), false);
+});
+
+test('错误响应带 retryable；服务饱和用 503 与 Retry-After', async t => {
+  const { api } = await setup(t);
+  const bad = await api('/api/memory', 'POST', { scope: 'bad', type: 'preference', key: '语言', value: '中文' });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.retryable, false);
+  assert.equal(bad.headers['retry-after'], undefined);
+
+  const saturated = await setup(t, { maxAsyncRequests: 0 });
+  const busy = await saturated.api('/api/settings/test', 'POST', {});
+  assert.equal(busy.status, 503);
+  assert.equal(busy.retryable, true);
+  assert.equal(busy.headers['retry-after'], '1');
 });
 
 test('Memory本地显式CRUD、非法输入与软删除恢复', async t => {

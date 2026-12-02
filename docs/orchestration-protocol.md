@@ -2,7 +2,7 @@
 
 这一版把「一次执行尝试」变成有稳定身份的记录。以前重试会覆盖现场，旧进程迟到的回报可能结算新任务；现在每个 Dispatch 都是独立对象，只有**当前**尝试能改变任务状态。
 
-默认关闭。设置 `LAGENT_ORCH_PROTOCOL=1` 后接口可用；关闭时返回 `503 ORCH_DISABLED`，旧调度路径完全不变。
+默认开启。设置 `LAGENT_ORCH_PROTOCOL=0` 可关闭；关闭时接口返回 `503 ORCH_DISABLED`，旧调度路径完全不变。
 
 ## 模型
 
@@ -99,7 +99,7 @@ lagent gates resolve <gateId> --decision allow --note "已备份"
 
 ## 兼容与迁移
 
-- 开关默认关闭；打开后只是新增旁路记录，旧 ticket 流程照常跑。
+- 开关默认开启；设为 `0` 后只是不注册旁路记录，旧 ticket 流程照常跑。
 - 事件类型为 `orchestration`，旧客户端忽略未知事件。
 - 建议先在评测或内测环境打开，确认 worker 回报语义后再用于主线。
 

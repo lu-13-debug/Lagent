@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Activity, BookOpen, Bot, GitBranch, MessageSquare, Package, Play, RefreshCw, ShieldCheck, Sparkles, Square, Users } from 'lucide-react';
 import { api } from '../api';
 import type { WorkAgentBundle, WorkEval, WorkImChannel, WorkImConfig, WorkLibraryPreview, WorkLibrarySync, WorkLiveSession, WorkMarketRemote, WorkMcpServer, WorkProject, WorkRoutine, WorkRoutineKind, WorkRoutineSchedule, WorkTeamRoom, WorkWorkflow, WorkWorkflowStep } from '../superagent';
 import { Spinner } from './ui';
+import { AsyncRegion } from './AsyncRegion';
 import { STATUS_LABELS } from '../status';
 
 type Tab = 'library' | 'routines' | 'workflows' | 'evals' | 'market' | 'mcp' | 'im' | 'rooms' | 'live';
@@ -46,22 +47,29 @@ async function attempt<T>(notify: Notify, action: () => Promise<T>): Promise<T |
 export function WorkOpsPanel({ projects, executors, windows, notify }: { projects: WorkProject[]; executors: string[]; windows: { handle: number; process: string; title: string }[]; notify: Notify }) {
   const [tab, setTab] = useState<Tab>('library');
   const [projectId, setProjectId] = useState(projects[0]?.id || '');
+  // 列表读取失败在各面板内用 AsyncRegion 展示；操作失败（保存/删除/运行）仍可能
+  // 一闪而过，这里留一条可关闭的常驻错误带，切到任意子标签都能看到原因。
+  const [panelError, setPanelError] = useState('');
+  const notifyPanel = useCallback<Notify>((message, error) => {
+    if (error) setPanelError(message);
+    notify(message, error);
+  }, [notify]);
   useEffect(() => { if (!projectId && projects[0]) setProjectId(projects[0].id); }, [projects, projectId]);
   return <article className="sa-card sa-ops-card" id="p1-ops">
     <div className="sa-section-head"><h2><Sparkles size={16} />协作与自动化</h2><span className="sa-tag">P1</span></div>
-    <p>把项目记忆同步给外部 Agent、定时生成建议、连接 MCP 与 IM、在团队房间里协作，或对桌面窗口做实时观察与接管。</p>
+    {panelError && <p className="sa-error-text sa-ops-banner" role="alert"><span>{panelError}</span><button type="button" className="sa-link" onClick={() => setPanelError('')}>关闭</button></p>}
     <div className="sa-ops-tabs" role="tablist">{TABS.map(item => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={tab === item.id ? 'is-on' : ''} onClick={() => setTab(item.id)}><item.icon size={14} />{item.label}</button>)}</div>
     {projects.length > 1 && <label className="sa-ops-project">项目<select value={projectId} onChange={event => setProjectId(event.target.value)}>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>}
     <div className="sa-ops-body">
-      {tab === 'library' && <LibraryPanel projectId={projectId} notify={notify} />}
-      {tab === 'routines' && <RoutinesPanel projectId={projectId} projects={projects} executors={executors} notify={notify} />}
-      {tab === 'workflows' && <WorkflowsPanel projectId={projectId} executors={executors} notify={notify} />}
-      {tab === 'evals' && <EvalsPanel notify={notify} />}
-      {tab === 'market' && <MarketPanel executors={executors} notify={notify} />}
-      {tab === 'mcp' && <McpPanel notify={notify} />}
-      {tab === 'im' && <ImPanel notify={notify} />}
-      {tab === 'rooms' && <RoomsPanel projectId={projectId} projects={projects} notify={notify} />}
-      {tab === 'live' && <LivePanel windows={windows} notify={notify} />}
+      {tab === 'library' && <LibraryPanel projectId={projectId} notify={notifyPanel} />}
+      {tab === 'routines' && <RoutinesPanel projectId={projectId} projects={projects} executors={executors} notify={notifyPanel} />}
+      {tab === 'workflows' && <WorkflowsPanel projectId={projectId} executors={executors} notify={notifyPanel} />}
+      {tab === 'evals' && <EvalsPanel notify={notifyPanel} />}
+      {tab === 'market' && <MarketPanel executors={executors} notify={notifyPanel} />}
+      {tab === 'mcp' && <McpPanel notify={notifyPanel} />}
+      {tab === 'im' && <ImPanel notify={notifyPanel} />}
+      {tab === 'rooms' && <RoomsPanel projectId={projectId} projects={projects} notify={notifyPanel} />}
+      {tab === 'live' && <LivePanel windows={windows} notify={notifyPanel} />}
     </div>
   </article>;
 }
@@ -76,11 +84,17 @@ function MarketPanel({ executors, notify }: { executors: string[]; notify: Notif
   const [permission, setPermission] = useState<'read' | 'workspace' | 'full'>('workspace');
   const [instructions, setInstructions] = useState('');
   const [busy, setBusy] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const load = async () => {
-    const result = await attempt(notify, () => api.workAgentMarket('all'));
-    if (!result) return;
-    setRows(result.listings);
-    setRemote(result.remote || null);
+    setLoading(true);
+    setLoadError('');
+    try {
+      const result = await api.workAgentMarket('all');
+      setRows(result.listings);
+      setRemote(result.remote || null);
+    } catch (cause) { setLoadError((cause as Error).message || '读取市场失败'); }
+    finally { setLoading(false); }
   };
   // 导出静态清单：托管到任意 HTTPS 站点后，把 LAGENT_MARKET_URL 指过去即可共享。
   const exportManifest = async () => {
@@ -120,20 +134,21 @@ function MarketPanel({ executors, notify }: { executors: string[]; notify: Notif
       <button type="button" className="sa-link" onClick={() => void load()}>刷新</button>
       <button type="button" className="sa-link" onClick={() => void exportManifest()}>导出我的清单</button>
     </p>}
-    {!remote?.configured && <p className="sa-inline-note">未配置远程清单。设置 <code>LAGENT_MARKET_URL</code> 指向一份市场 JSON，就能在这里看到共享配置。<button type="button" className="sa-link" onClick={() => void exportManifest()}>导出我的清单</button></p>}
-    <div className="sa-ops-list">{rows.map(row => <div className="sa-ops-row" key={row.id}>
-      <div>
-        <strong>{row.name}{row.builtin ? <span className="sa-tag">内置</span> : null}{row.remote ? <span className="sa-tag">远程</span> : null}</strong>
-        <span>{row.description || '没有说明'} · {row.executorId} · {row.permission === 'read' ? '只读' : row.permission === 'full' ? '完全放行' : '可写工作区'}{row.instructions.length ? ` · ${row.instructions.length} 条指令` : ''}</span>
-      </div>
-      <div className="sa-ops-row-actions">
-        {row.installed
-          ? <span className="sa-inline-note">已安装</span>
-          : <button type="button" className="sa-link" disabled={busy === row.id} onClick={() => void install(row.id)}>{busy === row.id ? '安装中…' : '安装'}</button>}
-        {!row.builtin && <button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.workRemoveAgentBundle(row.id); await load(); })}>删除</button>}
-      </div>
-    </div>)}</div>
-    {!rows.length && <p className="sa-inline-note">市场暂时没有配置。可以发布一套自己的。</p>}
+    {!remote?.configured && <p className="sa-inline-note">未配置远程清单。设置 <code>LAGENT_MARKET_URL</code> 指向市场 JSON。<button type="button" className="sa-link" onClick={() => void exportManifest()}>导出我的清单</button></p>}
+    <AsyncRegion loading={loading} error={loadError} empty={!rows.length} loadingText="正在读取市场配置…" emptyText="市场暂时没有配置。可以发布一套自己的。" onRetry={() => void load()}>
+      <div className="sa-ops-list">{rows.map(row => <div className="sa-ops-row" key={row.id}>
+        <div>
+          <strong>{row.name}{row.builtin ? <span className="sa-tag">内置</span> : null}{row.remote ? <span className="sa-tag">远程</span> : null}</strong>
+          <span>{row.description || '没有说明'} · {row.executorId} · {row.permission === 'read' ? '只读' : row.permission === 'full' ? '完全放行' : '可写工作区'}{row.instructions.length ? ` · ${row.instructions.length} 条指令` : ''}</span>
+        </div>
+        <div className="sa-ops-row-actions">
+          {row.installed
+            ? <span className="sa-inline-note">已安装</span>
+            : <button type="button" className="sa-link" disabled={busy === row.id} onClick={() => void install(row.id)}>{busy === row.id ? '安装中…' : '安装'}</button>}
+          {!row.builtin && <button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.workRemoveAgentBundle(row.id); await load(); })}>删除</button>}
+        </div>
+      </div>)}</div>
+    </AsyncRegion>
     {open ? <div className="sa-ops-form">
       <label>名称<input value={name} onChange={event => setName(event.target.value)} placeholder="例如：夜间巡检" /></label>
       <label>执行器<input list="sa-market-executors" value={executorId} onChange={event => setExecutorId(event.target.value)} /><datalist id="sa-market-executors">{executors.map(id => <option key={id} value={id} />)}</datalist></label>
@@ -170,7 +185,15 @@ function WorkflowsPanel({ projectId, executors, notify }: { projectId: string; e
   const [goal, setGoal] = useState('');
   const [stepsText, setStepsText] = useState('');
   const [busy, setBusy] = useState('');
-  const load = async () => { const result = await attempt(notify, () => api.workWorkflows()); if (result) setRows(result.workflows); };
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const load = async () => {
+    setLoading(true);
+    setLoadError('');
+    try { setRows((await api.workWorkflows()).workflows); }
+    catch (cause) { setLoadError((cause as Error).message || '读取工作流失败'); }
+    finally { setLoading(false); }
+  };
   useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
   const save = async () => {
     const steps = parseWorkflowSteps(stepsText);
@@ -183,17 +206,18 @@ function WorkflowsPanel({ projectId, executors, notify }: { projectId: string; e
     notify('工作流已保存，可以重复运行。');
   };
   return <div className="sa-ops-section">
-    <div className="sa-ops-list">{rows.map(row => <div className="sa-ops-row" key={row.id}>
-      <div>
-        <strong>{row.name}</strong>
-        <span>{row.goal} · {row.steps.length} 步 · {row.steps.map(step => step.executorId).join(' → ')}{row.lastRunAt ? ` · 上次 ${new Date(row.lastRunAt).toLocaleString('zh-CN')}` : ''}</span>
-      </div>
-      <div className="sa-ops-row-actions">
-        <button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { const result = await api.workRunWorkflow(row.id, false); notify(`已创建计划，确认后开始执行（${result.plan ? '计划已生成' : '等待批准'}）。`); await load(); })}>运行</button>
-        <button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.workDeleteWorkflow(row.id); await load(); })}>删除</button>
-      </div>
-    </div>)}</div>
-    {!rows.length && <p className="sa-inline-note">还没有工作流。把常用的多步计划存下来，下次一条命令重跑。</p>}
+    <AsyncRegion loading={loading} error={loadError} empty={!rows.length} loadingText="正在读取工作流…" emptyText="还没有工作流。把常用的多步计划存下来，下次一条命令重跑。" onRetry={() => void load()}>
+      <div className="sa-ops-list">{rows.map(row => <div className="sa-ops-row" key={row.id}>
+        <div>
+          <strong>{row.name}</strong>
+          <span>{row.goal} · {row.steps.length} 步 · {row.steps.map(step => step.executorId).join(' → ')}{row.lastRunAt ? ` · 上次 ${new Date(row.lastRunAt).toLocaleString('zh-CN')}` : ''}</span>
+        </div>
+        <div className="sa-ops-row-actions">
+          <button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { const result = await api.workRunWorkflow(row.id, false); notify(`已创建计划，确认后开始执行（${result.plan ? '计划已生成' : '等待批准'}）。`); await load(); })}>运行</button>
+          <button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.workDeleteWorkflow(row.id); await load(); })}>删除</button>
+        </div>
+      </div>)}</div>
+    </AsyncRegion>
     {open ? <div className="sa-ops-form">
       <label>名称<input value={name} onChange={event => setName(event.target.value)} placeholder="例如：发布前检查" /></label>
       <label>目标<input value={goal} onChange={event => setGoal(event.target.value)} placeholder="这次运行要达成的结果" /></label>
@@ -212,7 +236,15 @@ function EvalsPanel({ notify }: { notify: Notify }) {
   const [rows, setRows] = useState<WorkEval[]>([]);
   const [current, setCurrent] = useState<WorkEval | null>(null);
   const [busy, setBusy] = useState('');
-  const load = async () => { const result = await attempt(notify, () => api.workEvals(20)); if (result) setRows(result.evals); };
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const load = async () => {
+    setLoading(true);
+    setLoadError('');
+    try { setRows((await api.workEvals(20)).evals); }
+    catch (cause) { setLoadError((cause as Error).message || '读取评测记录失败'); }
+    finally { setLoading(false); }
+  };
   useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
   const run = async () => {
     setBusy('run');
@@ -247,10 +279,12 @@ function EvalsPanel({ notify }: { notify: Notify }) {
         <span>{row.files} 文件</span>
       </li>)}</ul>
     </div> : null}
-    {rows.length ? <div className="sa-ops-list">{rows.map(row => <div className="sa-ops-row" key={row.id}>
-      <div><strong>{row.name}</strong><span>{new Date(row.at).toLocaleString('zh-CN')} · {row.summary.passed}/{row.summary.total} 通过 · {row.summary.totalTokens} Token</span></div>
-      <div className="sa-ops-row-actions"><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { const result = await api.workEval(row.id); setCurrent(result.eval); })}>查看</button></div>
-    </div>)}</div> : null}
+    <AsyncRegion loading={loading} error={loadError} empty={!rows.length} loadingText="正在读取评测记录…" emptyText="还没有评测记录。点「开始评测」生成一份。" onRetry={() => void load()}>
+      <div className="sa-ops-list">{rows.map(row => <div className="sa-ops-row" key={row.id}>
+        <div><strong>{row.name}</strong><span>{new Date(row.at).toLocaleString('zh-CN')} · {row.summary.passed}/{row.summary.total} 通过 · {row.summary.totalTokens} Token</span></div>
+        <div className="sa-ops-row-actions"><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { const result = await api.workEval(row.id); setCurrent(result.eval); })}>查看</button></div>
+      </div>)}</div>
+    </AsyncRegion>
   </div>;
 }
 
@@ -258,9 +292,18 @@ function LibraryPanel({ projectId, notify }: { projectId: string; notify: Notify
   const [preview, setPreview] = useState<WorkLibraryPreview | null>(null);
   const [syncs, setSyncs] = useState<WorkLibrarySync[]>([]);
   const [busy, setBusy] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [mcpUrl, setMcpUrl] = useState('');
   const [mcpToken, setMcpToken] = useState('');
-  const loadSyncs = async () => { if (!projectId) return; const result = await attempt(notify, () => api.workLibrarySyncs(projectId)); if (result) setSyncs(result.syncs); };
+  const loadSyncs = async () => {
+    if (!projectId) return;
+    setLoading(true);
+    setLoadError('');
+    try { setSyncs((await api.workLibrarySyncs(projectId)).syncs); }
+    catch (cause) { setLoadError((cause as Error).message || '读取同步记录失败'); }
+    finally { setLoading(false); }
+  };
   useEffect(() => { setPreview(null); setSyncs([]); void loadSyncs(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [projectId]);
   if (!projectId) return <p className="sa-empty">先导入一个项目。</p>;
   return <div className="sa-ops-section">
@@ -272,7 +315,9 @@ function LibraryPanel({ projectId, notify }: { projectId: string; notify: Notify
     </div>
     {preview && <div className="sa-ops-preview">{preview.targets.map(row => <details key={row.id} open={row.changed && !row.error}><summary><span>{row.label}</span><code>{row.path}</code><em className={row.error ? 'is-error' : row.changed ? 'is-changed' : ''}>{row.error || (row.changed ? '有变化' : '无变化')}</em></summary>{row.error ? <p className="sa-inline-note">{row.error}</p> : <><div className="sa-ops-diff"><div><strong>当前</strong><pre>{row.before || '（文件不存在）'}</pre></div><div><strong>同步后</strong><pre>{row.after}</pre></div></div></>}</details>)}</div>}
     <div className="sa-ops-list"><div className="sa-section-head"><h3>同步记录</h3><button type="button" className="sa-link" onClick={() => void loadSyncs()}>刷新</button></div>
-      {syncs.length ? syncs.slice(0, 5).map(sync => <div className="sa-ops-row" key={sync.id}><div><strong>{new Date(sync.createdAt).toLocaleString()}</strong><span>{sync.changedFiles?.length ? sync.changedFiles.join('、') : '无改动'}{sync.rolledBackAt ? ` · 已于 ${new Date(sync.rolledBackAt).toLocaleString()} 回滚` : ''}</span></div>{!sync.rolledBackAt && sync.changed > 0 && <button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.workLibraryRollback(projectId, sync.id); notify('已回滚到同步前的内容。'); await loadSyncs(); })}>回滚</button>}</div>) : <p className="sa-inline-note">还没有同步记录。</p>}
+      <AsyncRegion loading={loading} error={loadError} empty={!syncs.length} loadingText="正在读取同步记录…" emptyText="还没有同步记录。" onRetry={() => void loadSyncs()}>
+        <div className="sa-ops-list">{syncs.slice(0, 5).map(sync => <div className="sa-ops-row" key={sync.id}><div><strong>{new Date(sync.createdAt).toLocaleString()}</strong><span>{sync.changedFiles?.length ? sync.changedFiles.join('、') : '无改动'}{sync.rolledBackAt ? ` · 已于 ${new Date(sync.rolledBackAt).toLocaleString()} 回滚` : ''}</span></div>{!sync.rolledBackAt && sync.changed > 0 && <button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.workLibraryRollback(projectId, sync.id); notify('已回滚到同步前的内容。'); await loadSyncs(); })}>回滚</button>}</div>)}</div>
+      </AsyncRegion>
     </div>
   </div>;
 }
@@ -280,10 +325,18 @@ function LibraryPanel({ projectId, notify }: { projectId: string; notify: Notify
 function RoutinesPanel({ projectId, projects, executors, notify }: { projectId: string; projects: WorkProject[]; executors: string[]; notify: Notify }) {
   const [routines, setRoutines] = useState<WorkRoutine[]>([]);
   const [busy, setBusy] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [webhookToken, setWebhookToken] = useState('');
   const [draft, setDraft] = useState({ name: '', executorId: executors[0] || '', kind: 'task' as WorkRoutineKind, prompt: '', schedule: 'interval' as WorkRoutineSchedule['kind'], intervalMinutes: 60, at: '09:00', filePath: '', debounceMinutes: 1, mode: 'suggest', projectId: '' });
   const targetProject = draft.projectId || projectId;
-  const load = async () => { const result = await attempt(notify, () => api.workRoutines()); if (result) setRoutines(result.routines); };
+  const load = async () => {
+    setLoading(true);
+    setLoadError('');
+    try { setRoutines((await api.workRoutines()).routines); }
+    catch (cause) { setLoadError((cause as Error).message || '读取例行任务失败'); }
+    finally { setLoading(false); }
+  };
   useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
   const schedule: WorkRoutineSchedule = draft.schedule === 'interval'
     ? { kind: 'interval', intervalMs: Math.max(5, draft.intervalMinutes) * 60000 }
@@ -307,17 +360,26 @@ function RoutinesPanel({ projectId, projects, executors, notify }: { projectId: 
     </div>
     <div className="sa-ops-actions"><button type="button" className="sa-button sa-primary" disabled={busy === 'save' || !draft.name.trim() || !targetProject || !draft.executorId || !scheduleReady} onClick={() => void attempt(notify, async () => { setBusy('save'); const result = await api.workSaveRoutine({ name: draft.name.trim(), projectId: targetProject, executorId: draft.executorId, kind: draft.kind, mode: draft.mode as 'suggest' | 'auto', schedule, promptTemplate: draft.prompt, enabled: true }); setWebhookToken(result.webhookToken || ''); setDraft({ ...draft, name: '' }); notify('例行任务已创建。'); await load(); return result; }).finally(() => setBusy(''))}>{busy === 'save' ? '保存中…' : '创建例行任务'}</button></div>
     {webhookToken && <p className="sa-inline-note sa-tag-ok"><ShieldCheck size={13} />Webhook 令牌只显示一次：<code>{webhookToken}</code></p>}
-    <div className="sa-ops-list">{routines.map(routine => <div className="sa-ops-row" key={routine.id}><div><strong>{routine.name}</strong><span>{projectName(projects, routine.projectId)} · {routine.executorId} · {routine.kind} · {scheduleText(routine.schedule)} · {routine.enabled ? '已启用' : '已停用'}{routine.nextAt ? ` · 下次 ${new Date(routine.nextAt).toLocaleString()}` : ''}{routine.lastError ? ` · ${routine.lastError}` : ''}</span></div><div className="sa-ops-row-actions"><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { const result = await api.workRunRoutine(routine.id); notify(result.autoApproved ? '已自动批准执行。' : '已创建建议工单。'); await load(); })}>立即运行</button><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.workUpdateRoutine(routine.id, { enabled: !routine.enabled }); await load(); })}>{routine.enabled ? '停用' : '启用'}</button><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.workDeleteRoutine(routine.id); await load(); })}>删除</button></div></div>)}</div>
-    {!routines.length && <p className="sa-inline-note">还没有例行任务。</p>}
+    <AsyncRegion loading={loading} error={loadError} empty={!routines.length} loadingText="正在读取例行任务…" emptyText="还没有例行任务。" onRetry={() => void load()}>
+      <div className="sa-ops-list">{routines.map(routine => <div className="sa-ops-row" key={routine.id}><div><strong>{routine.name}</strong><span>{projectName(projects, routine.projectId)} · {routine.executorId} · {routine.kind} · {scheduleText(routine.schedule)} · {routine.enabled ? '已启用' : '已停用'}{routine.nextAt ? ` · 下次 ${new Date(routine.nextAt).toLocaleString()}` : ''}{routine.lastError ? ` · ${routine.lastError}` : ''}</span></div><div className="sa-ops-row-actions"><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { const result = await api.workRunRoutine(routine.id); notify(result.autoApproved ? '已自动批准执行。' : '已创建建议工单。'); await load(); })}>立即运行</button><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.workUpdateRoutine(routine.id, { enabled: !routine.enabled }); await load(); })}>{routine.enabled ? '停用' : '启用'}</button><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.workDeleteRoutine(routine.id); await load(); })}>删除</button></div></div>)}</div>
+    </AsyncRegion>
   </div>;
 }
 
 function McpPanel({ notify }: { notify: Notify }) {
   const [servers, setServers] = useState<WorkMcpServer[]>([]);
   const [busy, setBusy] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [draft, setDraft] = useState({ name: '', command: 'npx', args: '', env: '' });
   const [testResult, setTestResult] = useState('');
-  const load = async () => { const result = await attempt(notify, () => api.workMcpServers()); if (result) setServers(result.servers); };
+  const load = async () => {
+    setLoading(true);
+    setLoadError('');
+    try { setServers((await api.workMcpServers()).servers); }
+    catch (cause) { setLoadError((cause as Error).message || '读取 MCP 服务器失败'); }
+    finally { setLoading(false); }
+  };
   useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
   const input = () => ({
     name: draft.name.trim(),
@@ -330,23 +392,33 @@ function McpPanel({ notify }: { notify: Notify }) {
     <div className="sa-ops-form"><label>名称<input value={draft.name} maxLength={40} placeholder="例如：filesystem" onChange={event => setDraft({ ...draft, name: event.target.value })} /></label><label>命令<input value={draft.command} onChange={event => setDraft({ ...draft, command: event.target.value })} /></label><label className="sa-ops-wide">参数（空格分隔）<input value={draft.args} placeholder="-y @modelcontextprotocol/server-filesystem D:\shared" onChange={event => setDraft({ ...draft, args: event.target.value })} /></label><label className="sa-ops-wide">环境变量（KEY=VAL 空格分隔）<input value={draft.env} placeholder="TOKEN=..." onChange={event => setDraft({ ...draft, env: event.target.value })} /></label></div>
     <div className="sa-ops-actions"><button type="button" className="sa-button" disabled={busy === 'test' || !draft.name.trim()} onClick={() => void attempt(notify, async () => { setBusy('test'); const result = await api.testWorkMcpServer(input()); const failed = (result.servers || []).find(server => !server.ok); setTestResult(result.ok ? `连接成功，发现 ${result.tools || 0} 个工具${result.schemas?.length ? `：${result.schemas.join('、')}` : ''}` : failed?.error || result.error || '连接失败'); return result; }).finally(() => setBusy(''))}>{busy === 'test' ? '测试中…' : '测试连接'}</button><button type="button" className="sa-button sa-primary" disabled={busy === 'save' || !draft.name.trim()} onClick={() => void attempt(notify, async () => { setBusy('save'); await api.addWorkMcpServer(input()); setDraft({ ...draft, name: '' }); notify('MCP 服务器已保存。'); await load(); }).finally(() => setBusy(''))}>保存服务器</button></div>
     {testResult && <p className="sa-inline-note">{testResult}</p>}
-    <div className="sa-ops-list">{servers.map(server => <div className="sa-ops-row" key={server.id}><div><strong>{server.name}</strong><span>{server.command} {server.args.join(' ')} · {server.enabled ? '已启用' : '已停用'}{server.tools.length ? ` · 白名单：${server.tools.join('、')}` : ''}{server.envKeys.length ? ` · 环境变量：${server.envKeys.join('、')}` : ''}</span></div><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.removeWorkMcpServer(server.id); await load(); })}>删除</button></div>)}</div>
-    {!servers.length && <p className="sa-inline-note">还没有配置 MCP 客户端服务器。</p>}
+    <AsyncRegion loading={loading} error={loadError} empty={!servers.length} loadingText="正在读取 MCP 服务器…" emptyText="还没有配置 MCP 客户端服务器。" onRetry={() => void load()}>
+      <div className="sa-ops-list">{servers.map(server => <div className="sa-ops-row" key={server.id}><div><strong>{server.name}</strong><span>{server.command} {server.args.join(' ')} · {server.enabled ? '已启用' : '已停用'}{server.tools.length ? ` · 白名单：${server.tools.join('、')}` : ''}{server.envKeys.length ? ` · 环境变量：${server.envKeys.join('、')}` : ''}</span></div><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.removeWorkMcpServer(server.id); await load(); })}>删除</button></div>)}</div>
+    </AsyncRegion>
   </div>;
 }
 
 function ImPanel({ notify }: { notify: Notify }) {
   const [config, setConfig] = useState<WorkImConfig | null>(null);
   const [busy, setBusy] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [draft, setDraft] = useState({ name: '', kind: 'slack' as WorkImChannel['kind'], webhookUrl: '', events: ['ticket'], baseUrl: '' });
-  const load = async () => { const result = await attempt(notify, () => api.workImConfig()); if (result) setConfig(result); };
+  const load = async () => {
+    setLoading(true);
+    setLoadError('');
+    try { setConfig(await api.workImConfig()); }
+    catch (cause) { setLoadError((cause as Error).message || '读取通知配置失败'); }
+    finally { setLoading(false); }
+  };
   useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
   return <div className="sa-ops-section">
     <dl className="sa-ops-facts"><div><dt>审批链接</dt><dd>HMAC 签名、24 小时有效、只能使用一次；链接打开后还要再点一次确认</dd></div><div><dt>隐私</dt><dd>Webhook 地址只保存不回显；接口只返回域名</dd></div></dl>
     <div className="sa-ops-form"><label>渠道名<input value={draft.name} maxLength={40} placeholder="例如：研发群" onChange={event => setDraft({ ...draft, name: event.target.value })} /></label><label>类型<select value={draft.kind} onChange={event => setDraft({ ...draft, kind: event.target.value as WorkImChannel['kind'] })}>{(config?.kinds || ['slack', 'teams', 'feishu', 'wecom', 'dingtalk', 'generic']).map(kind => <option key={kind} value={kind}>{kind}</option>)}</select></label><label className="sa-ops-wide">Webhook（HTTPS）<input value={draft.webhookUrl} placeholder="https://hooks.example.com/..." onChange={event => setDraft({ ...draft, webhookUrl: event.target.value })} /></label><label className="sa-ops-wide">外部访问地址（用于生成审批链接，可留空）<input value={draft.baseUrl} placeholder="https://your-lagent.example" onChange={event => setDraft({ ...draft, baseUrl: event.target.value })} /></label><label className="sa-ops-wide">通知事件<select multiple value={draft.events} onChange={event => setDraft({ ...draft, events: [...event.target.selectedOptions].map(option => option.value) })}><option value="ticket">工单待确认 / 失败</option><option value="usage-alert">用量告警</option></select></label></div>
     <div className="sa-ops-actions"><button type="button" className="sa-button sa-primary" disabled={busy === 'save' || !draft.name.trim() || !draft.webhookUrl.trim()} onClick={() => void attempt(notify, async () => { setBusy('save'); await api.saveWorkImChannel({ name: draft.name.trim(), kind: draft.kind, webhookUrl: draft.webhookUrl.trim(), events: draft.events, baseUrl: draft.baseUrl.trim() || undefined }); setDraft({ ...draft, name: '', webhookUrl: '' }); notify('通知渠道已保存。'); await load(); }).finally(() => setBusy(''))}>保存渠道</button></div>
-    <div className="sa-ops-list">{(config?.channels || []).map(channel => <div className="sa-ops-row" key={channel.id}><div><strong>{channel.name}</strong><span>{channel.kind} · {channel.webhookHost} · {channel.events.join('、')} · {channel.enabled ? '已启用' : '已停用'}</span></div><div className="sa-ops-row-actions"><button type="button" className="sa-link" disabled={busy === channel.id} onClick={() => void attempt(notify, async () => { setBusy(channel.id); await api.testWorkImChannel(channel.id); notify('测试通知已发送。'); }).finally(() => setBusy(''))}>发送测试</button><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.deleteWorkImChannel(channel.id); await load(); })}>删除</button></div></div>)}</div>
-    {config && !config.channels.length && <p className="sa-inline-note">还没有通知渠道。</p>}
+    <AsyncRegion loading={loading} error={loadError} empty={!config?.channels.length} loadingText="正在读取通知配置…" emptyText="还没有通知渠道。" onRetry={() => void load()}>
+      <div className="sa-ops-list">{(config?.channels || []).map(channel => <div className="sa-ops-row" key={channel.id}><div><strong>{channel.name}</strong><span>{channel.kind} · {channel.webhookHost} · {channel.events.join('、')} · {channel.enabled ? '已启用' : '已停用'}</span></div><div className="sa-ops-row-actions"><button type="button" className="sa-link" disabled={busy === channel.id} onClick={() => void attempt(notify, async () => { setBusy(channel.id); await api.testWorkImChannel(channel.id); notify('测试通知已发送。'); }).finally(() => setBusy(''))}>发送测试</button><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.deleteWorkImChannel(channel.id); await load(); })}>删除</button></div></div>)}</div>
+    </AsyncRegion>
   </div>;
 }
 
@@ -354,17 +426,28 @@ function RoomsPanel({ projectId, projects, notify }: { projectId: string; projec
   const [rooms, setRooms] = useState<WorkTeamRoom[]>([]);
   const [active, setActive] = useState<WorkTeamRoom | null>(null);
   const [busy, setBusy] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [title, setTitle] = useState('');
   const [planId, setPlanId] = useState('');
   const [message, setMessage] = useState('');
-  const load = async () => { if (!projectId) return; const result = await attempt(notify, () => api.workTeamRooms(projectId)); if (result) setRooms(result.rooms); };
+  const load = async () => {
+    if (!projectId) return;
+    setLoading(true);
+    setLoadError('');
+    try { setRooms((await api.workTeamRooms(projectId)).rooms); }
+    catch (cause) { setLoadError((cause as Error).message || '读取团队房间失败'); }
+    finally { setLoading(false); }
+  };
   useEffect(() => { setActive(null); void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [projectId]);
   if (!projectId) return <p className="sa-empty">先导入一个项目。</p>;
   return <div className="sa-ops-section">
     <dl className="sa-ops-facts"><div><dt>用途</dt><dd>把一条计划里的步骤、工单状态、报告、消息、认领和决定放在同一个现场</dd></div><div><dt>执行</dt><dd>房间只做聚合，真正执行仍复用计划与工单</dd></div></dl>
     <div className="sa-ops-form"><label>房间标题<input value={title} maxLength={100} placeholder="例如：发布前联调" onChange={event => setTitle(event.target.value)} /></label><label>关联计划 id（可选）<input value={planId} placeholder="从「运行」页复制的计划 id" onChange={event => setPlanId(event.target.value)} /></label></div>
     <div className="sa-ops-actions"><button type="button" className="sa-button sa-primary" disabled={busy === 'create' || (!title.trim() && !planId.trim())} onClick={() => void attempt(notify, async () => { setBusy('create'); const result = await api.workCreateTeamRoom(projectId, { title: title.trim() || undefined, planId: planId.trim() || undefined }); setTitle(''); setPlanId(''); setActive(result.room); notify('团队房间已创建。'); await load(); }).finally(() => setBusy(''))}>创建房间</button></div>
-    <div className="sa-ops-list">{rooms.map(room => <button type="button" className={`sa-ops-row sa-ops-row-button${active?.id === room.id ? ' is-on' : ''}`} key={room.id} onClick={() => void attempt(notify, async () => { const result = await api.workTeamRoom(room.id); setActive(result.room); }).then(() => {})}><div><strong>{room.title}</strong><span>{projectName(projects, room.projectId)} · {room.members.join('、') || '无成员'} · {statusNames[room.status] || room.status} · {room.messages.length} 条消息</span></div></button>)}</div>
+    <AsyncRegion loading={loading} error={loadError} empty={!rooms.length} loadingText="正在读取团队房间…" emptyText="还没有团队房间。用上面的表单创建一个。" onRetry={() => void load()}>
+      <div className="sa-ops-list">{rooms.map(room => <button type="button" className={`sa-ops-row sa-ops-row-button${active?.id === room.id ? ' is-on' : ''}`} key={room.id} onClick={() => void attempt(notify, async () => { const result = await api.workTeamRoom(room.id); setActive(result.room); }).then(() => {})}><div><strong>{room.title}</strong><span>{projectName(projects, room.projectId)} · {room.members.join('、') || '无成员'} · {statusNames[room.status] || room.status} · {room.messages.length} 条消息</span></div></button>)}</div>
+    </AsyncRegion>
     {active && <div className="sa-room">
       <div className="sa-section-head"><h3>{active.title}</h3><div className="sa-ops-row-actions"><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { const result = await api.workTeamRoom(active.id); setActive(result.room); })}>刷新</button><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.workDeleteTeamRoom(active.id); setActive(null); await load(); })}>删除</button></div></div>
       <p className="sa-inline-note">{active.goal || '没有填写目标'} · 负责人 {active.lead || '未指定'}</p>

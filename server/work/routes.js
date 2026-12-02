@@ -55,9 +55,35 @@ export function projectStateOf(workspace) {
 }
 
 export function registerWork(app,store,executor,{isSessionValid,onConnect,mobileGateway,mobileOwnerId,onMobileEventConnect,planner,windowBridge,providerRegistry,workspace,brain,ownerId='local',allowFilesystemBrowser=false,mcpTokenIndex=null,webPush:webPushImpl=null}={}) {
-  // P0.1：开关打开后双写 run-event，并让 SSE 带上 id/after_seq。默认关闭，便于灰度与回滚。
-  const runEventsOn=(process.env.LAGENT_RUN_EVENTS||'').trim()==='1';
+  // P0.1：双写 run-event，并让 SSE 带上 id/after_seq。默认开启；LAGENT_RUN_EVENTS=0 退回旧路径。
+  const runEventsOn=(process.env.LAGENT_RUN_EVENTS||'').trim()!=='0';
   const positiveInt=(value,fallback)=>{const n=Number(value);return Number.isSafeInteger(n)&&n>0?n:fallback;};
+  // 标准 Idempotency-Key 头映射到既有 clientRequestId：创建类接口重复提交时复用同一工单/计划。
+  const idempotentBody=(req,body)=>{
+    const key=typeof req.get==='function'?String(req.get('idempotency-key')||'').trim():'';
+    if(!key)return body;
+    if(key.length>120)throw Object.assign(new Error('Idempotency-Key 最长 120 字'),{status:400,code:'INVALID_IDEMPOTENCY_KEY',retryable:false});
+    if(!body||typeof body!=='object'||Array.isArray(body))return body;
+    if(typeof body.clientRequestId==='string'&&body.clientRequestId.trim()&&body.clientRequestId.trim()!==key)throw Object.assign(new Error('Idempotency-Key 与请求体 clientRequestId 不一致'),{status:409,code:'IDEMPOTENCY_CONFLICT',retryable:false});
+    return {...body,clientRequestId:key};
+  };
+  // 重放只用于标记响应头，真正的复用仍由引擎按 clientRequestId 完成。
+  const idempotentReplay=(req,kind)=>{
+    const key=typeof req.get==='function'?String(req.get('idempotency-key')||'').trim():'';
+    if(!key)return false;
+    if(kind==='plan')return store.list('work-plan').some(plan=>plan.clientRequestId===key);
+    return store.list('work-ticket').some(ticket=>store.get('work-control',ticket.id)?.clientRequestId===key);
+  };
+  // 运行级共享用量：同一 Run 下各步骤工单的 usage 汇总，只读。
+  const runUsage=run=>{
+    const ids=new Set((run?.steps||[]).map(step=>step.ticketId).filter(Boolean));
+    if(!ids.size)return {calls:0,tokens:0,cost:0};
+    return store.list('work-usage').filter(row=>ids.has(row.ticketId)).reduce((total,row)=>({
+      calls:total.calls+(Number(row.calls)||0),
+      tokens:total.tokens+(Number(row.totalTokens)||0),
+      cost:total.cost+(Number(row.costEstimate)||0)
+    }),{calls:0,tokens:0,cost:0});
+  };
   // 保留策略可调；裁剪前默认按天归档到 data/run-events-archive，设 0 可关闭归档。
   const archiveSetting=(process.env.LAGENT_RUN_EVENT_ARCHIVE_DIR||'').trim();
   const archiveDir=archiveSetting==='0'?'':(archiveSetting||path.join(process.cwd(),'data','run-events-archive'));
@@ -160,10 +186,11 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     });
     app.locals.attention=attention;
   }
-  // P1-1：编排协议默认关闭；旁路记录 task/attempt/message/gate，不改变旧派发路径。
+  // P1-1：编排协议默认开启；旁路记录 task/attempt/message/gate，不改变旧派发路径。
+  // 显式设置 LAGENT_ORCH_PROTOCOL=0 才关闭，便于用开关做降级。
   let orchestration=null;
   let stopOrchestration=null;
-  if((process.env.LAGENT_ORCH_PROTOCOL||'').trim()==='1'){
+  if((process.env.LAGENT_ORCH_PROTOCOL||'1').trim()!=='0'){
     orchestration=createOrchestrationService(store,{publish:event=>publish(event)});
     stopOrchestration=orchestration.startMaintenance();
     app.locals.orchestration=orchestration;
@@ -261,8 +288,8 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     listExecutors: () => { try { return executor.list().map(item => item.id); } catch { return []; } }
   });
   const evals = createEvalService(store);
-  // P0.3：只读 thread 投影，默认 1 秒缓存；开关关闭时路由不存在，旧客户端不受影响。
-  const threadApiOn=(process.env.LAGENT_THREAD_API||'').trim()==='1';
+  // P0.3：只读 thread 投影，默认 1 秒缓存。默认开启；LAGENT_THREAD_API=0 时路由不存在。
+  const threadApiOn=(process.env.LAGENT_THREAD_API||'').trim()!=='0';
   const threads=threadApiOn?createThreadProjection({
     store,
     runEvents,
@@ -333,9 +360,9 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     try{res.json({profile:engine.saveBotProfile(req.params.id,req.body)});}
     catch(error){apiError(res,error,'保存 Agent 身份失败');}
   });
-  // P1-1 编排协议：Run → Task → Dispatch → Message / Gate。默认关闭，关闭时明确返回 503。
+  // P1-1 编排协议：Run → Task → Dispatch → Message / Gate。默认开启，设为 0 时明确返回 503。
   const requireOrchestration=()=>{
-    if(!orchestration)throw Object.assign(new Error('编排协议已关闭（设置 LAGENT_ORCH_PROTOCOL=1 开启）'),{status:503,code:'ORCH_DISABLED'});
+    if(!orchestration)throw Object.assign(new Error('编排协议已关闭（LAGENT_ORCH_PROTOCOL=0）'),{status:503,code:'ORCH_DISABLED',retryable:false});
     return orchestration;
   };
   app.get('/api/work/runs/:id/workers',(req,res)=>{
@@ -807,7 +834,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     try{res.json(engine.removeAgentBundle(req.params.id));}
     catch(error){res.status(error?.status||500).json({error:error?.message||'删除配置失败'});}
   });
-  app.post('/api/work/plans',(req,res)=>res.status(201).json({plan:engine.plan(req.body)}));
+  app.post('/api/work/plans',(req,res)=>{const replayed=idempotentReplay(req,'plan');if(replayed)res.set('Idempotent-Replayed','true');res.status(201).json({plan:engine.plan(idempotentBody(req,req.body))});});
   app.post('/api/work/plans/suggest',async(req,res)=>res.json(await engine.suggestPlan(req.body)));
   app.post('/api/work/commander',async(req,res)=>res.status(201).json(await engine.commander(req.body)));
   app.post('/api/work/analyze',async(req,res)=>res.json(await engine.analyze(req.body)));
@@ -820,7 +847,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   app.post('/api/work/plans/:id/cancel',(req,res)=>res.json({plan:engine.cancelPlan(req.params.id)}));
   app.get('/api/work/plans/:id/compensations',(req,res)=>res.json({compensations:engine.planCompensations(req.params.id)}));
   app.post('/api/work/plans/:id/rollback',async(req,res)=>res.json(await engine.rollbackPlan(req.params.id)));
-  app.post('/api/work/command',(req,res)=>res.status(201).json({ticket:engine.command(req.body)}));
+  app.post('/api/work/command',(req,res)=>{const replayed=idempotentReplay(req,'command');if(replayed)res.set('Idempotent-Replayed','true');res.status(201).json({ticket:engine.command(idempotentBody(req,req.body))});});
   app.get('/api/work/tickets/:id',(req,res)=>res.json(engine.detail(req.params.id)));
   app.get('/api/work/tickets/:id/trace',(req,res)=>res.json(engine.ticketTrace(req.params.id)));
   app.delete('/api/work/tickets/:id',(req,res)=>res.json(engine.deleteTicket(req.params.id)));
@@ -883,9 +910,10 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   app.get('/api/work/runs/:id', runRoute(async req => {
     // 计划 id 直接命中计划投影，不需要拉起编排器（也可能根本没启用）。
     const plan = engine.findPlan(req.params.id);
-    if (plan) return { run: planToRun(plan) };
+    if (plan) return { run: { ...planToRun(plan), usage: runUsage(plan) } };
     const started = await orchestrator();
-    return { run: taggedRun(started.get(req.params.id)) };
+    const run = taggedRun(started.get(req.params.id));
+    return { run: { ...run, usage: runUsage(run) } };
   }));
   app.post('/api/work/runs/:id/approve', runRoute(async req => {
     const body = parseBody(RunApproveBody, req.body, '审批参数');

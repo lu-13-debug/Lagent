@@ -31,6 +31,7 @@ export function createToolRegistry({ store, listExecutors = () => [], listSkills
       id: `executor:${executor.id}`,
       name: executor.name || executor.id,
       source: 'executor',
+      trust: 'local',
       risk: executor.kind === 'terminal' || executor.kind === 'window' ? 'high' : 'medium',
       description: `执行器 · ${executor.kind || 'agent'}${executor.available === false ? '（当前不可用）' : ''}`,
       available: executor.available !== false,
@@ -44,14 +45,20 @@ export function createToolRegistry({ store, listExecutors = () => [], listSkills
       return listOf(server.tools).map(tool => {
         const name = text(typeof tool === 'string' ? tool : tool?.name, 120);
         if (!serverName || !name) return null;
+        const description = text(typeof tool === 'string' ? '' : tool?.description, 240);
+        // 第三方工具的可信度等于它能触达的权限；schema 哈希用于发现描述被悄悄替换。
+        const schemaHash = tool?.parameters
+          ? createHash('sha1').update(JSON.stringify(tool.parameters)).digest('hex').slice(0, 12)
+          : '';
         return {
           id: `mcp:${serverName}:${name}`,
           name: `${serverName} · ${name}`,
           source: 'mcp',
+          trust: 'third-party',
           risk: 'medium',
-          description: `MCP 工具 · ${serverName}${server.enabled === false ? '（服务器已停用）' : ''}`,
+          description: description || `MCP 工具 · ${serverName}${server.enabled === false ? '（服务器已停用）' : ''}`,
           available: server.enabled !== false,
-          detail: { server: serverName }
+          detail: { server: serverName, ...(schemaHash ? { schemaHash } : {}) }
         };
       }).filter(Boolean);
     });
@@ -65,6 +72,7 @@ export function createToolRegistry({ store, listExecutors = () => [], listSkills
         id: `skill:${id}`,
         name: skill.name || id,
         source: 'skill',
+        trust: 'local',
         risk: 'medium',
         description: `技能 · ${text(skill.description, 160) || '按需加载的指令包'}`,
         available: skill.enabled !== false,
@@ -87,10 +95,14 @@ export function createToolRegistry({ store, listExecutors = () => [], listSkills
       .filter(tool => !source || tool.source === source)
       .map(tool => {
         const state = overrides.get(tool.id);
+        const risk = riskOf(state?.risk || tool.risk);
         return {
           ...tool,
+          trust: tool.trust || 'local',
           enabled: state ? state.enabled !== false : true,
-          risk: riskOf(state?.risk || tool.risk)
+          risk,
+          // 高风险工具在调用前必须经过审批或显式确认；这里给前端一个稳定的判断字段。
+          approvalRequired: risk === 'high'
         };
       })
       .filter(tool => enabled === undefined ? true : tool.enabled === Boolean(enabled));
@@ -102,7 +114,11 @@ export function createToolRegistry({ store, listExecutors = () => [], listSkills
       total: tools.length,
       enabled: tools.filter(tool => tool.enabled).length,
       bySource: Object.fromEntries(TOOL_SOURCES.map(source => [source, tools.filter(tool => tool.source === source).length])),
-      byRisk: Object.fromEntries(RISKS.map(risk => [risk, tools.filter(tool => tool.risk === risk).length]))
+      byRisk: Object.fromEntries(RISKS.map(risk => [risk, tools.filter(tool => tool.risk === risk).length])),
+      byTrust: {
+        local: tools.filter(tool => tool.trust === 'local').length,
+        'third-party': tools.filter(tool => tool.trust === 'third-party').length
+      }
     };
   }
 

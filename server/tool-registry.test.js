@@ -36,6 +36,11 @@ test('工具注册表：合并内置、执行器、MCP 与技能，并给出统�
   assert.equal(summary.enabled, 9);
   assert.equal(summary.bySource.mcp, 2);
   assert.ok(summary.byRisk.high >= 2, '终端与窗口属于高风险');
+  assert.equal(summary.byTrust.local, 7);
+  assert.equal(summary.byTrust['third-party'], 2);
+  assert.equal(tools.find(tool => tool.id === 'mcp:files:read_file').trust, 'third-party');
+  assert.equal(tools.find(tool => tool.id === 'builtin:terminal').approvalRequired, true);
+  assert.equal(tools.find(tool => tool.id === 'builtin:browser').approvalRequired, false);
   assert.equal(new Set(tools.map(tool => tool.id)).size, tools.length, 'id 不重复');
 });
 

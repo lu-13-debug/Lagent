@@ -92,7 +92,7 @@ export function createCloudApp(options = {}) {
       if (!candidates.length) throw authError('服务工作空间已满，请稍后再试', 503);
       evict(candidates[0]);
     }
-    const child = createApp({ dataDir: path.join(dataDir, 'users', userId), userId, workEnabled:enableWork, credentialMasterKey: options.credentialMasterKey, analysisTool: options.analysisTool, pdfBuilder: options.pdfBuilder, serveStatic: false, cloud: true, networkGuard: false, maxDatasets: 20, maxConcurrentTasks: 2, maxAsyncRequests: options.maxWorkspaceRequests || 8, fetchImpl: options.fetchImpl, modelTimeoutMs: options.modelTimeoutMs,
+    const child = createApp({ dataDir: path.join(dataDir, 'users', userId), userId, workEnabled:enableWork, credentialMasterKey: options.credentialMasterKey, analysisTool: options.analysisTool, pdfBuilder: options.pdfBuilder, serveStatic: false, cloud: true, networkGuard: false, maxDatasets: 20, maxConcurrentTasks: 2, maxAsyncRequests: options.maxWorkspaceRequests || 8, asyncOverloadStatus: 429, fetchImpl: options.fetchImpl, modelTimeoutMs: options.modelTimeoutMs,
       maxTaskEventConnections: options.maxTaskEventConnections, taskHeartbeatMs: options.taskHeartbeatMs,
       maxReportExplorations: options.maxReportExplorations, reportExploreWorkerFactory: options.reportExploreWorkerFactory, reportExploreTimeoutMs: options.reportExploreTimeoutMs,
       isSessionValid: req => Boolean(accounts.session(cookieToken(req))),

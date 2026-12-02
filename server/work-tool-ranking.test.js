@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rankTools, scoreTool, tokenizeToolText } from './work/tool-ranking.js';
+import { rankTools, scoreTool, tokenizeToolText, categoryOf } from './work/tool-ranking.js';
 
 const tool = (name, description = '') => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties: {} } } });
 const names = rows => rows.map(row => row.function.name);
@@ -25,6 +25,25 @@ test('工具 top-k：已经用过的工具即使不含任务词也会保留', ()
   const picked = names(rankTools(tools, '和工具无关的任务', { k: 5, keep: ['tool_39'] }));
   assert.equal(picked.length, 5);
   assert.ok(picked.includes('tool_39'));
+});
+
+test('工具 top-k：工具很多时按 MCP 服务器做两级路由', () => {
+  const tools = [
+    tool('read_file', '读取文件'),
+    ...Array.from({ length: 20 }, (_, index) => tool(`mcp__weather__w${index}`, `天气查询 ${index}`)),
+    ...Array.from({ length: 20 }, (_, index) => tool(`mcp__chat__c${index}`, `聊天 ${index}`)),
+    ...Array.from({ length: 20 }, (_, index) => tool(`mcp__db__d${index}`, `数据库 ${index}`)),
+    tool('mcp__db__migrate', '数据库迁移执行器'),
+    tool('mcp__db__rollback', '数据库迁移失败后的回滚')
+  ];
+  assert.equal(categoryOf(tools[0]), 'core');
+  assert.equal(categoryOf(tools[1]), 'mcp:weather');
+  const picked = names(rankTools(tools, '数据库迁移失败，需要回滚', { k: 16, route: true }));
+  assert.equal(picked.length, 16);
+  assert.ok(picked.includes('read_file'), 'core 工具始终保留');
+  assert.ok(picked.includes('mcp__db__migrate'));
+  assert.ok(picked.includes('mcp__db__rollback'));
+  assert.ok(!picked.includes('mcp__weather__w0'), '不相关服务器被排除');
 });
 
 test('工具 top-k：工具不足 k 个时保持原顺序，中文描述可命中', () => {

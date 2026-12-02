@@ -64,7 +64,7 @@ export function CredentialManager({ credentials, profiles, writable, vaultReason
   }
 
   return <section className="hub-section" aria-label="凭据库">
-    <div className="hub-section-heading"><div><h3>凭据库</h3><p>同一供应商可保存多组凭据，供不同模型配置使用。{credentials.length > 0 && `已保存 ${credentials.length} 条凭据 · ${new Set(credentials.map(item => item.provider)).size} 个供应商，每条独立加密。`}</p></div><button type="button" className="button secondary" disabled={!writable || !!busy} onClick={() => edit()}><Plus size={15} />新增凭据</button></div>
+    <div className="hub-section-heading"><div><h3>凭据库</h3>{credentials.length > 0 && <p>已保存 {credentials.length} 条凭据 · {new Set(credentials.map(item => item.provider)).size} 个供应商，每条独立加密。</p>}</div><button type="button" className="button secondary" disabled={!writable || !!busy} onClick={() => edit()}><Plus size={15} />新增凭据</button></div>
     {!writable && <p className="hub-notice" role="status">{vaultReason || '服务端未启用加密凭据库，请联系管理员配置部署主密钥。'} 可继续使用下方旧会话设置。</p>}
     {editor && <form className="hub-editor" onSubmit={event => { event.preventDefault(); void save(); }}>
       <div className="hub-editor-heading"><h4>{saved ? '编辑凭据' : '新增凭据'}</h4><button type="button" className="hub-icon-button" disabled={!!busy} aria-label="取消编辑凭据" onClick={() => { setEditor(false); setDraft({ ...emptyCredential }); setSaved(undefined); }}><X size={17} /></button></div>

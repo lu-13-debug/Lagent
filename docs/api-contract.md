@@ -1,6 +1,6 @@
 # 前后端接口约定
 
-所有时间 ISO 字符串；JSON 错误 {error:string}。服务器端口 3001，开发 Vite 将 /api 代理到它。
+所有时间 ISO 字符串；JSON 错误 `{error:string, code?:string, retryable:boolean, details?:object}`。`retryable` 由服务端明确给出，调用方据此决定重试、换路还是交人；429/503 会带 `Retry-After`。服务器端口 3001，开发 Vite 将 /api 代理到它。
 
 报告可选字段 `facts` 为仅含聚合信息的结构化事实列表；AI 发现可附带可选的 `kind`、`evidenceRefs` 和 `unverified`。旧报告没有这些字段时维持原有展示。引用只验证 ID 存在，不能证明模型论述在语义上正确；无有效引用的发现标为未经核实。`factContext.incomplete` 的行数按归一化后的记录统计，时区标记表示无时区输入采用项目时区，并不证明数据源实际时区。
 
@@ -27,6 +27,8 @@ PUT /api/settings {provider,baseUrl,model,apiKey?:string,clearKey?:boolean} -> {
 POST /api/settings/test -> {ok:true,message:string} 或错误。
 POST /api/settings/models {baseUrl:string,apiKey?:string} -> {baseUrl:string,models:[{id:string,name:string}],partial:boolean}
 GET /api/health -> {ok:true}
+GET /api/metrics -> {ok:true,uptimeMs,requests,errors,byStatus,latencyMs:{p50,p95,p99,samples},work:{busyTasks,effects}}（只读，不含用户标识）
+POST /api/work/command 与 POST /api/work/plans 接受 `Idempotency-Key` 请求头（最长 120 字），同键同请求返回同一工单/计划；重放响应带 `Idempotent-Replayed: true`，同键不同请求返回 409 `IDEMPOTENCY_CONFLICT`。
 GET /api/runtime -> {mode:'local'|'cloud',authRequired:boolean,serviceName:string,version:string,modelHosts?:string[],capabilities?:{taskEvents?:boolean,taskRecovery?:boolean,taskSkip?:boolean,taskSummaries?:boolean,idempotentTasks?:boolean,walletVersion?:boolean,reportExplore?:boolean,reportMetadata?:boolean,reportContinuation?:boolean}}
 
 Project {id,name,domain,description}
@@ -273,7 +275,7 @@ WorkBuddy 没有对外 CLI，`workbuddy` 执行器改用 Chromium 调试协议�
 编排器把一句话目标变成一条可追踪的执行链：分析 → 拆解 → 等批准 → 逐步分发 → 验证（不过则返工，最多 2 轮）→ 汇总。设计说明见 [orchestrator.md](orchestrator.md)。
 
 - `GET /api/work/orchestrator` → `{enabled}`。默认开启；`LAGENT_ORCHESTRATOR=legacy` 时 `enabled:false`，下面四个写入接口返回 503。
-- `GET /api/work/runs?limit=20` → `{runs:[Run]}`；`GET /api/work/runs?include=plans` 额外把多步计划投影成同样的 Run（`kind:'plan'`，`templateLabel:'多步计划'`，步骤状态映射为 `pending/running/done/failed/skipped`），并按 `updatedAt` 合并排序。`GET /api/work/runs/:id` 先按计划 id 查找，再回退到编排 run；编排器关闭（`LAGENT_ORCHESTRATOR=legacy`）时 `include=plans` 仍返回计划。
+- `GET /api/work/runs?limit=20` → `{runs:[Run]}`；`GET /api/work/runs?include=plans` 额外把多步计划投影成同样的 Run（`kind:'plan'`，`templateLabel:'多步计划'`，步骤状态映射为 `pending/running/done/failed/skipped`），并按 `updatedAt` 合并排序。`GET /api/work/runs/:id` 先按计划 id 查找，再回退到编排 run，并附 `usage:{calls,tokens,cost}`（同一 Run 下各步骤工单的用量汇总，没有用量时为 0）；编排器关闭（`LAGENT_ORCHESTRATOR=legacy`）时 `include=plans` 仍返回计划。
 - `POST /api/work/runs {goal,projectId?,chatId?,templateId?}` → `201 {run}`。goal 1–300 字；带 `projectId` 时在该目录里干活，每个执行器一条子对话（`parentChatId` 指向 `chatId`）。`templateId` 可选（`code-change|data-analysis|research|ops`）：给了就按它拆、不再按关键词猜，给了不存在的模板返回 400。
 - `POST /api/work/runs/:id/approve {decision:'approve'|'reject'}` → `{run}`。批准的是一次运行的全部步骤，逐步执行不再问；执行器内部的越权访问、递归删除、白名单外命令仍各自弹窗。
 - `POST /api/work/runs/:id/cancel` → `{run}`。已派出去的工单不回收，只是不再往下推。
@@ -305,7 +307,7 @@ outbox 默认关闭；`LAGENT_WORK_OUTBOX=1` 时启用，工单启动先入队�
 - `GET /api/work/usage?projectId=&executorId=&from=&to=&days=30|all` → `{range,totals,byRole,coordination,execution,budget,byExecutor,byDay,byTicket}`。每行包含 `{calls,tokensIn,tokensOut,totalTokens,durationMs,costEstimate,role}`；`role` 为 `execution|coordination`，`coordination.share` 是协调 token 占比。`costEstimate` 只在执行器/供应商返回金额时非零，不是账单。`budget` 含 `maxTokensPerTicket`、`warningRatio:0.8` 与 `warnings:[{ticketId,used,ratio}]`；`byTicket` 行在配置预算后附带 `ratio/warning`。
 - Token 硬闸：`policy.budgets.maxTokensPerTicket` 按工单累计，执行前检查，超限返回 failed 并在摘要写明「Token 预算已用尽（已用 X / 上限 Y）」；`maxCallsPerTicket` 与 `maxRuntimeMs` 保持原行为。
 - SSE `/api/work/events` 支持标准 `Last-Event-ID` 请求头：断线重连时按事件 `createdAt` 补发其后的 `work-event`（最多 200 条），事件体包含 `{type,ticketId,payload,createdAt}`。
-- SSE v2（`LAGENT_RUN_EVENTS=1` 且 `LAGENT_SSE_V2≠0`）：帧带 `id: <seq>`，支持 `?after_seq=<seq>`；优先按 `seq` 从 `run-event` 补发（桌面 500 条、手机 200 条）。事件体在旧字段基础上增加 `seq/threadId/eventType`，`type` 保持 `ticket|activity|report|...` 以兼容旧客户端。游标早于保留窗口、缺口超过上限或游标超前时，先发 `event: reset`（`{reason,oldestSeq,latestSeq}`），客户端应重拉投影而不是拼接。手机用 `GET /api/mobile/events?after_seq=` 续传，只返回该 owner 可见的事件。
+- SSE v2（默认开启；`LAGENT_RUN_EVENTS=0` 退回旧 SSE，`LAGENT_SSE_V2=0` 只写日志）：帧带 `id: <seq>`，支持 `?after_seq=<seq>`；优先按 `seq` 从 `run-event` 补发（桌面 500 条、手机 200 条）。事件体在旧字段基础上增加 `seq/threadId/eventType`，`type` 保持 `ticket|activity|report|...` 以兼容旧客户端。游标早于保留窗口、缺口超过上限或游标超前时，先发 `event: reset`（`{reason,oldestSeq,latestSeq}`），客户端应重拉投影而不是拼接。手机用 `GET /api/mobile/events?after_seq=` 续传，只返回该 owner 可见的事件。
 
 ### 审批中心（P0.2，`LAGENT_APPROVALS=1`）
 
@@ -319,7 +321,7 @@ outbox 默认关闭；`LAGENT_WORK_OUTBOX=1` 时启用，工单启动先入队�
 - 兼容入口：`/api/work/runs/:id/approve`、`/api/work/tickets/:id/permissions/:requestId`、`/api/work/tickets/:id/actions` 保留，内部转调审批服务；旧响应形状不变，额外带 `approval` 时可选读取。
 - 手机：`GET /api/mobile/approvals` 与 `POST /api/mobile/approvals/:id/decision`，字段与桌面一致但剥离 `input/scope/requestId`；bootstrap 的 `approvals` 同样脱敏。
 
-### thread 投影（P0.3，`LAGENT_THREAD_API=1`）
+### thread 投影（P0.3，默认开启；`LAGENT_THREAD_API=0` 关闭）
 
 只读聚合，不新建表；按请求拼装 conversation / work-ticket / work-run / approval / run-event / work-report / work-usage，带 1 秒内存缓存。
 
@@ -415,7 +417,7 @@ ProjectWorkspace `{id,name,path,gitBranch,createdAt,updatedAt,chatCount,chats:[P
 
 ## 多模型中心与 PDF
 
-`GET /api/model-hub` 返回当前账号的 credentials、profiles、workflow、skills、vault；凭据仅含脱敏尾号，不含明文或密文。`POST/PUT/DELETE /api/model-credentials[/:id]` 管理凭据；`POST /api/model-credentials/:id/models` 检测目录。`POST/PUT/DELETE /api/model-profiles[/:id]` 管理引用凭据的模型配置；`POST /api/model-profiles/:id/test` 触发可能收费的连接测试。**第一个模型配置会自动成为工作流默认模型**（`defaultProfileId`），删除默认配置时自动把剩下的第一个补回默认——否则「规划设置」留空、内置模型 Agent 会一直显示「未就绪」。
+`GET /api/model-hub` 返回当前账号的 credentials、profiles、workflow、skills、vault；凭据仅含脱敏尾号，不含明文或密文。`POST/PUT/DELETE /api/model-credentials[/:id]` 管理凭据；`POST /api/model-credentials/:id/models` 检测目录。模型目录刻意不做服务端缓存：它只在用户主动检测时调用，结果依赖当次凭据与供应商状态，缓存既可能返回已删 Key 的旧结果，也会让「刚改完凭据却还是旧列表」变成新的困惑来源；前端展示加以 `partial` 标记截断。`POST/PUT/DELETE /api/model-profiles[/:id]` 管理引用凭据的模型配置；`POST /api/model-profiles/:id/test` 触发可能收费的连接测试。**第一个模型配置会自动成为工作流默认模型**（`defaultProfileId`），删除默认配置时自动把剩下的第一个补回默认——否则「规划设置」留空、内置模型 Agent 会一直显示「未就绪」。
 
 `PUT /api/workflow-config` 保存 `{version:1,defaultProfileId,stages}`，阶段项为 `{profileId,skillId,effort,maxTokens,timeoutMs}`；defaultProfileId=null关闭新工作流。`POST/PUT/DELETE /api/workflow-skills[/:id]` 管理账号私人文本Skill。服务端验证阶段、模型能力、工具权限、预算和Skill版本，客户端不能覆盖能力表。
 

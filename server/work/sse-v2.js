@@ -16,8 +16,8 @@ export function parseEventCursor(req) {
   return null;
 }
 
-function frame(event) {
-  return `id: ${event.seq}\ndata: ${JSON.stringify(wireEvent(event))}\n\n`;
+function frame(event, { id = true } = {}) {
+  return `${id ? `id: ${event.seq}\n` : ''}data: ${JSON.stringify(wireEvent(event))}\n\n`;
 }
 
 function resetFrame(reset) {
@@ -45,7 +45,7 @@ export function createRunEventStream({
   const subscribers = new Set();
   const visible = event => !ownerId || !event?.ownerId || event.ownerId === ownerId;
 
-  function send(client, event) {
+  function send(client, event, live = false) {
     if (!visible(event)) { client.lastSeq = Math.max(client.lastSeq, event.seq || 0); return; }
     if (!Number.isSafeInteger(event?.seq)) {
       // 实时观察帧等没有 seq 的事件：只直播，不参与补发。
@@ -53,7 +53,15 @@ export function createRunEventStream({
       catch { drop(client); }
       return;
     }
-    if (event.seq <= client.lastSeq) return;
+    if (event.seq <= client.lastSeq) {
+      // 事务里的派生事件（如 attention）可能比同批 assignment/report 更早发布，seq 会短暂乱序。
+      // 直播时仍然送达，但不写 id，避免浏览器把 Last-Event-ID 回退到更小的游标；补发与缓冲仍按 seq 去重。
+      if (live) {
+        try { client.res.write(frame(event, { id: false })); }
+        catch { drop(client); }
+      }
+      return;
+    }
     if (!client.ready) { client.buffer.push(event); return; }
     try {
       client.res.write(frame(event));
@@ -77,7 +85,7 @@ export function createRunEventStream({
 
   return {
     publish(event) {
-      for (const client of [...clients]) send(client, event);
+      for (const client of [...clients]) send(client, event, true);
       for (const subscriber of [...subscribers]) {
         if (!visible(event)) continue;
         try { subscriber(event); } catch { subscribers.delete(subscriber); }

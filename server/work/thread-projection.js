@@ -81,9 +81,14 @@ function approvalSummary(approval, extra = {}) {
   };
 }
 
-function activityRows(event, base, rows) {
+// activity 事件是「当前活动列表」的快照，同一批步骤会随每次推进重复出现；
+// 用步骤签名去重，时间线只保留每一步第一次出现的位置。
+function activityRows(event, base, rows, seen) {
   const activity = Array.isArray(event.payload?.activity) ? event.payload.activity.slice(-40) : [];
-  for (const step of activity) {
+  for (const [index, step] of activity.entries()) {
+    const key = `${event.ticketId || ''}|${step.kind || ''}|${step.at || ''}|${step.text || ''}|${step.detail || ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     const kind = step.kind === 'thought' ? 'thinking'
       : step.kind === 'tool' ? 'tool'
       : step.kind === 'permission' ? 'approval'
@@ -91,7 +96,7 @@ function activityRows(event, base, rows) {
       : 'text';
     rows.push({
       ...base,
-      id: `${event.id}:${rows.length}`,
+      id: `${event.id}:${index}`,
       kind,
       title: text(step.text, 300) || '',
       text: text(step.detail, 600) || '',
@@ -104,6 +109,7 @@ function activityRows(event, base, rows) {
 // 把 run-event 映射成时间线行；旧 work-event 也走同一套映射，保证开关切换时形状一致。
 function timelineRows(events) {
   const rows = [];
+  const seen = new Set();
   for (const event of events) {
     const payload = event.payload && typeof event.payload === 'object' ? event.payload : {};
     const base = {
@@ -113,7 +119,13 @@ function timelineRows(events) {
       ...(Number.isSafeInteger(event.seq) ? { seq: event.seq } : {}),
       eventType: event.type
     };
-    if (event.type === 'activity') { activityRows({ ...event, payload }, base, rows); continue; }
+    if (event.type === 'activity') { activityRows({ ...event, payload }, base, rows, seen); continue; }
+    // assignment / delete 是内部调度与清理流水，不放进用户时间线。
+    if (event.type === 'assignment' || event.type === 'run.assignment' || event.type === 'delete') continue;
+    if (event.type === 'thread.created' || event.type === 'run-chat') {
+      rows.push({ ...base, id: event.id, kind: 'text', title: '会话开始', text: '' });
+      continue;
+    }
     if (event.type === 'approval' || event.type === 'approval.requested' || event.type === 'approval.resolved') {
       rows.push({
         ...base,
@@ -170,14 +182,15 @@ export function createThreadProjection({
   const cache = new Map();
   const tickets = () => store.list('work-ticket');
   const runs = () => store.list('work-run');
-  const conversations = () => store.list('conversation');
-  const chats = () => store.list('project-chat');
+  // 会话与项目对话由 workStore 写入，实体名带 work- 前缀。
+  const conversations = () => store.list('work-conversation');
+  const chats = () => store.list('work-project-chat');
   const approvalsRows = () => store.list('approval');
 
   function resolve(input) {
     const id = text(input, 120);
     if (!id) throw projectionError('thread id 无效', 400);
-    const conversation = store.get('conversation', id);
+    const conversation = store.get('work-conversation', id);
     if (conversation) return { threadId: conversation.id, conversation };
     const ticket = store.get('work-ticket', id);
     if (ticket) return { threadId: ticket.conversationId || ticket.id, ticket };
@@ -185,7 +198,7 @@ export function createThreadProjection({
     if (run) return { threadId: run.chatId || run.id, run };
     const approval = store.get('approval', id);
     if (approval?.threadId) return { threadId: approval.threadId, approval };
-    const chat = store.get('project-chat', id);
+    const chat = store.get('work-project-chat', id);
     if (chat) return { threadId: chat.conversationId || chat.id, chat };
     // 调用方也可能直接给 threadId（conversationId / chatId）。
     if (tickets().some(item => item.conversationId === id)) return { threadId: id };
@@ -265,7 +278,7 @@ export function createThreadProjection({
 
   function build(threadId, { afterSeq = 0, timelineLimit = 500 } = {}) {
     const { threadTickets, ticketIds, threadRuns, threadApprovals } = collect(threadId);
-    const conversation = store.get('conversation', threadId) || null;
+    const conversation = store.get('work-conversation', threadId) || null;
     const events = eventsOf(threadId, { afterSeq, limit: timelineLimit, ticketIds });
     const timeline = timelineRows(events);
     // 审批冒泡：子线程（交接出去的工单）里的待确认事项，在父线程也列一份，
@@ -362,9 +375,11 @@ export function createThreadProjection({
     for (const ticket of tickets()) ids.add(ticket.conversationId || ticket.id);
     for (const run of runs()) if (run.chatId) ids.add(run.chatId);
     for (const chat of chats()) if (chat.conversationId) ids.add(chat.conversationId);
-    return [...ids].slice(0, 500).map(id => {
-      const projection = get(id);
-      return {
+    // 会话可能已被删除、项目对话还没归到会话：解析失败的 id 跳过，不让一条脏引用拖垮整个列表。
+    return [...ids].slice(0, 500).flatMap(id => {
+      let projection;
+      try { projection = get(id); } catch { return []; }
+      return [{
         id: projection.id,
         title: projection.title,
         status: projection.status,
@@ -374,7 +389,7 @@ export function createThreadProjection({
         runCount: projection.runs.length,
         pendingApprovals: projection.inspector.pendingApprovals.length,
         cursor: projection.cursor
-      };
+      }];
     }).sort((left, right) => String(right.cursor.updatedAt || '').localeCompare(String(left.cursor.updatedAt || ''))).slice(0, cap);
   }
 

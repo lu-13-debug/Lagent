@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { BookOpen, Check, Download, Package, Plug, RefreshCw, Trash2, X } from 'lucide-react';
 import { api } from '../api';
 import type { WorkPluginMarketplace, WorkPlugins, WorkProject, WorkSkill, WorkSkillCatalogEntry, WorkSkillPreview, WorkSkillScope } from '../superagent';
+import { AsyncRegion } from './AsyncRegion';
 import { Spinner } from './ui';
 
 type Notify = (message: string, error?: boolean) => void;
@@ -31,24 +32,54 @@ export function SkillsPanel({ projects, notify }: { projects: WorkProject[]; not
   const [catalog, setCatalog] = useState<WorkSkillCatalogEntry[]>([]);
   const [plugins, setPlugins] = useState<WorkPlugins | null>(null);
   const [busy, setBusy] = useState('');
+  const [skillsLoading, setSkillsLoading] = useState(true);
+  const [skillsError, setSkillsError] = useState('');
+  const [pluginsLoading, setPluginsLoading] = useState(true);
+  const [pluginsError, setPluginsError] = useState('');
 
   const loadSkills = async () => {
-    const result = await attempt(notify, () => api.workSkills());
-    if (result) { setSkills(result.skills); setCatalog(result.catalog); }
+    setSkillsLoading(true);
+    setSkillsError('');
+    try {
+      const result = await api.workSkills();
+      setSkills(result.skills);
+      setCatalog(result.catalog);
+    } catch (cause) {
+      const message = (cause as Error).message || '读取技能失败';
+      setSkillsError(message);
+      notify(message, true);
+    } finally {
+      setSkillsLoading(false);
+    }
   };
   const loadPlugins = async (refresh = false) => {
-    const result = await attempt(notify, () => api.workPlugins(refresh));
-    if (result) setPlugins(result);
+    setPluginsLoading(true);
+    setPluginsError('');
+    try {
+      setPlugins(await api.workPlugins(refresh));
+    } catch (cause) {
+      const message = (cause as Error).message || '读取插件市场失败';
+      setPluginsError(message);
+      notify(message, true);
+    } finally {
+      setPluginsLoading(false);
+    }
   };
   useEffect(() => { void loadSkills(); void loadPlugins(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
 
   return <section className="sa-page">
-    <header className="sa-page-head"><div><p className="sa-eyebrow">能力扩展</p><h1>技能与插件</h1><p>把可复用的做法装进项目，让内置 Agent 和 CLI 在真实工作里直接用上。</p></div></header>
+    <header className="sa-page-head"><div><p className="sa-eyebrow">能力扩展</p><h1>技能与插件</h1><p>安装后供内置 Agent 与 CLI 直接使用。</p></div></header>
     <div className="sa-ops-tabs" role="tablist">{TABS.map(item => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={tab === item.id ? 'is-on' : ''} onClick={() => setTab(item.id)}><item.icon size={14} />{item.label}</button>)}</div>
-    {tab === 'installed' && <InstalledSkills skills={skills} notify={notify} busy={busy} setBusy={setBusy} reload={loadSkills} />}
+    {tab === 'installed' && <AsyncRegion loading={skillsLoading} error={skillsError} empty={!skills.length} loadingText="正在读取已安装技能…" emptyText="还没有安装技能。去「发现」里选一个，或贴一个 GitHub 仓库地址。" onRetry={() => void loadSkills()}>
+      <InstalledSkills skills={skills} notify={notify} busy={busy} setBusy={setBusy} reload={loadSkills} />
+    </AsyncRegion>}
     {tab === 'discover' && <DiscoverSkills skills={skills} catalog={catalog} projects={projects} notify={notify} reload={loadSkills} />}
-    {tab === 'plugins' && <PluginMarket plugins={plugins} notify={notify} busy={busy} setBusy={setBusy} reload={loadPlugins} />}
-    {tab === 'sources' && <SourcesPanel plugins={plugins} notify={notify} reload={loadPlugins} />}
+    {tab === 'plugins' && <AsyncRegion loading={pluginsLoading} error={pluginsError} loadingText="正在读取插件市场…" onRetry={() => void loadPlugins()}>
+      <PluginMarket plugins={plugins} notify={notify} busy={busy} setBusy={setBusy} reload={loadPlugins} />
+    </AsyncRegion>}
+    {tab === 'sources' && <AsyncRegion loading={pluginsLoading} error={pluginsError} loadingText="正在读取插件来源…" onRetry={() => void loadPlugins()}>
+      <SourcesPanel plugins={plugins} notify={notify} reload={loadPlugins} />
+    </AsyncRegion>}
   </section>;
 }
 
@@ -106,7 +137,6 @@ function DiscoverSkills({ skills, catalog, projects, notify, reload }: { skills:
   if (preview) return <div className="sa-ops-section">
     <div className="sa-section-head"><h3>{preview.name || '选择技能'}</h3><button type="button" className="sa-link" onClick={() => { setPreview(null); setError(''); }}><X size={12} />关闭</button></div>
     {preview.candidates?.length ? <>
-      <p className="sa-inline-note">这个仓库里有多个技能，选一个安装：</p>
       <div className="sa-ops-actions">{preview.candidates.map(path => <button key={path} type="button" className="sa-button" onClick={() => void startPreview({ repo: preview.repo, path, ref: preview.ref })}>{path}</button>)}</div>
     </> : <>
       <dl className="sa-ops-facts">
@@ -151,7 +181,7 @@ function PluginMarket({ plugins, notify, busy, setBusy, reload }: { plugins: Wor
   const [query, setQuery] = useState('');
   const [details, setDetails] = useState('');
   if (!plugins) return <p className="sa-empty">正在读取插件市场…</p>;
-  if (!plugins.available) return <div className="sa-ops-section"><p className="sa-empty">{plugins.reason || '本机没有可用的 Claude Code CLI。'}</p><p className="sa-inline-note">安装并登录 Claude Code 后，这里会显示官方插件市场。</p></div>;
+  if (!plugins.available) return <div className="sa-ops-section"><p className="sa-empty">{plugins.reason || '本机没有可用的 Claude Code CLI。'}</p><p className="sa-inline-note">安装并登录 Claude Code 后可浏览官方市场。</p></div>;
   const installedNames = new Set(plugins.installed.map(plugin => pluginId(plugin)));
   const installPlugin = async (id: string, name: string, marketplace: string) => {
     setBusy(id);

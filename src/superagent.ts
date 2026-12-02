@@ -379,11 +379,13 @@ export interface WorkMarketCatalog { listings: WorkAgentBundle[]; remote: WorkMa
 export interface WorkToolEntry {
   id: string; name: string; source: 'builtin' | 'executor' | 'mcp' | 'skill' | string;
   risk: 'low' | 'medium' | 'high'; description: string; enabled: boolean;
+  trust?: 'local' | 'third-party' | string; approvalRequired?: boolean;
   available?: boolean; detail?: Record<string, unknown>;
 }
 export interface WorkToolSummary {
   total: number; enabled: number;
   bySource: Record<string, number>; byRisk: Record<string, number>;
+  byTrust?: Record<string, number>;
 }
 /** 工作流：可重复执行的多步计划模板。 */
 export interface WorkWorkflowStep { executorId: string; text: string; dependsOn?: number[]; }
@@ -519,6 +521,8 @@ export interface WorkRun {
   board: WorkRunBoardEntry[];
   digest: string;
   error: string | null;
+  /** 运行级共享用量：同一步骤的工单汇总，详情接口返回。 */
+  usage?: { calls: number; tokens: number; cost: number };
 }
 // 会话：用户可见的唯一对话容器。每个被选中的 Agent 只是会话里的一次 run。
 export interface WorkConversationRun { ticketId: string; agentId: string; role: 'answer' | 'synthesis' | 'step' | 'coordination' | 'verify' | string }

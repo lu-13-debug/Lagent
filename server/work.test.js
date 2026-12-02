@@ -236,6 +236,66 @@ test('Work SSE 支持 Last-Event-ID 断线重放', () => {
   store.close();
 });
 
+test('创建接口支持 Idempotency-Key 重放与冲突', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'lagent-idem-'));
+  const app = createApp({ dataDir: join(dir, 'data'), workEnabled: true });
+  t.after(() => { app.locals.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+  const invoke = (body, key) => {
+    let output; const headers = {};
+    const req = { body, get: name => String(name).toLowerCase() === 'idempotency-key' ? key : '' };
+    const res = { status() { return this; }, json(value) { output = value; return this; }, set(name, value) { headers[String(name).toLowerCase()] = value; return this; } };
+    route(app, '/api/work/command')(req, res);
+    return { output, headers };
+  };
+  const invokePlan = (body, key) => {
+    let output; const headers = {};
+    const req = { body, get: name => String(name).toLowerCase() === 'idempotency-key' ? key : '' };
+    const res = { status() { return this; }, json(value) { output = value; return this; }, set(name, value) { headers[String(name).toLowerCase()] = value; return this; } };
+    route(app, '/api/work/plans')(req, res);
+    return { output, headers };
+  };
+  const base = { text: '核对当前目录', executorInput: { program: 'pwd', args: [] } };
+  const first = invoke(base, 'header-once');
+  const second = invoke({ ...base }, 'header-once');
+  assert.equal(first.output.ticket.id, second.output.ticket.id, '同键同请求应复用同一工单');
+  assert.equal(first.headers['idempotent-replayed'], undefined, '首次创建不带重放标记');
+  assert.equal(second.headers['idempotent-replayed'], 'true', '同键重放要标明');
+  assert.throws(() => invoke({ ...base, text: '不同指令' }, 'header-once'), error => error.status === 409);
+  assert.throws(() => invoke(base, 'x'.repeat(121)), error => error.status === 400);
+
+  const planBody = { goal: '幂等计划', autoRun: false, steps: [
+    { executorId: 'terminal', text: '第一步', executorInput: { program: 'pwd', args: [] } },
+    { executorId: 'terminal', text: '第二步', executorInput: { program: 'pwd', args: [] }, dependsOn: [0] }
+  ] };
+  const planFirst = invokePlan(planBody, 'plan-header');
+  const planSecond = invokePlan(planBody, 'plan-header');
+  assert.equal(planFirst.output.plan.id, planSecond.output.plan.id);
+  assert.equal(planFirst.headers['idempotent-replayed'], undefined);
+  assert.equal(planSecond.headers['idempotent-replayed'], 'true');
+});
+
+test('运行详情汇总各步骤工单的共享用量', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'lagent-work-run-usage-'));
+  const app = createApp({ dataDir: dir, cloud: true, workEnabled: true, serveStatic: false });
+  t.after(() => { app.locals.close(); rmSync(dir, { recursive: true, force: true }); });
+  const plan = call(app, '/api/work/plans', {
+    body: { goal: '用量汇总', autoRun: false, steps: [
+      { executorId: 'terminal', text: '第一步', executorInput: { program: 'pwd', args: [] } },
+      { executorId: 'terminal', text: '第二步', executorInput: { program: 'pwd', args: [] }, dependsOn: [0] }
+    ] }
+  }).plan;
+  app.locals.store.put('work-usage', { id: 'u1', ticketId: plan.steps[0].ticketId, calls: 2, totalTokens: 300, costEstimate: 0.01 });
+  app.locals.store.put('work-usage', { id: 'u2', ticketId: plan.steps[1].ticketId, calls: 1, totalTokens: 120, costEstimate: 0.02 });
+  const getRun = async id => {
+    let output;
+    const res = { status() { return this; }, json(value) { output = value; return this; }, set() { return this; } };
+    await route(app, '/api/work/runs/:id')({ params: { id } }, res);
+    return output;
+  };
+  const run = (await getRun(plan.id)).run;
+  assert.deepEqual(run.usage, { calls: 3, tokens: 420, cost: 0.03 });
+});
+
 test('Work默认关闭，开启后契约路由与 SSE 可用', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'lagent-work-app-'));
   const app = createApp({ dataDir: join(dir, 'enabled'), workEnabled: true });

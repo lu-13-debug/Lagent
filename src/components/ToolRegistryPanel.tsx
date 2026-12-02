@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { api } from '../api';
 import type { WorkToolEntry, WorkToolSummary } from '../superagent';
+import { AsyncRegion } from './AsyncRegion';
 
 type Notify = (message: string, error?: boolean) => void;
 
@@ -19,15 +20,19 @@ export function ToolRegistryPanel({ notify }: { notify: Notify }) {
   const [source, setSource] = useState('');
   const [busy, setBusy] = useState('');
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   const load = async (nextSource = source) => {
     setLoading(true);
+    setError('');
     try {
       const result = await api.workToolsRegistry({ source: nextSource || undefined });
       setTools(result.tools);
       setSummary(result.summary);
     } catch (cause) {
-      notify((cause as Error).message || '读取工具清单失败', true);
+      const message = (cause as Error).message || '读取工具清单失败';
+      setError(message);
+      notify(message, true);
     } finally {
       setLoading(false);
     }
@@ -63,33 +68,40 @@ export function ToolRegistryPanel({ notify }: { notify: Notify }) {
       <h2>工具注册表</h2>
       <span className="sa-tag">{summary ? `${summary.enabled}/${summary.total} 启用` : '载入中'}</span>
     </div>
-    <p>执行器、MCP 工具、技能与内置工具的统一清单。这里只记录启停和风险级别，不修改执行器本身的实现；停用后模型不会再看到它。</p>
     <div className="sa-ops-tabs" role="tablist">
       <button type="button" role="tab" aria-selected={!source} className={!source ? 'is-on' : ''} onClick={() => setSource('')}>全部</button>
       {Object.entries(SOURCE_LABELS).map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={source === id} className={source === id ? 'is-on' : ''} onClick={() => setSource(id)}>{label}</button>)}
       <button type="button" className="sa-link" disabled={loading} onClick={() => void load()}><RefreshCw size={13} className={loading ? 'sa-spin' : ''} />刷新</button>
     </div>
-    {summary && <p className="sa-inline-note">{`低风险 ${summary.byRisk.low || 0} · 中风险 ${summary.byRisk.medium || 0} · 高风险 ${summary.byRisk.high || 0}`}</p>}
-    {groups.map(group => <section key={group.id} className="sa-tool-group">
-      <h3>{SOURCE_LABELS[group.id] || group.id}<span>{group.rows.length}</span></h3>
-      <div className="sa-ops-list">{group.rows.map(tool => <div className="sa-ops-row" key={tool.id}>
-        <div>
-          <strong>{tool.name}{tool.available === false ? <span className="sa-tag">不可用</span> : null}</strong>
-          <span>{tool.description || tool.id} · {RISK_LABELS[tool.risk]}</span>
-        </div>
-        <div className="sa-ops-row-actions">
-          <select aria-label={`${tool.name}风险级别`} value={tool.risk} disabled={busy === tool.id} onChange={event => void update(tool, { risk: event.target.value as WorkToolEntry['risk'] })}>
-            <option value="low">低风险</option>
-            <option value="medium">中风险</option>
-            <option value="high">高风险</option>
-          </select>
-          <button type="button" className={tool.enabled ? 'sa-link' : 'sa-button sa-primary'} disabled={busy === tool.id} onClick={() => void update(tool, { enabled: !tool.enabled })}>
-            {busy === tool.id ? '保存中…' : tool.enabled ? '停用' : '启用'}
-          </button>
-          <button type="button" className="sa-link" disabled={busy === tool.id} onClick={() => void reset(tool)}>恢复默认</button>
-        </div>
-      </div>)}</div>
-    </section>)}
-    {!groups.length && <p className="sa-empty">{loading ? '正在读取工具清单…' : '这个分类下还没有工具。'}</p>}
+    {summary && <p className="sa-inline-note">{`低风险 ${summary.byRisk.low || 0} · 中风险 ${summary.byRisk.medium || 0} · 高风险 ${summary.byRisk.high || 0}${summary.byTrust?.['third-party'] ? ` · 第三方 ${summary.byTrust['third-party']}` : ''}`}</p>}
+    <AsyncRegion
+      loading={loading}
+      error={error}
+      empty={!groups.length}
+      loadingText="正在读取工具清单…"
+      emptyText="这个分类下还没有工具。"
+      onRetry={() => void load()}
+    >
+      {groups.map(group => <section key={group.id} className="sa-tool-group">
+        <h3>{SOURCE_LABELS[group.id] || group.id}<span>{group.rows.length}</span></h3>
+        <div className="sa-ops-list">{group.rows.map(tool => <div className="sa-ops-row" key={tool.id}>
+          <div>
+            <strong>{tool.name}{tool.available === false ? <span className="sa-tag">不可用</span> : null}</strong>
+            <span>{tool.description || tool.id} · {RISK_LABELS[tool.risk]}{tool.approvalRequired ? ' · 调用前审批' : ''}{tool.trust === 'third-party' ? ' · 第三方来源' : ''}</span>
+          </div>
+          <div className="sa-ops-row-actions">
+            <select aria-label={`${tool.name}风险级别`} value={tool.risk} disabled={busy === tool.id} onChange={event => void update(tool, { risk: event.target.value as WorkToolEntry['risk'] })}>
+              <option value="low">低风险</option>
+              <option value="medium">中风险</option>
+              <option value="high">高风险</option>
+            </select>
+            <button type="button" className={tool.enabled ? 'sa-link' : 'sa-button sa-primary'} disabled={busy === tool.id} onClick={() => void update(tool, { enabled: !tool.enabled })}>
+              {busy === tool.id ? '保存中…' : tool.enabled ? '停用' : '启用'}
+            </button>
+            <button type="button" className="sa-link" disabled={busy === tool.id} onClick={() => void reset(tool)}>恢复默认</button>
+          </div>
+        </div>)}</div>
+      </section>)}
+    </AsyncRegion>
   </article>;
 }

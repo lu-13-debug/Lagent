@@ -15,6 +15,9 @@ const statusError = (message, status = 400) => Object.assign(workError(message, 
 // 一次项目任务常常要读十几个文件、写十几份交付物；20 步连「把手头的文件写完」都不够。
 // 上限放到 60，与 Claude Code 的默认回合数一致；真正的成本仍由 token 预算和总时长兜底。
 const MAX_STEPS = 60;
+// 同一工具 + 同一参数在状态未变化时最多执行一次；被拦截三次就停止任务。
+// 写操作会推进 stateVersion，所以「改完文件再读一遍」仍然允许。
+const MAX_DUPLICATE_TOOL_CALLS = 3;
 // MCP 工具超过这个数量时按任务做 top-k；基础工具始终全部保留。
 const MCP_TOOL_TOP_K = 16;
 // read_file 一次默认读 240 行、最多 800 行：模型不需要也不该整篇吞下大文件。
@@ -25,6 +28,16 @@ const HITS_LIMIT = 40;
 const ACTIVITY_LIMIT = 60;
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.lagent', 'data', '.venv', '__pycache__', 'coverage', '.spec-workflow', '.browser-smoke-profile', '.playwright-mcp']);
 const WRITE_TOOLS = new Set(['write_file', 'replace_in_file', 'move_path', 'delete_path']);
+// 这些工具成功后会改变工作区状态；重复读同一文件前若发生过它们，就不算重复调用。
+const STATE_CHANGING_TOOLS = new Set([...WRITE_TOOLS, 'run_command']);
+// 工具参数可能是对象；按键排序后再比较，避免同一组参数因为键顺序不同绕过重复检测。
+function stableArgs(value) {
+  if (Array.isArray(value)) return `[${value.map(stableArgs).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stableArgs(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
 const READ_COMMAND = /^(git\s+(status|diff|log|show|branch)\b[^|;&<>]*|node\s+--check\s+\S+)$/i;
 // 纯查看类命令：只列、只看，不写不改。
 const SAFE_READ = /^(?:Get-ChildItem|Get-Content|Get-Item|Get-Location|Get-ChildItem|Test-Path|Resolve-Path|dir|ls|type|cat)\b[^;|&<>$]*$/i;
@@ -752,18 +765,26 @@ const TOOL_LABELS = {
 
 // 原生工具调用的声明。声明了它，模型就不用把文件内容塞进手写 JSON 的字符串里，
 // 长文件也不会因为一个没转义的双引号整段作废（实测这是最常坏的一环）。
+// 描述写清「何时用、何时不要用、返回什么」；additionalProperties:false 阻止模型自创参数。
+const objectSchema = (properties, required = []) => ({
+  type: 'object',
+  properties,
+  required,
+  additionalProperties: false
+});
+
 export const TOOL_SCHEMAS = [
-  { type: 'function', function: { name: 'list_files', description: '列出目录里的文件与子目录', parameters: { type: 'object', properties: { path: { type: 'string', description: '相对工作目录的路径，省略表示根目录' } } } } },
-  { type: 'function', function: { name: 'read_file', description: '按行读取文本文件，返回带行号的正文（默认 240 行，最多 800 行）', parameters: { type: 'object', properties: { path: { type: 'string' }, offset: { type: 'number', description: '从第几行开始（1 起，按行不是按字符）' }, limit: { type: 'number', description: '最多读多少行' } }, required: ['path'] } } },
-  { type: 'function', function: { name: 'read_office', description: '读取 Word(.docx) 或 PowerPoint(.pptx) 的文字内容；读课程要求/作业文档用这个，不要用 PowerShell 解压 XML', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
-  { type: 'function', function: { name: 'search_code', description: '在项目里按正则搜索文本', parameters: { type: 'object', properties: { pattern: { type: 'string' }, path: { type: 'string' } }, required: ['pattern'] } } },
-  { type: 'function', function: { name: 'write_file', description: '写入文件；append=true 时追加到末尾，适合分多次写长文件', parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' }, append: { type: 'boolean' } }, required: ['path', 'content'] } } },
-  { type: 'function', function: { name: 'replace_in_file', description: '把文件里的一段原文替换成新内容', parameters: { type: 'object', properties: { path: { type: 'string' }, find: { type: 'string' }, replace: { type: 'string' }, all: { type: 'boolean', description: '有多处时是否全部替换' } }, required: ['path', 'find', 'replace'] } } },
-  { type: 'function', function: { name: 'move_path', description: '移动或重命名文件/目录', parameters: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] } } },
-  { type: 'function', function: { name: 'delete_path', description: '删除文件或目录；dryRun 只预览不删，删目录必须 recursive=true', parameters: { type: 'object', properties: { path: { type: 'string' }, recursive: { type: 'boolean' }, dryRun: { type: 'boolean' } }, required: ['path'] } } },
-  { type: 'function', function: { name: 'run_command', description: '执行命令。查看类命令（Get-ChildItem/dir/ls 等）直接跑；其它命令需要用户确认。要跑 PowerShell 脚本就传 shell="powershell"', parameters: { type: 'object', properties: { command: { type: 'string' }, shell: { type: 'string', enum: ['powershell'] } }, required: ['command'] } } },
-  { type: 'function', function: { name: 'project_changes', description: '查看项目最近谁改了什么：改动清单、涉及文件、当前未提交的改动。接手任务前先看它，别整篇重读文件', parameters: { type: 'object', properties: {} } } },
-  { type: 'function', function: { name: 'read_skill', description: '读取一个已启用技能的完整说明（SKILL.md 正文）。做相关任务前先读，不要凭空编造技能步骤', parameters: { type: 'object', properties: { name: { type: 'string', description: '技能名称' } }, required: ['name'] } } },
+  { type: 'function', function: { name: 'list_files', description: '列出目录里的文件与子目录，不读取文件内容。想看文件内容用 read_file；想按内容找位置用 search_code。', parameters: objectSchema({ path: { type: 'string', description: '相对工作目录的路径，省略表示根目录' } }) } },
+  { type: 'function', function: { name: 'read_file', description: '按行读取文本文件，返回带行号的正文（默认 240 行，最多 800 行）。只看片段用 offset/limit；Word/PPT 用 read_office；已知关键字找位置用 search_code，不要整篇重读。', parameters: objectSchema({ path: { type: 'string', description: '相对工作目录的文件路径' }, offset: { type: 'number', description: '从第几行开始（1 起，按行不是按字符）' }, limit: { type: 'number', description: '最多读多少行（1-800，默认 240）' } }, ['path']) } },
+  { type: 'function', function: { name: 'read_office', description: '读取 Word(.docx) 或 PowerPoint(.pptx) 的文字内容。读课程要求/作业文档用这个，不要用 PowerShell 解压 XML；旧版 .doc/.ppt 不支持，请先另存为新格式。', parameters: objectSchema({ path: { type: 'string', description: '相对工作目录的 .docx/.pptx 路径' } }, ['path']) } },
+  { type: 'function', function: { name: 'search_code', description: '在项目里按正则搜索文本，返回命中的文件与行。已知文件路径时用 read_file；不要用它整篇浏览文件。', parameters: objectSchema({ pattern: { type: 'string', description: '正则表达式；特殊字符要转义' }, path: { type: 'string', description: '限定搜索目录，省略表示整个工作目录' } }, ['pattern']) } },
+  { type: 'function', function: { name: 'write_file', description: '写入文件（覆盖原内容）；append=true 时追加到末尾，适合分多次写长文件。局部修改用 replace_in_file，避免整篇重写。', parameters: objectSchema({ path: { type: 'string', description: '相对工作目录的文件路径' }, content: { type: 'string', description: '要写入的完整文本' }, append: { type: 'boolean', description: 'true 时追加到文件末尾而不是覆盖' } }, ['path', 'content']) } },
+  { type: 'function', function: { name: 'replace_in_file', description: '把文件里的一段原文替换成新内容。find 必须能唯一匹配；有多处时先提供更长的 find，或显式 all=true。新建文件用 write_file。', parameters: objectSchema({ path: { type: 'string', description: '相对工作目录的文件路径' }, find: { type: 'string', description: '要替换的原文，尽量包含上下文以保证唯一' }, replace: { type: 'string', description: '替换后的新内容' }, all: { type: 'boolean', description: '有多处匹配时是否全部替换（默认 false，多处会报错）' } }, ['path', 'find', 'replace']) } },
+  { type: 'function', function: { name: 'move_path', description: '移动或重命名文件/目录。目标已存在会失败；复制内容请用 read_file + write_file，不要用本工具。', parameters: objectSchema({ from: { type: 'string', description: '源路径' }, to: { type: 'string', description: '目标路径' } }, ['from', 'to']) } },
+  { type: 'function', function: { name: 'delete_path', description: '删除文件或目录；dryRun 只预览不删，删目录必须 recursive=true。这是不可逆操作，确认路径后再调用。', parameters: objectSchema({ path: { type: 'string', description: '要删除的路径' }, recursive: { type: 'boolean', description: '删除目录时必须为 true' }, dryRun: { type: 'boolean', description: '只预览将删除什么，不实际删除' } }, ['path']) } },
+  { type: 'function', function: { name: 'run_command', description: '执行命令。查看类命令（Get-ChildItem/dir/ls 等）直接跑；其它命令需要用户确认。要跑 PowerShell 脚本就传 shell="powershell"。只读检查优先用专门工具，不要用命令代替 read_file。', parameters: objectSchema({ command: { type: 'string', description: '要执行的命令' }, shell: { type: 'string', enum: ['powershell'], description: '需要 PowerShell 语法时填写' } }, ['command']) } },
+  { type: 'function', function: { name: 'project_changes', description: '查看项目最近谁改了什么：改动清单、涉及文件、当前未提交的改动。接手任务前先看它，不要整篇重读文件。', parameters: objectSchema({}) } },
+  { type: 'function', function: { name: 'read_skill', description: '读取一个已启用技能的完整说明（SKILL.md 正文）。做相关任务前先读，不要凭空编造技能步骤；只需要技能列表时不要调用。', parameters: objectSchema({ name: { type: 'string', description: '技能名称' } }, ['name']) } },
 ];
 
 // 有些模型会把工具调用当文本吐出来（内部标记 + 一串 XML）。解析不出来就白丢一步，
@@ -1204,13 +1225,37 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
     return task.untrustedGuard ? task.untrustedGuard.wrap(brief, { source }) : wrapUntrusted(brief, { source });
   }
 
+  // 工具失败也返回结构化 JSON：模型需要知道错误码、是否可重试、以及下一步该做什么。
+  function toolErrorContent(name, error) {
+    const message = String(error?.message || '工具执行失败').slice(0, 1000);
+    const inferred = /超时|timeout/i.test(message) ? 'timeout'
+      : /不存在|没有找到|找不到/i.test(message) ? 'not_found'
+      : /拒绝|权限|无权|不允许/i.test(message) ? 'permission_denied'
+      : /已存在|重复|冲突/i.test(message) ? 'conflict'
+      : /超过|过大|太多|不能|必须|无效/i.test(message) ? 'invalid_argument'
+      : 'tool_failed';
+    const code = typeof error?.code === 'string' && error.code ? error.code : inferred;
+    return JSON.stringify({
+      ok: false,
+      tool: name,
+      code,
+      retryable: error?.retryable === true || code === 'timeout',
+      message,
+      ...(error?.details && typeof error.details === 'object' ? { details: error.details } : {})
+    });
+  }
+
+  function duplicateContent(name, message) {
+    return JSON.stringify({ ok: false, tool: name, code: 'duplicate_call', retryable: false, message });
+  }
+
   async function execute(task, input, runWorkspace) {
     const guard = pathGuard(runWorkspace, input.roots);
     // 每次执行重新采集外部内容指纹，避免上一次任务的污染延续到这一次。
     Object.defineProperty(task, 'untrustedGuard', { value: createUntrustedGuard(), enumerable: false, writable: true, configurable: true });
     // 工具多时只声明与当前任务最相关的一批；基础工具不受影响。
     const allMcpSchemas = !task.noTools && typeof task.mcpBridge?.schemas === 'function' ? task.mcpBridge.schemas() : [];
-    const mcpSchemas = rankTools(allMcpSchemas, `${task.goal || ''}\n${input.prompt || ''}`, { k: MCP_TOOL_TOP_K });
+    const mcpSchemas = rankTools(allMcpSchemas, `${task.goal || ''}\n${input.prompt || ''}`, { k: MCP_TOOL_TOP_K, route: allMcpSchemas.length > MCP_TOOL_TOP_K * 3 });
     if (allMcpSchemas.length > mcpSchemas.length) {
       pushActivity(task, { kind: 'note', text: `MCP 工具较多，已按任务选取 ${mcpSchemas.length}/${allMcpSchemas.length} 个` });
     }
@@ -1225,6 +1270,25 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
     // 输出被截断只值得重试一次：第二次还截断说明这个任务本身超出了模型的输出预算。
     let truncationRetried = false;
     const deadline = Date.now() + totalTimeoutMs;
+    // 同一工具 + 同一参数重复调用不消耗工具额度，但会被拦截；状态变化后重新允许。
+    const callCounts = new Map();
+    let stateVersion = 0;
+    let blockedDuplicates = 0;
+    let toolCallCount = 0;
+    const maxToolCalls = Math.max(Number(input.maxSteps) || MAX_STEPS, 1) * 2;
+    const keyOf = (name, args) => `${name}\u0000${stateVersion}\u0000${stableArgs(args ?? {})}`;
+    const guardCall = (name, args) => {
+      if (toolCallCount >= maxToolCalls) throw statusError(`工具调用次数超过上限（${maxToolCalls}），已停止任务`, 409);
+      const key = keyOf(name, args);
+      const seen = callCounts.get(key) || 0;
+      if (!seen) { callCounts.set(key, 1); toolCallCount += 1; return null; }
+      blockedDuplicates += 1;
+      const message = `相同工具与参数已经调用过（${name}），本次没有执行。请换参数、换工具，或直接给出 final。`;
+      pushActivity(task, { kind: 'error', text: `已拦截重复调用：${name}`, detail: message });
+      if (blockedDuplicates >= MAX_DUPLICATE_TOOL_CALLS) throw statusError('同一工具与参数重复调用过多，已停止任务', 409);
+      return message;
+    };
+    const noteStateChange = name => { if (STATE_CHANGING_TOOLS.has(name)) stateVersion += 1; };
     for (let step = 0; step < input.maxSteps; step += 1) {
       if (task.cancelled) throw statusError('Lagent 已停止', 499);
       const remaining = deadline - Date.now();
@@ -1266,18 +1330,24 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
           });
         }
         for (const call of envelope.calls) {
+          const duplicate = guardCall(call.name, call.args);
+          if (duplicate) {
+            messages.push(chat ? { role: 'tool', tool_call_id: call.id, content: duplicateContent(call.name, duplicate) } : { role: 'user', content: `工具错误（${call.name}）：\n${duplicateContent(call.name, duplicate)}` });
+            continue;
+          }
           pushActivity(task, { kind: 'tool', text: describeCall(call.name, call.args) });
           try {
             const output = await runTool(task, call.name, call.args, guard, { write: input.write, permission: input.permission, confirmDanger: input.confirmDanger !== false });
             if (call.name === 'write_file' || call.name === 'replace_in_file') files = [...new Set([...files, output.path])];
             if (call.name === 'move_path') files = [...new Set([...files, `${output.from} → ${output.to}`])];
             if (call.name === 'delete_path' && output.removed) files = [...new Set([...files, `${output.path}（已删除）`])];
+            noteStateChange(call.name);
             const brief = toolResultContent(task, call.name, output);
             messages.push(chat ? { role: 'tool', tool_call_id: call.id, content: brief } : { role: 'user', content: `工具结果（${call.name}）：\n${brief}` });
             pushActivity(task, { kind: 'observation', text: `${TOOL_LABELS[call.name] || call.name} 完成`, detail: describeOutput(call.name, output) });
           } catch (error) {
             const message = error?.message || '工具执行失败';
-            messages.push(chat ? { role: 'tool', tool_call_id: call.id, content: `失败：${message}` } : { role: 'user', content: `工具错误（${call.name}）：${message}` });
+            messages.push(chat ? { role: 'tool', tool_call_id: call.id, content: toolErrorContent(call.name, error) } : { role: 'user', content: `工具错误（${call.name}）：\n${toolErrorContent(call.name, error)}` });
             pushActivity(task, { kind: 'error', text: `${TOOL_LABELS[call.name] || call.name} 失败：${message}` });
           }
         }
@@ -1305,6 +1375,11 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
         return { summary, detail, files, usage, steps: step + 1, ...(refused ? { failed: `任务没有完成：${summary.slice(0, 300)}` } : {}) };
       }
       messages.push({ role: 'assistant', content: reply.slice(0, 4000) });
+      const duplicate = guardCall(parsed.tool, parsed.args);
+      if (duplicate) {
+        messages.push({ role: 'user', content: `工具错误（${parsed.tool}）：\n${duplicateContent(parsed.tool, duplicate)}` });
+        continue;
+      }
       pushActivity(task, { kind: 'tool', text: describeCall(parsed.tool, parsed.args) });
       let output;
       try {
@@ -1312,11 +1387,12 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
         if (parsed.tool === 'write_file' || parsed.tool === 'replace_in_file') files = [...new Set([...files, output.path])];
         if (parsed.tool === 'move_path') files = [...new Set([...files, `${output.from} → ${output.to}`])];
         if (parsed.tool === 'delete_path' && output.removed) files = [...new Set([...files, `${output.path}（已删除）`])];
+        noteStateChange(parsed.tool);
         messages.push({ role: 'user', content: `工具结果（${parsed.tool}）：\n${toolResultContent(task, parsed.tool, output)}` });
         pushActivity(task, { kind: 'observation', text: `${TOOL_LABELS[parsed.tool] || parsed.tool} 完成`, detail: describeOutput(parsed.tool, output) });
       } catch (error) {
         const message = error?.message || '工具执行失败';
-        messages.push({ role: 'user', content: `工具错误（${parsed.tool}）：${message}` });
+        messages.push({ role: 'user', content: `工具错误（${parsed.tool}）：\n${toolErrorContent(parsed.tool, error)}` });
         pushActivity(task, { kind: 'error', text: `${parsed.tool} 失败：${message}` });
       }
     }

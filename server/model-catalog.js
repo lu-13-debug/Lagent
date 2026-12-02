@@ -20,6 +20,8 @@ async function readPage(response) {
   return data;
 }
 
+/* 不做服务端缓存：只在用户主动检测时调用，结果依赖当次凭据与供应商状态，
+   缓存可能让已删除的 Key 或刚变更的目录重新出现。 */
 export async function listModels({ settings, key, signal, fetchImpl = fetch, timeoutMs = 15000 }) {
   key = validateKey(key);
   if (!key) throw new Error('请先填写 API Key，再检测模型');

@@ -57,9 +57,14 @@ test('本地来源可以预览、安装、读取、更新并卸载', async () =>
     assert.equal(existsSync(join(target, 'scripts', 'run.md')), true);
 
     assert.equal(service.list().length, 1);
+    const listed = service.list()[0];
+    assert.match(listed.version, /^[a-f0-9]{12}$/, '技能版本由文件哈希推导');
+    assert.equal(listed.version, listed.digest.slice(0, 12));
     assert.deepEqual(service.enabledForProject('p1').map(skill => skill.name), ['demo-skill']);
+    assert.equal(service.enabledForProject('p1')[0].version, listed.version);
     assert.deepEqual(service.enabledForProject('other'), []);
     assert.match(service.read('p1', 'demo-skill').content, /演示技能/);
+    assert.equal(service.read('p1', 'demo-skill').version, listed.version);
     assert.throws(() => service.read('p1', 'missing'), /没有找到/);
 
     service.disable(installed.skill.id);

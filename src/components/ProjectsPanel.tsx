@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Bot, Brain, ChevronLeft, ChevronRight, ClipboardCopy, Download, File as FileIcon, Folder, FolderGit2, FolderOpen, History, Inbox, LayoutDashboard, Package, Plus, RefreshCw, Save, Sparkles, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { Modal } from './ui';
+import { AsyncRegion } from './AsyncRegion';
 import { ProjectFiles } from './ProjectFiles';
 import { ReviewPanel } from './ReviewPanel';
 import { FileKindIcon, FILE_KIND_LABELS, FilePreviewBody, fileKindFromPath, formatFileSize, formatFileTime, useProjectFilePreview } from './ProjectFilePreview';
@@ -44,6 +45,7 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
   const projectMode = mode === 'project';
   const [projects, setProjects] = useState<WorkProject[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
   const [pathDraft, setPathDraft] = useState('');
@@ -111,12 +113,18 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
 
   const loadProjects = async (quiet = false) => {
     if (!quiet) setLoading(true);
+    if (!quiet) setLoadError('');
     try {
       const result = await api.workProjects();
       setProjects(result.projects);
       setActiveProjectId(previous => previous && result.projects.some(item => item.id === previous) ? previous : result.projects[0]?.id || null);
-    } catch (cause) { if (!quiet) notify((cause as Error).message, true); }
-    finally { if (!quiet) setLoading(false); }
+    } catch (cause) {
+      if (!quiet) {
+        const message = (cause as Error).message || '读取项目失败';
+        setLoadError(message);
+        notify(message, true);
+      }
+    } finally { if (!quiet) setLoading(false); }
   };
   useEffect(() => { void loadProjects(); }, []);
   // 隔离执行的工作树按项目刷新；切页签或换项目时重拉，失败就当没有。
@@ -481,7 +489,7 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
       <div>
         <p className="pj-eyebrow"><FolderGit2 size={13} /> 工作文件夹</p>
         <h1>项目</h1>
-        <p className="pj-sub">导入本地文件夹，接管 Claude Code / Codex 已有的项目会话；消息审批后会在同一会话中修改项目文件。</p>
+        <p className="pj-sub">导入本地文件夹，接管 Claude Code / Codex 的已有会话。</p>
       </div>
       <div className="pj-head-actions">
         <button type="button" className="pj-btn" onClick={() => void loadProjects()} disabled={loading}><RefreshCw size={14} className={loading ? 'pj-spin' : ''} />刷新</button>
@@ -500,7 +508,7 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
 
     <div className="pj-layout pj-layout-single">
       <div className="pj-main">
-        {!project ? <div className="pj-empty-block pj-placeholder"><FolderGit2 size={26} /><p>导入一个本地文件夹开始。</p></div> : <>
+        {!project ? <AsyncRegion loading={loading} error={loadError} empty={!loading && !loadError} loadingText="正在读取项目…" emptyText={projects.length ? '这个项目已不在列表里。' : '导入一个本地文件夹开始。'} onRetry={() => void loadProjects()}><></></AsyncRegion> : <>
           {!projectMode && <div className="pj-project-head">
             <div>
               <h2>{project.name}</h2>
@@ -533,8 +541,8 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
             <section className="pj-overview-block pj-isolation">
               <h3>工作区</h3>
               <p>{project?.isolation === 'worktree'
-                ? '已开启：写任务在独立 git 工作区里执行，主工作区文件不动；结束后停在「待复核」，由你提交和合并。'
-                : '关闭：任务直接在项目目录里执行。开启后 Agent 改坏代码也只影响工作区，主工作区保持原样。'}</p>
+                ? '开启：写任务在独立工作区执行，主目录不动；结束后由你提交和合并。'
+                : '关闭：任务直接在项目目录执行。开启后改坏代码也只影响工作区。'}</p>
               <div className="pj-head-actions">
                 <button type="button" className={`pj-btn ${project?.isolation === 'worktree' ? '' : 'pj-primary'}`} disabled={isolationBusy} onClick={() => void toggleIsolation()}>
                   {isolationBusy ? '处理中…' : project?.isolation === 'worktree' ? '关闭隔离执行' : '开启隔离执行'}
@@ -543,7 +551,7 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
               </div>
               {project?.isolation === 'worktree' && <>
                 <label className="pj-workspace-shared">
-                  <span>共享目录（每行一个，必须已在 .gitignore 中）</span>
+                  <span>共享目录（每行一个，需在 .gitignore 中）</span>
                   <textarea rows={2} value={sharedDraft} onChange={event => setSharedDraft(event.target.value)} placeholder={'node_modules\n.cache'} />
                   <button type="button" className="pj-btn" disabled={isolationBusy} onClick={() => void saveSharedDirs()}>保存共享目录</button>
                 </label>
@@ -633,7 +641,7 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
               </header>
               <div className="pjf-preview-body">
                 {!artifactPath
-                  ? <div className="pjf-empty pjf-empty-preview"><Package size={26} /><strong>选择一个产物查看内容</strong><span>这里汇总 Agent 写入过的文件，可直接预览或下载。</span></div>
+                  ? <div className="pjf-empty pjf-empty-preview"><Package size={26} /><strong>选择一个产物查看内容</strong><span>从左侧选择文件预览或下载。</span></div>
                   : artifactLoading
                     ? <div className="pjf-empty pjf-empty-preview"><RefreshCw size={22} className="pjf-spin" /><span>正在读取产物…</span></div>
                     : artifactError
@@ -658,7 +666,7 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
           </div>}
 
           {tab === 'chat' && newChatOpen && <div className="pj-newchat">
-            <p className="pj-note"><Sparkles size={13} />默认由 {defaultChatExecutor() ? EXECUTOR_LABELS[defaultChatExecutor()] || defaultChatExecutor() : '内置 Agent'} 负责；创建后可以在对话输入框上方按任务换人，一个对话里不同任务可以用不同 Agent。</p>
+            <p className="pj-note"><Sparkles size={13} />默认由 {defaultChatExecutor() ? EXECUTOR_LABELS[defaultChatExecutor()] || defaultChatExecutor() : '内置 Agent'} 负责；创建后可在输入框上方换人。</p>
             <label>对话标题（可选）<input value={newTitle} onChange={event => setNewTitle(event.target.value)} placeholder="例如 修复登录页" /></label>
             <label>任务（可选）<textarea rows={3} maxLength={3000} value={newTask} onChange={event => setNewTask(event.target.value)} placeholder="写下要完成的任务，创建后立即提交" /></label>
             <div className="pj-editor-actions">
@@ -672,7 +680,7 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
               <strong>项目记忆</strong>
               <button type="button" className="pj-link" onClick={() => void loadMemory()} disabled={memoryBusy === 'load'}>{memoryBusy === 'load' ? '读取中…' : '刷新'}</button>
             </div>
-            <p className="pj-note">每次执行结束后自动记下「谁改了什么、改进了什么、还欠什么」。新会话、新的计划都会先读到这段记忆，不必从头讲一遍。</p>
+            <p className="pj-note">每次执行后自动记录改动与待办；新会话会先读到它。</p>
             {memory === null || memoryBusy === 'load'
               ? <p className="pj-empty">正在读取项目记忆…</p>
               : memory.entries.length === 0
@@ -708,7 +716,7 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
                   {brief && Object.values(brief.sources || {}).includes('mcp') && <span className="pj-source">含外部 Agent 写入</span>}
                   <button type="button" className="pj-link" onClick={() => void copyBriefMarkdown()} disabled={archiveBusy === 'copy'}><ClipboardCopy size={12} />{archiveBusy === 'copy' ? '复制中…' : '复制 Agent 简报'}</button>
                 </div>
-                <p className="pj-note">简报会与变更记录一起导出为 Markdown；其他 Agent 读取本软件即可了解项目目标、关键决定与最新改动。</p>
+                <p className="pj-note">复制为 Markdown，直接交给其他 Agent。</p>
                 <label className="pj-field">项目目标<textarea rows={2} maxLength={300} value={briefDraft.goal} onChange={event => setBriefDraft(current => ({ ...current, goal: event.target.value }))} placeholder="这个项目要解决的核心问题" /></label>
                 <label className="pj-field">当前进展<textarea rows={3} maxLength={4000} value={briefDraft.summary} onChange={event => setBriefDraft(current => ({ ...current, summary: event.target.value }))} placeholder="已完成什么、正在进行什么" /></label>
                 <div className="pj-field-row">

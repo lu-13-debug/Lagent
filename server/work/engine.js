@@ -948,16 +948,16 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       .catch(() => { /* 模型总结失败就保留本地总结。 */ });
     return entry;
   }
-  // 模型 Agent 每走一步都会改写 task.activity；这里把它推给界面，让过程像 CLI 一样可见。
+  // 模型 Agent 每走一步都会改写 task.activity；带上 conversationId，时间线投影才能归到会话线程。
   const activitySeen = new Map();
-  function announceActivity(ticketId, task) {
+  function announceActivity(ticket, task) {
     const list = Array.isArray(task?.activity) ? task.activity : [];
     if (!list.length) return;
-    const last = list[list.length - 1];
-    const signature = `${list.length}:${last?.at || ''}`;
-    if (activitySeen.get(ticketId) === signature) return;
-    activitySeen.set(ticketId, signature);
-    publish({ type: 'activity', ticketId, payload: { activity: list.slice(-40), status: task.status || null } });
+    const signature = `${list.length}:${list[list.length - 1]?.at || ''}`;
+    if (activitySeen.get(ticket.id) === signature) return;
+    activitySeen.set(ticket.id, signature);
+    const payload = { activity: list.slice(-40), status: task.status || null, ...(ticket.conversationId ? { conversationId: ticket.conversationId } : {}) };
+    publish({ type: 'activity', ticketId: ticket.id, payload });
   }
   // CLI 执行器在项目里的对话是否可写：决定摘要说「CLI」还是「只读 CLI」。
   // 编排器给写步骤建的是可写子对话，摘要却一直写「只读」，看起来像没生效。
@@ -970,7 +970,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
 
   function sync(ticket, assignment, task) {
     if(!task)return;
-    announceActivity(ticket.id, task);
+    announceActivity(ticket, task);
     const activeId=assignmentExecutorId(ticket, assignment);
     const active=executors.resolve(activeId);
     if(!active)return;

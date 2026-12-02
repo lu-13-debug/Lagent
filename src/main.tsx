@@ -15,6 +15,7 @@ import './readability.css';
 import './accounts.css';
 import './appearance-overrides.css';
 import './concise-theme.css';
+import './async-region.css';
 
 const mobilePath = /^\/m\/?$/.test(window.location.pathname);
 

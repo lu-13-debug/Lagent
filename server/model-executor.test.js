@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { modelExecutor, normalizeModelInput, safeSearchExpression } from './work/executors/model.js';
+import { modelExecutor, normalizeModelInput, safeSearchExpression, TOOL_SCHEMAS } from './work/executors/model.js';
 
 function memoryStore() {
   const rows = new Map();
@@ -94,6 +94,37 @@ test('模型 Agent 走工具循环并把过程写进 activity', async () => {
   assert.equal(done.artifacts.cli.executorId, 'model');
   assert.deepEqual(done.artifacts.cli.artifacts, ['a.txt']);
   assert.equal(done.artifacts.cli.stats.steps, 2);
+});
+
+test('同一工具与参数重复调用会被拦截，不会重复执行', async () => {
+  const store = memoryStore();
+  const same = '{"tool":"list_files","args":{"path":"."}}';
+  const hub = fakeModelHub([same, same, same, '{"final":{"summary":"看过目录了","files":[]}}']);
+  const executor = modelExecutor({ store, cwd: process.cwd(), context: () => hub.context(), fetchImpl: fakeFetch(hub) });
+  executor.start({ command: '看看目录' }, { id: 'assign-dup' }, {
+    executorInput: { prompt: '看看目录', workspace: process.cwd(), write: false },
+  });
+  const done = await settle(executor, 'assign-dup');
+  assert.equal(done.status, 'completed', done.error || '');
+  assert.equal(done.activity.filter(item => item.kind === 'observation').length, 1, '只执行第一次');
+  assert.equal(done.activity.filter(item => item.kind === 'tool').length, 1, '被拦截的调用不算 tool');
+  assert.ok(done.activity.some(item => item.kind === 'error' && /已拦截重复调用/.test(item.text)));
+});
+
+test('工具 schema 声明必填字段并禁止模型自创参数', () => {
+  assert.ok(TOOL_SCHEMAS.length >= 11);
+  for (const tool of TOOL_SCHEMAS) {
+    const fn = tool.function;
+    assert.equal(fn.parameters.type, 'object', fn.name);
+    assert.equal(fn.parameters.additionalProperties, false, `${fn.name} 应禁止额外参数`);
+    assert.ok(Array.isArray(fn.parameters.required), `${fn.name} 应有 required 数组`);
+    for (const key of fn.parameters.required) assert.ok(fn.parameters.properties[key], `${fn.name}.${key} 必须是已声明属性`);
+    assert.ok(fn.description.length > 20, `${fn.name} 的描述应说清用途与边界`);
+  }
+  const byName = Object.fromEntries(TOOL_SCHEMAS.map(tool => [tool.function.name, tool]));
+  assert.match(byName.write_file.function.description, /replace_in_file/, '写入工具应点名局部修改的兄弟工具');
+  assert.match(byName.read_file.function.description, /read_office/, '读取工具应点名 Office 读取工具');
+  assert.match(byName.delete_path.function.description, /不可逆/, '删除工具应提示风险');
 });
 
 test('长结论保留完整正文，供计划后续步骤使用', async () => {
@@ -459,7 +490,8 @@ test('查看目录的命令不用逐次确认，直接执行', async t => {
   executor.start({ command: '看看目录' }, { id: 'assign-cmd-list' }, {
     executorInput: { prompt: '看看目录', workspace: dir, write: false },
   });
-  const done = await settle(executor, 'assign-cmd-list');
+  // PowerShell 首次启动在满载的测试机上可能超过 10 秒；这里验证的是「不用逐次确认」，不是启动速度。
+  const done = await settle(executor, 'assign-cmd-list', 20000);
   assert.equal(done.status, 'completed', done.error || '');
   assert.equal(done.activity.some(item => item.kind === 'waiting'), false, '查看类命令不该弹确认');
   const observed = done.activity.filter(item => item.kind === 'observation').map(item => `${item.text || ''} ${item.detail || ''}`).join('\n');
