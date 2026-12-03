@@ -1126,6 +1126,146 @@ html[data-theme="dark"] .sa-newchat kbd {
   color: var(--sa-text-2);
 }
 
+/* 附件 chip：输入框上方一行，窄屏横向滚动，不挤动对话。 */
+.sa-attachments {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 2px 2px 6px;
+  overflow-x: auto;
+  list-style: none;
+  scrollbar-width: thin;
+}
+
+.sa-attachment {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  max-width: 280px;
+  padding: 6px 6px 6px 8px;
+  border: 1px solid var(--sa-line);
+  border-radius: var(--sa-r-sm);
+  background: var(--sa-surface-2);
+}
+
+.sa-attachment.is-failed,
+.sa-attachment.needs-confirm {
+  border-color: var(--sa-danger);
+  background: var(--sa-danger-soft);
+}
+
+.sa-attachment-thumb,
+.sa-attachment-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--sa-r-sm);
+  background: var(--sa-surface-3);
+  color: var(--sa-text-2);
+  object-fit: cover;
+}
+
+.sa-attachment-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.sa-attachment-name {
+  max-width: 176px;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--sa-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sa-attachment-meta {
+  font-size: 12px;
+  color: var(--sa-text-3);
+}
+
+.sa-attachment.is-failed .sa-attachment-meta {
+  color: var(--sa-danger);
+}
+
+.sa-attachment-progress {
+  width: 140px;
+  height: 3px;
+  margin-top: 3px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--sa-surface-3);
+}
+
+.sa-attachment-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--sa-accent);
+  transition: width var(--sa-fast);
+}
+
+.sa-attachment-action,
+.sa-attachment-remove {
+  display: grid;
+  flex: none;
+  place-items: center;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--sa-r-sm);
+  background: none;
+  color: var(--sa-text-3);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.sa-attachment-action {
+  border: 1px solid var(--sa-line-strong);
+  color: var(--sa-accent);
+}
+
+.sa-attachment-action:hover,
+.sa-attachment-remove:hover {
+  color: var(--sa-danger);
+}
+
+.sa-attachment-action:disabled,
+.sa-attachment-remove:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 整页放下遮罩：拖拽文件经过主区时提示，不拦截鼠标。 */
+.sa-attachment-drop {
+  position: fixed;
+  inset: 16px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px dashed var(--sa-accent);
+  border-radius: var(--sa-r-md);
+  background: color-mix(in srgb, var(--sa-canvas) 92%, transparent);
+  color: var(--sa-text);
+  font-size: 12px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.sa-attachment-drop strong {
+  font-size: 14px;
+}
+
+.sa-attachment-drop span {
+  color: var(--sa-text-2);
+}
+
 /* 桌面允许换行：Agent 多时不再裁切或依赖横向滚动。 */
 .sa-agent-picks {
   display: flex;

@@ -842,3 +842,28 @@ export interface WorkGithubConnectorUpdate {
 export interface WorkBotProfile {
   executorId: string; soul?: string; memory?: string; version: number; updatedAt?: string;
 }
+
+/** 附件：上传后只暴露安全元数据；二进制通过 content/preview 接口读取。 */
+export interface WorkAttachment {
+  id: string;
+  taskId: string;
+  projectId: string;
+  name: string;
+  mime: string;
+  size: number;
+  sha256: string;
+  kind: 'image' | 'text' | 'pdf' | 'office' | 'sheet' | 'archive' | 'binary';
+  storedPath: string;
+  previewPath: string;
+  thumbPath: string;
+  width: number;
+  height: number;
+  source: 'drag' | 'picker' | 'paste' | 'camera' | 'album';
+  state: 'uploading' | 'ready' | 'failed';
+  executable: boolean;
+  dangerous: boolean;
+  entries?: { name: string; dir: boolean; size: number }[];
+  textPreview?: string;
+  createdAt: string;
+  error?: string | null;
+}

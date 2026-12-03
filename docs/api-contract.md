@@ -377,6 +377,13 @@ outbox 默认关闭；`LAGENT_WORK_OUTBOX=1` 时启用，工单启动先入队�
 - `POST /api/work/market/:id/enable|disable|update|mcp {enabled}`、`DELETE /api/work/market/:id` 管理已安装插件。MCP 连接器安装后默认停用；停用插件会同时停用它的 MCP。
 - `GET /api/work/commands?projectId=` → 已安装插件提供的命令模板正文，供输入框插入。
 
+### 附件（/api/work/attachments）
+
+- `POST /api/work/attachments` 的请求体为 `application/octet-stream`；文件名、MIME、任务、项目与来源放在 `X-Attachment-Name`（URL 编码）、`X-Attachment-Mime`、`X-Attachment-Task`、`X-Attachment-Project`、`X-Attachment-Source`（`drag|picker|paste|camera|album`）头，可执行文件需再带 `X-Attachment-Confirm:1`。成功返回 `201 {attachment}`。单文件上限 100 MB，每任务 1 GB 且最多 30 个；文件名只保留 basename，任务标识只允许字母、数字与 `._-`。扩展名与内容双重校验，不符返回 415 `ATTACHMENT_TYPE_MISMATCH`；未确认的可执行文件返回 409 `ATTACHMENT_EXECUTABLE_CONFIRM`；超限返回 413 `ATTACHMENT_TOO_LARGE` 或 `ATTACHMENT_QUOTA_EXCEEDED`。同内容共享 blob，同名自动加 ` (2)`。
+- 项目附件写入 `<project>/.lagent/attachments/<taskId>/`，并追加 `.lagent/` 到该仓库 `.git/info/exclude`，不污染 `git status`；无项目或远端项目写入数据目录的 `attachments/files/<taskId>/`，此时 `storedPath` 不能当作本机路径使用。
+- `GET /api/work/attachments?projectId=&taskId=` 列出任务附件；`GET /api/work/attachments/:id/content` 支持 `Range`（206/416），HTML 一律以 `attachment` 下载并带 CSP sandbox；`GET /api/work/attachments/:id/preview?thumb=1` 返回 webp 预览或缩略图；`DELETE /api/work/attachments/:id` 删除记录，仍被其它附件引用的 blob 保留。
+- `POST /api/work/conversations/:id/messages`、`POST /api/work/chats/:id/messages` 与 `POST /api/work/command` 接受 `attachments:[id]`。服务端只向执行上下文注入名称、类型、路径与文本前 200 行，不注入二进制；附件项目必须与消息项目一致，否则忽略。
+
 ### 安全边界
 
 - `server/work/command-risk.js` 对模型执行器的 shell 命令分级：`read|write|danger|blocked`。`blocked`（删根、格式化、下载后直接执行、编码 PowerShell 等）永不执行；`danger`（递归删除、`git reset --hard`、强制推送、提权等）即使带确认也必须先获用户批准。

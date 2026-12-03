@@ -32,6 +32,8 @@ import { createMcpTokenService } from './mcp-tokens.js';
 import { createRoutineService, ROUTINE_KINDS } from './routines.js';
 import { createMcpBridge, loadMcpServers, normalizeMcpServers } from './mcp-client.js';
 import { createCommandRegistry, readProjectCommands, skillPermissionError } from './command-registry.js';
+import { createAttachmentService } from './attachments.js';
+import { registerAttachmentRoutes } from './attachment-routes.js';
 import { listMcpConfig, publicMcpServer, saveMcpConfig } from './mcp-config.js';
 import { createImNotifier } from './im-notify.js';
 import { createLiveService, SENSITIVE_TITLE } from './live-session.js';
@@ -260,6 +262,17 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     enabled: (process.env.LAGENT_WORKTREE || '1').trim() !== '0'
   });
   const engine=createWorkEngine(store,executor,publish,{planner,windowBridge,workspace,brain,runEvents,approvals,checkpoints,worktrees,nodeHub:()=>app.locals.nodeHub,outboxEnabled:process.env.LAGENT_WORK_OUTBOX==='1',home,ownerId,marketDir,marketRemoteUrl});
+  // 附件落在项目 .lagent/attachments 下；非项目或远端项目落到 data 目录，agent 只拿名称与提取文本。
+  const attachments=createAttachmentService({dataDir:path.dirname(store.dbPath),projectOf:id=>{try{return engine.getProject(id);}catch{return null;}}});
+  registerAttachmentRoutes(app,{attachments,publish});
+  // 发送前把附件 id 换成安全上下文：名称、类型、大小、路径与文本预览；二进制不进提示词。
+  const resolveAttachments=async(body,projectId)=>{
+    const ids=Array.isArray(body?.attachments)?body.attachments.filter(id=>typeof id==='string'&&id.trim()):[];
+    if(!ids.length)return null;
+    const resolved=await attachments.contextFor(ids,{projectId:projectId||''});
+    return resolved.block?resolved:null;
+  };
+
   // 评审发回 Agent：优先落到来源工单所在的项目对话；其次是会话本身。
   const dispatchReview=async input=>{
     let chatId='';
@@ -709,7 +722,8 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
         permission:chat?.permission||engine.policy()?.permission||'workspace',
         executorCount:targets.length||1
       }):{};
-      const tickets=engine.projectChatMessages(req.params.id,{...body,...(prepared.engine||{})});
+      const attached=await resolveAttachments(body,chat?.projectId||'');
+      const tickets=engine.projectChatMessages(req.params.id,{...body,...(prepared.engine||{}),...(attached?{attachments:attached.ids,commandContext:[attached.block,prepared.engine?.commandContext].filter(Boolean).join('\n\n')}:{})});
       publishCommandEvent(prepared.event,{ticketId:tickets[0]?.id,conversationId:tickets[0]?.conversationId});
       res.status(201).json({ticket:tickets[0],tickets,conversationId:tickets[0]?.conversationId||null});
     }catch(error){apiError(res,error,'发送消息失败');}
@@ -736,7 +750,8 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
         permission:body.settings?.permission||engine.policy()?.permission||'workspace',
         executorCount
       }):{};
-      const result=await engine.conversationMessage(req.params.id,{...body,...(prepared.engine||{})});
+      const attached=await resolveAttachments(body,conversation.projectId||'');
+      const result=await engine.conversationMessage(req.params.id,{...body,...(prepared.engine||{}),...(attached?{attachments:attached.ids,commandContext:[attached.block,prepared.engine?.commandContext].filter(Boolean).join('\n\n')}:{})});
       publishCommandEvent(prepared.event,{ticketId:result.tickets?.[0]?.id||result.ticket?.id,conversationId:req.params.id,turnId:result.turn?.id});
       res.status(201).json(result);
     }catch(error){apiError(res,error,'发送消息失败');}
@@ -1014,7 +1029,8 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     const projectId=typeof body?.projectId==='string'&&body.projectId.trim()
       ?body.projectId.trim()
       :(body?.projectChatId?store.get('project-chat',body.projectChatId)?.projectId||'':'');
-    if(!body?.command){
+    const hasAttachments=Array.isArray(body?.attachments)&&body.attachments.length>0;
+    if(!body?.command&&!hasAttachments){
       const ticket=engine.command(body);
       res.status(201).json({ticket});
       return;
@@ -1025,12 +1041,13 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
         if(body.executorId&&!['model','cli'].includes(kind)){
           throw commandError('技能和连接提示只能交给 Lagent 或 CLI 执行。',409,'COMMAND_EXECUTOR_UNSUPPORTED');
         }
-        const prepared=await prepareCommand(body,{
+        const prepared=body?.command?await prepareCommand(body,{
           projectId,
           permission:body?.settings?.permission||engine.policy()?.permission||'workspace',
           executorCount:1
-        });
-        const ticket=engine.command({...body,...(prepared.engine||{})});
+        }):{};
+        const attached=await resolveAttachments(body,projectId);
+        const ticket=engine.command({...body,...(prepared.engine||{}),...(attached?{attachments:attached.ids,commandContext:[attached.block,prepared.engine?.commandContext].filter(Boolean).join('\n\n')}:{})});
         if(!replayed)publishCommandEvent(prepared.event,{ticketId:ticket?.id,conversationId:ticket?.conversationId});
         res.status(201).json({ticket});
       }catch(error){apiError(res,error,'提交任务失败');}

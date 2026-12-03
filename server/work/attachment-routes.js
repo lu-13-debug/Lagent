@@ -1,0 +1,151 @@
+import express from 'express';
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import path from 'node:path';
+import { ATTACHMENT_LIMITS } from './attachments.js';
+
+const INLINE_KINDS = new Set(['image', 'pdf']);
+
+const disposition = (name, inline) => {
+  const ascii = String(name || 'attachment').replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+  return `${inline ? 'inline' : 'attachment'}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name || 'attachment')}`;
+};
+
+const applySafetyHeaders = (res, row) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, max-age=300');
+  if (row.dangerous || row.kind === 'text' || row.kind === 'binary' || row.executable) {
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+  }
+};
+
+function parseRange(header, size) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(String(header || '').trim());
+  if (!match) return null;
+  let start;
+  let end;
+  if (match[1] === '') {
+    const suffix = Number(match[2]);
+    if (!Number.isFinite(suffix) || suffix <= 0) return null;
+    start = Math.max(0, size - suffix);
+    end = size - 1;
+  } else {
+    start = Number(match[1]);
+    end = match[2] === '' ? size - 1 : Number(match[2]);
+  }
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= size) return null;
+  return { start, end: Math.min(end, size - 1) };
+}
+
+// 附件读写：上传走 octet-stream 原始体（不需要 multipart 依赖），下载支持 Range。
+export function registerAttachmentRoutes(app, { attachments, publish = () => {} } = {}) {
+  if (!attachments) throw new Error('附件路由缺少附件服务');
+  const fail = (res, error, fallback) => res.status(error?.status || 500).json({
+    error: error?.status ? error.message : fallback,
+    ...(error?.code ? { code: error.code } : {})
+  });
+  const raw = express.raw({ type: () => true, limit: ATTACHMENT_LIMITS.maxFileBytes + 8 * 1024 });
+  const readBody = (req, res, next) => raw(req, res, error => {
+    if (!error) return next();
+    const tooLarge = error.type === 'entity.too.large';
+    res.status(tooLarge ? 413 : 400).json({
+      error: tooLarge ? `单个文件不能超过 ${ATTACHMENT_LIMITS.maxFileBytes / 1024 / 1024} MB，未上传。` : '上传内容读取失败，请重试。',
+      code: tooLarge ? 'ATTACHMENT_TOO_LARGE' : 'ATTACHMENT_BODY_INVALID'
+    });
+  });
+
+  app.post('/api/work/attachments', readBody, async (req, res) => {
+    try {
+      const header = name => {
+        const value = typeof req.get === 'function' ? req.get(name) : undefined;
+        if (typeof value !== 'string') return '';
+        try { return decodeURIComponent(value); } catch { return value; }
+      };
+      const result = await attachments.add({
+        projectId: header('x-attachment-project'),
+        taskId: header('x-attachment-task'),
+        name: header('x-attachment-name'),
+        mime: header('x-attachment-mime'),
+        source: ['drag', 'picker', 'paste', 'camera', 'album'].includes(header('x-attachment-source')) ? header('x-attachment-source') : 'picker',
+        confirmExecutable: header('x-attachment-confirm') === '1',
+        buffer: Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0)
+      });
+      if (!result.deduped) publish({ type: 'attachment.added', payload: { attachment: result.attachment, taskId: result.attachment.taskId } });
+      res.status(201).json(result);
+    } catch (error) {
+      fail(res, error, '上传附件失败');
+    }
+  });
+
+  app.get('/api/work/attachments', async (req, res) => {
+    try {
+      const rows = await attachments.list({
+        projectId: typeof req.query?.projectId === 'string' ? req.query.projectId : '',
+        taskId: typeof req.query?.taskId === 'string' ? req.query.taskId : ''
+      });
+      res.json({ attachments: rows });
+    } catch (error) {
+      fail(res, error, '读取附件失败');
+    }
+  });
+
+  app.get('/api/work/attachments/:id/content', async (req, res) => {
+    try {
+      const target = await attachments.fileOf(req.params.id);
+      if (!target) return res.status(404).json({ error: '这个附件已经不存在了。', code: 'ATTACHMENT_NOT_FOUND' });
+      const info = await stat(target.file).catch(() => null);
+      if (!info?.isFile()) return res.status(404).json({ error: '附件文件已丢失，请重新上传。', code: 'ATTACHMENT_NOT_FOUND' });
+      const inline = INLINE_KINDS.has(target.kind) && !target.dangerous;
+      applySafetyHeaders(res, target.row);
+      res.setHeader('Content-Type', target.dangerous ? 'application/octet-stream' : target.mime || 'application/octet-stream');
+      res.setHeader('Content-Disposition', disposition(target.name, inline));
+      res.setHeader('Accept-Ranges', 'bytes');
+      const range = req.headers?.range ? parseRange(req.headers.range, info.size) : null;
+      if (req.headers?.range && !range) {
+        res.setHeader('Content-Range', `bytes */${info.size}`);
+        return res.status(416).end();
+      }
+      if (range) {
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${range.start}-${range.end}/${info.size}`);
+        res.setHeader('Content-Length', String(range.end - range.start + 1));
+        createReadStream(target.file, { start: range.start, end: range.end }).pipe(res);
+        return;
+      }
+      res.setHeader('Content-Length', String(info.size));
+      createReadStream(target.file).pipe(res);
+    } catch (error) {
+      fail(res, error, '读取附件失败');
+    }
+  });
+
+  app.get('/api/work/attachments/:id/preview', async (req, res) => {
+    try {
+      const target = await attachments.fileOf(req.params.id);
+      if (!target) return res.status(404).json({ error: '这个附件已经不存在了。', code: 'ATTACHMENT_NOT_FOUND' });
+      const thumb = String(req.query?.thumb || '') === '1';
+      const preferred = thumb ? target.thumbFile : target.previewFile;
+      const fallback = target.kind === 'image' && !target.dangerous ? target.file : '';
+      const file = preferred && await stat(preferred).then(info => info.isFile()).catch(() => false) ? preferred : fallback;
+      if (!file) return res.status(415).json({ error: '这个文件没有可预览的缩略图。', code: 'ATTACHMENT_NO_PREVIEW' });
+      const info = await stat(file);
+      applySafetyHeaders(res, target.row);
+      res.setHeader('Content-Type', path.extname(file) === '.webp' ? 'image/webp' : target.mime || 'application/octet-stream');
+      res.setHeader('Content-Disposition', disposition(target.name, true));
+      res.setHeader('Content-Length', String(info.size));
+      createReadStream(file).pipe(res);
+    } catch (error) {
+      fail(res, error, '读取附件预览失败');
+    }
+  });
+
+  app.delete('/api/work/attachments/:id', async (req, res) => {
+    try {
+      const result = await attachments.remove(req.params.id);
+      publish({ type: 'attachment.removed', payload: { id: result.id, attachment: result.attachment } });
+      res.json({ ok: true, id: result.id });
+    } catch (error) {
+      fail(res, error, '删除附件失败');
+    }
+  });
+}

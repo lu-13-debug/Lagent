@@ -18,10 +18,11 @@ export function AppearanceControls() {
   const appearance = useAppearance();
   const railWorkbench = useUiFlag('railWorkbench');
   const slashCommands = useUiFlag('slashCommands');
+  const attachments = useUiFlag('attachments');
   return <div className="appearance-controls">
     <fieldset><legend>主题</legend><div className="segmented appearance-segment" onKeyDown={moveSelection}>{themes.map(item => <button type="button" key={item.value} className={appearance.theme === item.value ? 'selected' : ''} aria-pressed={appearance.theme === item.value} onClick={() => appearance.setTheme(item.value)}>{item.label}</button>)}</div></fieldset>
     <button type="button" className="button secondary" aria-pressed={appearance.railCollapsed} onClick={() => appearance.setRailCollapsed(!appearance.railCollapsed)}>{appearance.railCollapsed ? '展开侧栏' : '折叠侧栏'}</button>
-    <fieldset><legend>实验功能</legend><label className="sa-flag-check"><input type="checkbox" checked={railWorkbench} onChange={event => setUiFlag('railWorkbench', event.target.checked)} />右坞工作台</label><p>关闭后回到 1.4.9 的「需要你 / 产物」右栏。</p><label className="sa-flag-check"><input type="checkbox" checked={slashCommands} onChange={event => setUiFlag('slashCommands', event.target.checked)} />斜杠命令</label><p>输入 / 打开技能、插件命令与连接提示；关闭后 / 只当普通字符。</p></fieldset>
+    <fieldset><legend>实验功能</legend><label className="sa-flag-check"><input type="checkbox" checked={railWorkbench} onChange={event => setUiFlag('railWorkbench', event.target.checked)} />右坞工作台</label><p>关闭后回到 1.4.9 的「需要你 / 产物」右栏。</p><label className="sa-flag-check"><input type="checkbox" checked={slashCommands} onChange={event => setUiFlag('slashCommands', event.target.checked)} />斜杠命令</label><p>输入 / 打开技能、插件命令与连接提示；关闭后 / 只当普通字符。</p><label className="sa-flag-check"><input type="checkbox" checked={attachments} onChange={event => setUiFlag('attachments', event.target.checked)} />附件上传</label><p>支持拖拽、粘贴和选择文件；关闭后输入框只接收文字。</p></fieldset>
   </div>;
 }
 export function AppearanceSettings({ close }: {close: () => void}) {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { Activity, AlertTriangle, AppWindow, ArrowLeft, Bell, Bot, Brain, Check, ChevronRight, Clock, Database, FileText, FolderGit2, GitBranch, Globe, Info, ListChecks, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Plus, Puzzle, RefreshCw, Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, Square, SunMoon, Terminal, Trash2, Users, Wrench, X } from 'lucide-react';
+import { Activity, AlertTriangle, AppWindow, ArrowLeft, Bell, Bot, Brain, Check, ChevronRight, Clock, Database, FileText, FolderGit2, GitBranch, Globe, Info, ListChecks, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Paperclip, Pin, Plus, Puzzle, RefreshCw, Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, Square, SunMoon, Terminal, Trash2, Users, Wrench, X } from 'lucide-react';
 import { api } from '../api';
 import { useAppearance } from '../appearance-context';
 import type { Settings, User } from '../types';
@@ -26,6 +26,8 @@ import { SkillsPanel } from './SkillsPanel';
 import { PluginCommandPicker } from './PluginCommandPicker';
 import { SlashMenu } from './composer/SlashMenu';
 import { useCommandPalette } from './composer/useCommandPalette';
+import { AttachmentDropOverlay, ComposerAttachments, type ComposerFile } from './composer/ComposerAttachments';
+import { ATTACHMENT_MAX_FILES, newAttachmentTaskId, uploadAttachment, validateAttachmentFile, type AttachmentSource } from '../attachments';
 import { filterCommandGroups, findCommand, findSlashTrigger, flattenCommandGroups, invocationOf, parseSlashInput, readRecentCommands, rememberRecentCommand, unescapeSlashes, withRecentGroup, type SlashTrigger } from '../commands/registry';
 import { WorkOpsPanel } from './WorkOpsPanel';
 import { ToolRegistryPanel } from './ToolRegistryPanel';
@@ -548,6 +550,92 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     ? projects?.flatMap(project => project.chats).find(chat => chat.id === projectChatId)?.projectId
     : undefined) || activeConversation?.projectId || folderState.projectId || newFolder || undefined;
   const commandPalette = useCommandPalette({ projectId: slashProjectId, enabled: slashCommands });
+  // 附件：按草稿分桶上传，发送时只带已就绪的 id；关闭开关时不介入拖拽、粘贴和选择文件。
+  const attachmentsEnabled = useUiFlag('attachments');
+  const attachmentDraftKey = activeConversationId ? `conv:${activeConversationId}` : projectChatId ? `chat:${projectChatId}` : draftKey;
+  // 上传作用域必须和发送目标一致：项目对话用对话项目，新对话只看「工作文件夹」选择器。
+  const composerProjectId = projectChatId
+    ? slashProjectId || ''
+    : activeConversationId ? activeConversation?.projectId || ''
+    : folderState.projects.some(item => item.id === newFolder) ? newFolder : '';
+  const [composerFiles, setComposerFiles] = useState<Record<string, ComposerFile[]>>({});
+  const [fileDropActive, setFileDropActive] = useState(false);
+  const attachmentTaskIds = useRef<Record<string, string>>({});
+  const attachmentUploads = useRef<Record<string, AbortController>>({});
+  const attachmentInputRef = useRef<HTMLInputElement | null>(null);
+  const draftFiles = composerFiles[attachmentDraftKey] || [];
+  const taskIdFor = (draft: string) => attachmentTaskIds.current[draft] || (attachmentTaskIds.current[draft] = newAttachmentTaskId());
+  const patchComposerFile = useCallback((key: string, patch: Partial<ComposerFile>) => {
+    setComposerFiles(previous => {
+      let changed = false;
+      const next: Record<string, ComposerFile[]> = {};
+      for (const [draft, list] of Object.entries(previous)) {
+        next[draft] = list.map(item => {
+          if (item.key !== key) return item;
+          changed = true;
+          return { ...item, ...patch };
+        });
+      }
+      return changed ? next : previous;
+    });
+  }, []);
+  const startAttachmentUpload = (entry: { key: string; draft: string; file: File; source: AttachmentSource; confirmExecutable?: boolean }) => {
+    attachmentUploads.current[entry.key]?.abort();
+    const controller = new AbortController();
+    attachmentUploads.current[entry.key] = controller;
+    const projectId = composerProjectId;
+    patchComposerFile(entry.key, { status: 'uploading', progress: 0, error: undefined, errorCode: undefined, needsConfirm: false, projectId });
+    uploadAttachment({
+      file: entry.file, taskId: taskIdFor(entry.draft), projectId, source: entry.source,
+      confirmExecutable: Boolean(entry.confirmExecutable), signal: controller.signal,
+      onProgress: progress => { if (attachmentUploads.current[entry.key] === controller) patchComposerFile(entry.key, { progress }); }
+    }).then(attachment => {
+      if (attachmentUploads.current[entry.key] !== controller) return;
+      delete attachmentUploads.current[entry.key];
+      patchComposerFile(entry.key, { status: 'ready', progress: 100, id: attachment.id, kind: attachment.kind, executable: attachment.executable });
+    }).catch((cause: Error & { code?: string }) => {
+      if (attachmentUploads.current[entry.key] !== controller) return;
+      delete attachmentUploads.current[entry.key];
+      patchComposerFile(entry.key, { status: 'failed', error: cause.message, errorCode: cause.code, needsConfirm: cause.code === 'ATTACHMENT_EXECUTABLE_CONFIRM' });
+    });
+  };
+  const addAttachmentFiles = (files: File[], source: AttachmentSource) => {
+    if (!attachmentsEnabled || !files.length) return;
+    const draft = attachmentDraftKey;
+    const room = ATTACHMENT_MAX_FILES - (composerFiles[draft] || []).length;
+    if (room <= 0) { notify(`一条消息最多带 ${ATTACHMENT_MAX_FILES} 个附件。`, true); return; }
+    if (files.length > room) notify(`一条消息最多带 ${ATTACHMENT_MAX_FILES} 个附件，已忽略多出的 ${files.length - room} 个。`, true);
+    const entries: ComposerFile[] = [];
+    for (const original of files.slice(0, room)) {
+      // 剪贴板截图可能没有文件名，补一个可读名字再走同一套校验。
+      const file = original.name ? original : new File([original], original.type.startsWith('image/') ? '截图.png' : '附件', { type: original.type || 'application/octet-stream' });
+      const invalid = validateAttachmentFile(file);
+      if (invalid) { notify(invalid, true); continue; }
+      entries.push({
+        key: `att-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, file, name: file.name, size: file.size,
+        mime: file.type || 'application/octet-stream', source, status: 'uploading', progress: 0, projectId: composerProjectId
+      });
+    }
+    if (!entries.length) return;
+    setComposerFiles(previous => ({ ...previous, [draft]: [...(previous[draft] || []), ...entries] }));
+    for (const entry of entries) startAttachmentUpload({ key: entry.key, draft, file: entry.file, source });
+  };
+  const removeComposerFile = (item: ComposerFile) => {
+    attachmentUploads.current[item.key]?.abort();
+    delete attachmentUploads.current[item.key];
+    setComposerFiles(previous => {
+      const list = previous[attachmentDraftKey] || [];
+      if (!list.some(file => file.key === item.key)) return previous;
+      return { ...previous, [attachmentDraftKey]: list.filter(file => file.key !== item.key) };
+    });
+    if (item.id) void api.workDeleteAttachment(item.id).catch(() => undefined);
+  };
+  const retryComposerFile = (item: ComposerFile) => startAttachmentUpload({ key: item.key, draft: attachmentDraftKey, file: item.file, source: item.source, confirmExecutable: Boolean(item.needsConfirm) });
+  const clearAttachmentDraft = (draft: string) => {
+    setComposerFiles(previous => { if (!previous[draft]?.length) return previous; const next = { ...previous }; delete next[draft]; return next; });
+    delete attachmentTaskIds.current[draft];
+  };
+  useEffect(() => () => { for (const controller of Object.values(attachmentUploads.current)) controller.abort(); }, []);
   const commandInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [slashTrigger, setSlashTrigger] = useState<SlashTrigger | null>(null);
   const [slashClosed, setSlashClosed] = useState(false);
@@ -1749,6 +1837,12 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const send = async (text = command) => {
     const value = text.trim(); if (!value || sending) return;
     if (value.length > 3000) { notify('指令不能超过 3000 字。', true); return; }
+    const filesForSend = composerFiles[attachmentDraftKey] || [];
+    if (attachmentsEnabled && filesForSend.some(file => file.status !== 'ready')) {
+      notify('还有附件没上传完成，请重试或移除后再发送。', true);
+      return;
+    }
+    const attachmentIds = attachmentsEnabled ? filesForSend.filter(file => file.status === 'ready' && file.id).map(file => file.id!) : [];
     // 斜杠命令：内置走本地动作，插件/项目命令填模板，技能与连接提示带上调用元数据发给服务端。
     let invocation: WorkCommandInvocation | undefined;
     let outgoing = value;
@@ -1798,6 +1892,16 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       notify('技能和连接提示暂时只能交给单个 Agent 执行，请切到单 Agent 后重试。', true);
       return;
     }
+    // 附件记录带项目作用域：换了工作文件夹就不能沿用，避免跨项目读取。
+    const targetProjectId = composerProjectId;
+    if (attachmentIds.length && filesForSend.some(file => (file.projectId || '') !== targetProjectId)) {
+      notify('附件是在另一个工作文件夹下添加的，请移除后重新选择文件。', true);
+      return;
+    }
+    if (teamMode && attachmentIds.length) {
+      notify('团队协作暂不支持附件，请切到单 Agent 或先移除附件。', true);
+      return;
+    }
     if (projectChatId) {
       setSending(true);
       try {
@@ -1812,8 +1916,9 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           const choice = cliChoiceOf(agentId === activeProjectChat.executorId ? activeProjectChat.id : `${activeProjectChat.id}:${agentId}`);
           options = { ...options, model: choice.model, effort: choice.effort };
         }
-        const result = await api.workProjectChatMessage(projectChatId, outgoing, undefined, { ...options, ...(invocation ? { command: invocation } : {}) });
+        const result = await api.workProjectChatMessage(projectChatId, outgoing, undefined, { ...options, ...(invocation ? { command: invocation } : {}), ...(attachmentIds.length ? { attachments: attachmentIds } : {}) });
         setCommand('');
+        clearAttachmentDraft(attachmentDraftKey);
         // 受管入口会把项目对话接进会话：直接落到统一线程，不再维护第二套工单列表。
         if (result.conversationId) {
           setProjectChatId(null);
@@ -1881,10 +1986,12 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           ...(settingsFor(chosen) ? { settings: settingsFor(chosen) } : {}),
           ...(Object.keys(executorInputs).length ? { executorInputs } : {}),
           ...(invocation ? { command: invocation } : {}),
+          ...(attachmentIds.length ? { attachments: attachmentIds } : {}),
           clientRequestId: `conv-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           autoRun: true
         });
         setCommand('');
+        clearAttachmentDraft(attachmentDraftKey);
         await refresh();
         await loadConversation(activeConversationId);
         notify(composeMode === 'multi' ? `Lagent 已把任务拆成多路并分发给 ${execIds.length} 个 Agent。` : 'Lagent 正在处理。');
@@ -1950,10 +2057,12 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         ...(settingsFor(chosen) ? { settings: settingsFor(chosen) } : {}),
         ...(Object.keys(executorInputs).length ? { executorInputs } : {}),
         ...(invocation ? { command: invocation } : {}),
+        ...(attachmentIds.length ? { attachments: attachmentIds } : {}),
         clientRequestId: `conv-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         autoRun: true
       });
       setCommand('');
+      clearAttachmentDraft(attachmentDraftKey);
       setActiveGroupId(null);
       setActiveTicketId(null);
       setProjectChatId(null);
@@ -2340,6 +2449,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     finally { setChatPermissionBusy(false); }
   };
   const isLanding = !activeTicket && !activeGroup && !projectChatId && !activeConversationId;
+  const attachmentDropEnabled = attachmentsEnabled && view === 'command' && (isLanding || chatPage === 'chat');
   // 从会话退回新对话时，落地页要回到标题处，而不是停在上一屏的滚动位置。
   useEffect(() => {
     if (isLanding) landingRef.current?.scrollTo({ top: 0 });
@@ -2819,6 +2929,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         </div>;
       })()}
       <form className="sa-composer" onSubmit={event => { event.preventDefault(); void send(); }}>
+        <AttachmentDropOverlay active={fileDropActive} />
         {!projectChatId && <div className="sa-compose-modes" role="group" aria-label="派活方式">
           <button type="button" className={composeMode === 'single' ? 'active' : ''} aria-pressed={composeMode === 'single'} onClick={() => switchComposeMode('single')} title="只由 Lagent 理解、执行并交付">单 Agent</button>
           <button type="button" className={composeMode === 'multi' ? 'active' : ''} aria-pressed={composeMode === 'multi'} onClick={() => switchComposeMode('multi')} title="Lagent 拆解并分发，协作 Agent 执行后互相验收，最后由 Lagent 汇总">多 Agent</button>
@@ -2883,13 +2994,18 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           <button type="button" className="sa-link" onClick={() => setPlanOpen(true)}>手动编排多步计划</button>
         </div>}
         {slashOpen && <SlashMenu groups={slashGroups} activeIndex={slashActive} onPick={pickSlashItem} onHover={setSlashIndex} />}
-        <textarea id="sa-command" ref={commandInputRef} value={command} maxLength={3000} onChange={event => updateCommandInput(event.target.value, event.target.selectionStart)} onClick={event => { if (slashCommands) updateCommandInput(event.currentTarget.value, event.currentTarget.selectionStart); }} onKeyDown={onCommandKeyDown} rows={2} aria-autocomplete={slashCommands ? 'list' : undefined} aria-expanded={slashOpen} aria-controls={slashOpen ? 'sa-slash-menu' : undefined} aria-activedescendant={slashOpen && slashActive >= 0 ? `sa-slash-opt-${slashActive}` : undefined} placeholder={projectChatId ? '回复这个项目对话，例如：先跑一遍测试，再修失败项' : activeConversationId ? '继续这个会话，或换一组 Agent 再问一轮…' : composeMode === 'multi' ? '描述目标，Lagent 会拆解、分派，并让协作 Agent 互相验收' : '描述目标，仅由 Lagent 完成，例如：检查仓库 CI 并修复失败项'} />
+        {attachmentsEnabled && <ComposerAttachments items={draftFiles} disabled={sending} onRemove={removeComposerFile} onRetry={retryComposerFile} onConfirm={retryComposerFile} />}
+        <textarea id="sa-command" ref={commandInputRef} value={command} maxLength={3000} onChange={event => updateCommandInput(event.target.value, event.target.selectionStart)} onClick={event => { if (slashCommands) updateCommandInput(event.currentTarget.value, event.currentTarget.selectionStart); }} onKeyDown={onCommandKeyDown} onPaste={event => { if (!attachmentsEnabled) return; const files = Array.from(event.clipboardData.files || []); if (!files.length) return; event.preventDefault(); addAttachmentFiles(files, 'paste'); }} rows={2} aria-autocomplete={slashCommands ? 'list' : undefined} aria-expanded={slashOpen} aria-controls={slashOpen ? 'sa-slash-menu' : undefined} aria-activedescendant={slashOpen && slashActive >= 0 ? `sa-slash-opt-${slashActive}` : undefined} placeholder={projectChatId ? '回复这个项目对话，例如：先跑一遍测试，再修失败项' : activeConversationId ? '继续这个会话，或换一组 Agent 再问一轮…' : composeMode === 'multi' ? '描述目标，Lagent 会拆解、分派，并让协作 Agent 互相验收' : '描述目标，仅由 Lagent 完成，例如：检查仓库 CI 并修复失败项'} />
         {slashCommands && unknownCommand ? <p className="sa-slash-note" role="status">{unknownCommand}</p> : null}
         {!projectChatId && singleExecutor === 'terminal' && <div className="sa-executor-fields"><label className="sa-field"><span>程序</span><select value={terminalProgram} onChange={event => setTerminalProgram(event.target.value)}><option value="git">git</option><option value="npm">npm</option><option value="ls">ls</option><option value="pwd">pwd</option></select></label><label className="sa-field"><span>参数</span><input value={terminalArgs} onChange={event => setTerminalArgs(event.target.value)} placeholder="status --short" /></label></div>}
         {!projectChatId && singleExecutor === 'browser' && <div className="sa-executor-fields"><label className="sa-field"><span>页面地址</span><input type="url" value={browserUrl} onChange={event => setBrowserUrl(event.target.value)} placeholder="https://example.com/page" /></label></div>}
         {!projectChatId && singleExecutor === 'github' && <div className="sa-executor-fields"><label className="sa-field"><span>GitHub 动作</span><select value={githubAction} onChange={event => setGithubAction(event.target.value)}><option value="repo">仓库</option><option value="issues">Issues</option><option value="pulls">Pull Requests</option><option value="checks">CI Checks</option><option value="file">文件</option></select></label><label className="sa-field"><span>owner</span><input value={githubOwner} onChange={event => setGithubOwner(event.target.value)} placeholder="acme" /></label><label className="sa-field"><span>repo</span><input value={githubRepo} onChange={event => setGithubRepo(event.target.value)} placeholder="lagent" /></label>{['issues', 'pulls', 'checks'].includes(githubAction) && <label className="sa-field"><span>编号</span><input inputMode="numeric" value={githubNumber} onChange={event => setGithubNumber(event.target.value)} placeholder="7" /></label>}{githubAction === 'file' && <label className="sa-field"><span>文件路径</span><input value={githubPath} onChange={event => setGithubPath(event.target.value)} placeholder="docs/readme.md" /></label>}</div>}
         <div className="sa-composer-foot">
           <div className="sa-chips sa-composer-tools">
+            {attachmentsEnabled && <>
+              <input ref={attachmentInputRef} type="file" multiple hidden onChange={event => { const files = Array.from(event.target.files || []); event.target.value = ''; addAttachmentFiles(files, 'picker'); }} />
+              <button type="button" className="sa-chip sa-attach-button" disabled={sending} title="添加附件（也可拖拽或粘贴）" aria-label="添加附件" onClick={() => attachmentInputRef.current?.click()}><Paperclip size={12} /><span>附件</span></button>
+            </>}
             {!projectChatId && composeMode === 'single' && (() => {
               // 主控的模型/强度始终可选；有 CLI 协作者时再并排显示它自己的模型。
               const collaborator = selectedAgents.find(id => id !== 'model' && !id.startsWith('win:') && agents.find(agent => agent.id === id)?.kind === 'cli');
@@ -3426,7 +3542,12 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       </div>
     </aside>
     <div className="sa-side-resize" role="separator" aria-orientation="vertical" aria-label="拖动调整侧栏宽度" title="拖动调整侧栏宽度，双击恢复默认" onPointerDown={startSidebarResize} onDoubleClick={() => setSidebarWidth(0)} />
-    <div className="sa-main"><header className="sa-topbar"><div className="sa-breadcrumb"><button className="sa-icon sa-menu" aria-label="打开导航" onClick={() => setNavOpen(true)}><Menu size={19} /></button><span>{view === 'command' ? (activeGroup ? '交叉验证' : '个人 Agent') : '个人 Agent'}</span><ChevronRight size={12} /><strong>{view === 'command' ? activeGroup ? activeGroup.prompt : activeConversation?.title || activeTicket?.title || activeProjectChat?.title || '新对话' : current}</strong>{view === 'command' && activeGroup && <Status status={groupStatusOf(activeGroup)} />}{view === 'command' && !activeGroup && !activeTicket && activeConversation && <Status status={activeConversation.status || 'waiting'} />}{view === 'command' && activeTicket && <Status status={activeTicket.status} />}</div><div className="sa-topbar-right"><button type="button" className="sa-search-trigger" aria-label="搜索与命令" title="搜索与命令（Ctrl K）" onClick={() => setPaletteOpen(true)}><Search size={15} /><span>搜索</span><kbd>Ctrl K</kbd></button><span className="sa-connection" role="status"><span className="online-dot" />{error ? '指挥服务未连接' : runtime.mode === 'cloud' ? '云端已连接' : '本地已连接'}</span><button className="sa-icon" aria-label={appearance.resolvedTheme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} title={appearance.resolvedTheme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} onClick={() => appearance.setTheme(appearance.resolvedTheme === 'dark' ? 'light' : 'dark')}><SunMoon size={17} /></button></div></header>
+    <div className="sa-main"
+      onDragEnter={event => { if (!attachmentDropEnabled) return; if (!Array.from(event.dataTransfer.types).includes('Files')) return; event.preventDefault(); setFileDropActive(true); }}
+      onDragOver={event => { if (!attachmentDropEnabled) return; if (!Array.from(event.dataTransfer.types).includes('Files')) return; event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }}
+      onDragLeave={event => { if (!attachmentDropEnabled) return; if (event.currentTarget.contains(event.relatedTarget as Node | null)) return; setFileDropActive(false); }}
+      onDrop={event => { if (!attachmentDropEnabled) return; const files = Array.from(event.dataTransfer.files || []); if (!files.length) return; event.preventDefault(); setFileDropActive(false); addAttachmentFiles(files, 'drag'); }}
+    ><header className="sa-topbar"><div className="sa-breadcrumb"><button className="sa-icon sa-menu" aria-label="打开导航" onClick={() => setNavOpen(true)}><Menu size={19} /></button><span>{view === 'command' ? (activeGroup ? '交叉验证' : '个人 Agent') : '个人 Agent'}</span><ChevronRight size={12} /><strong>{view === 'command' ? activeGroup ? activeGroup.prompt : activeConversation?.title || activeTicket?.title || activeProjectChat?.title || '新对话' : current}</strong>{view === 'command' && activeGroup && <Status status={groupStatusOf(activeGroup)} />}{view === 'command' && !activeGroup && !activeTicket && activeConversation && <Status status={activeConversation.status || 'waiting'} />}{view === 'command' && activeTicket && <Status status={activeTicket.status} />}</div><div className="sa-topbar-right"><button type="button" className="sa-search-trigger" aria-label="搜索与命令" title="搜索与命令（Ctrl K）" onClick={() => setPaletteOpen(true)}><Search size={15} /><span>搜索</span><kbd>Ctrl K</kbd></button><span className="sa-connection" role="status"><span className="online-dot" />{error ? '指挥服务未连接' : runtime.mode === 'cloud' ? '云端已连接' : '本地已连接'}</span><button className="sa-icon" aria-label={appearance.resolvedTheme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} title={appearance.resolvedTheme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} onClick={() => appearance.setTheme(appearance.resolvedTheme === 'dark' ? 'light' : 'dark')}><SunMoon size={17} /></button></div></header>
       <main id="sa-main" className={`sa-content ${view === 'command' ? 'sa-content-chat' : ''}`}>{error && !loading ? <div className="sa-error"><AlertTriangle size={20} /><div><h2>指挥服务尚未连接</h2><p>{error}</p><button className="sa-button" onClick={() => void load()}><RefreshCw size={15} />重试</button></div></div> : loading && !work ? <div className="sa-loading"><RefreshCw size={20} className="sa-spin" /><span>正在载入指挥台…</span></div> : page}</main>
     </div>
     {view === 'command' && (railWorkbench
