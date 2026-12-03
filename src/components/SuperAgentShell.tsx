@@ -15,6 +15,8 @@ import { ChatModelPicker, CliModelPicker, readChatModel, writeChatModel, type Ch
 import { ProjectsPanel } from './ProjectsPanel';
 import { ReviewPanel } from './ReviewPanel';
 import { FileKindIcon, FilePreviewBody, fileKindFromPath, formatFileTime, useProjectFilePreview } from './ProjectFilePreview';
+import { RailWorkbench } from './rail/RailWorkbench';
+import { useUiFlag } from '../ui-flags';
 import { ReportCenter } from './ReportCenter';
 import { reportTextOf as reportText } from '../report-text';
 import { lagentOnlySuggestion } from '../agent-choice';
@@ -300,6 +302,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   onSettingsSaved: (settings: Settings) => void; notify: (text: string, error?: boolean) => void;
 }) {
   const appearance = useAppearance();
+  const railWorkbench = useUiFlag('railWorkbench');
   // 主壳自己渲染提示条，不依赖外层容器。
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
   const notify = useCallback((text: string, error = false) => { pushNotify(text, error); setToast({ text, error }); }, [pushNotify]);
@@ -448,12 +451,12 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     window.history.replaceState(null, '', url);
   }, [view, projectChatId, folderState.chatId, folderState.projectId, activeTicketId, activeConversationId]);
   useEffect(() => { if (view !== 'command') setProjectChatId(null); }, [view]);
-  // 窄屏的工作坞是浮层：窗口缩到桌面以下时先收起，避免盖住刚打开的导航。
+  // 窄屏的工作坞是浮层：旧右栏在桌面以下收起；新工作台保持打开并降级为抽屉。
   useEffect(() => {
-    const onResize = () => { if (window.innerWidth < 1180) setInspectorOpen(false); };
+    const onResize = () => { if (!railWorkbench && window.innerWidth < 1180) setInspectorOpen(false); };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, []);
+  }, [railWorkbench]);
   const [planDetail, setPlanDetail] = useState<WorkPlan | null>(null);
   // 越权访问的确认用弹窗打断：用户没回答之前，Agent 是停在那里等的。
   // 普通「执行前确认」也走弹窗：点过「稍后」的记在这里，下次刷新会再问一次。
@@ -3028,9 +3031,79 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     </>}
   </section>;
 
+  // 右坞工作台：复用原有「需要你 / 产物」内容，tab 切换与宽度状态留在 RailWorkbench 内部。
+  const railTaskKey = activeGroupId ? `group:${activeGroupId}` : activeConversationId ? `conv:${activeConversationId}` : activeTicketId ? `ticket:${activeTicketId}` : projectChatId ? `chat:${projectChatId}` : 'default';
+  const railTaskCount = (activeTicketId && !terminalStatuses.includes(activeDetail?.ticket.status || 'waiting') ? 1 : 0)
+    + (activeGroup ? groupTicketIds.filter(id => !terminalStatuses.includes(groupDetails[id]?.ticket.status || 'waiting')).length : 0)
+    + (activeConversation ? activeConversation.turns.reduce((sum, turn) => sum + turn.runs.filter(run => !terminalStatuses.includes(ticketMap.get(run.ticketId)?.status || 'waiting')).length, 0) : 0);
+  const scopedChanges = activeTicketId
+    ? projectChanges.filter(change => change.ticketId === activeTicketId)
+    : activeConversation?.ticketIds.length
+      ? projectChanges.filter(change => activeConversation.ticketIds.includes(change.ticketId))
+      : projectChanges;
+  const railRowStatus = (id: string) => groupDetails[id]?.ticket.status || (activeTicketId === id ? activeDetail?.ticket.status : undefined) || ticketMap.get(id)?.status || 'waiting';
+  const railInbox = <>
+    {attentionRecent.length > 0 && <div className="sa-attention-states">
+      <div className="sa-attention-states-head"><span>最近状态</span>{attentionUnread > 0 && <button type="button" className="sa-link" onClick={markAllAttentionRead}>全部已读</button>}</div>
+      {attentionRecent.map(renderAttentionState)}
+    </div>}
+    {attentionRows.length
+      ? renderAttention(attentionRows.map(row => row.item))
+      : <p className="sa-inspector-empty">没有需要你确认的事。需要批准的工单会排在这里，按风险从高到低。</p>}
+    {attentionSettings || attentionStates.length > 0 ? renderAttentionSettings() : null}
+  </>;
+  const railArtifacts = artifactPath ? (
+    <div className="sa-inspector-preview">
+      <header className="sa-inspector-preview-head">
+        <button type="button" className="sa-icon" aria-label="返回产物列表" title="返回产物列表" onClick={() => setArtifactPath(null)}><ArrowLeft size={15} /></button>
+        <span className="sa-inspector-preview-name" title={artifactPath}>{artifactPath}</span>
+        <button type="button" className="sa-icon" aria-label="关闭预览" title="关闭预览" onClick={() => setArtifactPath(null)}><X size={14} /></button>
+      </header>
+      <div className="sa-inspector-preview-body">
+        {artifactLoading
+          ? <p className="sa-inspector-empty">正在读取文件…</p>
+          : artifactError
+            ? <p className="sa-inspector-empty">{artifactError}</p>
+            : artifactPreview
+              ? <FilePreviewBody projectId={artifactProjectId} preview={artifactPreview} />
+              : null}
+      </div>
+    </div>
+  ) : artifactFiles.length ? (
+    <div className="sa-inspector-artifacts">
+      <p className="sa-artifacts-hint">点开文件直接在这里预览，不必切到项目页。</p>
+      {artifactFiles.map(file => <button type="button" className="sa-artifact-row" key={file.path} title={`预览 ${file.path}`} onClick={() => setArtifactPath(file.path)}>
+        <FileKindIcon kind={fileKindFromPath(file.path)} />
+        <span className="sa-artifact-name">{file.path}</span>
+        <time>{formatFileTime(file.at)}</time>
+      </button>)}
+    </div>
+  ) : <p className="sa-inspector-empty">{artifactProjectId ? '这次运行还没有留下文件。执行器改动文件后会出现在这里。' : '这个会话没有绑定项目文件夹，暂不能预览文件。'}</p>;
+  const railChanges = <div className="sa-rail-list">
+    {scopedChanges.length
+      ? scopedChanges.slice(0, 20).map(change => <article className="sa-rail-change" key={change.id}>
+          <strong>{change.title || agentLabel(change.executorId)}</strong>
+          <span>{change.files.length} 个文件 · {shortTime(change.createdAt)}</span>
+          {change.files.slice(0, 4).map(file => <code key={file}>{file}</code>)}
+        </article>)
+      : <p className="sa-inspector-empty">这轮还没有文件改动。执行器改动文件后会在这里汇总。</p>}
+    <button type="button" className="sa-rail-jump" onClick={() => setChatPage('changes')}>在主区查看本轮改动<ChevronRight size={12} /></button>
+  </div>;
+  const railTasks = <div className="sa-rail-list">
+    {inspectorRows.length
+      ? inspectorRows.map(row => <div className="sa-rail-row" key={row.id}>
+          <span className="sa-card2-dot" data-status={railRowStatus(row.id)} aria-hidden="true" />
+          <span className="sa-rail-row-name">{agentLabel(row.executorId)}</span>
+          <Status status={railRowStatus(row.id)} />
+        </div>)
+      : <p className="sa-inspector-empty">还没有工作。在对话里描述一个目标开始。</p>}
+    <button type="button" className="sa-rail-jump" onClick={() => setChatPage('run')}>在主区查看当前运行<ChevronRight size={12} /></button>
+  </div>;
+  const railSideChat = <p className="sa-inspector-empty">追问会继承当前任务上下文，在后续版本开放；现在可以在主对话继续提问。</p>;
+
   const page = view === 'reports' || view === 'runs' ? runsPage : view === 'command' ? conversationPage : view === 'project' ? <ProjectsPanel mode="project" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} onBackToProjects={() => setView('projects')} allowedExecutors={projectAllowedExecutors} /> : view === 'projects' ? <ProjectsPanel mode="manage" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} requestImport={importTick} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} allowedExecutors={projectAllowedExecutors} /> : view === 'agents' ? agentsPage : view === 'tools' ? toolsPage : view === 'skills' ? <SkillsPanel projects={projects || work?.projects || []} notify={notify} /> : view === 'memory' ? <section className="sa-page"><header className="sa-page-head"><div><p className="sa-eyebrow">长期上下文</p><h1>记忆</h1><p>你确认过的偏好、术语和决定。</p></div></header><MemoryPanel /></section> : settingsPage;
 
-  return <div className={`sa-shell ${railCollapsed ? 'sa-rail-collapsed' : ''} ${view === 'command' && inspectorOpen ? 'sa-inspector-open' : ''} ${view === 'command' ? '' : 'sa-no-inspector'}`} style={sidebarWidth ? { '--sa-sidebar': `${sidebarWidth}px` } as React.CSSProperties : undefined}>
+  return <div className={`sa-shell ${railCollapsed ? 'sa-rail-collapsed' : ''} ${view === 'command' && inspectorOpen ? 'sa-inspector-open' : ''} ${view === 'command' && railWorkbench ? 'sa-rail-workbench' : ''} ${view === 'command' ? '' : 'sa-no-inspector'}`} style={sidebarWidth ? { '--sa-sidebar': `${sidebarWidth}px` } as React.CSSProperties : undefined}>
     <a className="skip-link" href="#sa-main">跳到主内容</a>
     {navOpen && <button className="sa-nav-shade" aria-label="关闭导航" onClick={() => setNavOpen(false)} />}
     <aside className={`sa-sidebar ${navOpen ? 'sa-nav-open' : ''}`}>
@@ -3167,62 +3240,40 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     <div className="sa-main"><header className="sa-topbar"><div className="sa-breadcrumb"><button className="sa-icon sa-menu" aria-label="打开导航" onClick={() => setNavOpen(true)}><Menu size={19} /></button><span>{view === 'command' ? (activeGroup ? '交叉验证' : '个人 Agent') : '个人 Agent'}</span><ChevronRight size={12} /><strong>{view === 'command' ? activeGroup ? activeGroup.prompt : activeConversation?.title || activeTicket?.title || activeProjectChat?.title || '新对话' : current}</strong>{view === 'command' && activeGroup && <Status status={groupStatusOf(activeGroup)} />}{view === 'command' && !activeGroup && !activeTicket && activeConversation && <Status status={activeConversation.status || 'waiting'} />}{view === 'command' && activeTicket && <Status status={activeTicket.status} />}</div><div className="sa-topbar-right"><button type="button" className="sa-search-trigger" aria-label="搜索与命令" title="搜索与命令（Ctrl K）" onClick={() => setPaletteOpen(true)}><Search size={15} /><span>搜索</span><kbd>Ctrl K</kbd></button><span className="sa-connection" role="status"><span className="online-dot" />{error ? '指挥服务未连接' : runtime.mode === 'cloud' ? '云端已连接' : '本地已连接'}</span><button className="sa-icon" aria-label={appearance.resolvedTheme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} title={appearance.resolvedTheme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} onClick={() => appearance.setTheme(appearance.resolvedTheme === 'dark' ? 'light' : 'dark')}><SunMoon size={17} /></button></div></header>
       <main id="sa-main" className={`sa-content ${view === 'command' ? 'sa-content-chat' : ''}`}>{error && !loading ? <div className="sa-error"><AlertTriangle size={20} /><div><h2>指挥服务尚未连接</h2><p>{error}</p><button className="sa-button" onClick={() => void load()}><RefreshCw size={15} />重试</button></div></div> : loading && !work ? <div className="sa-loading"><RefreshCw size={20} className="sa-spin" /><span>正在载入指挥台…</span></div> : page}</main>
     </div>
-    {view === 'command' && (inspectorOpen
-      ? <aside className="sa-inspector" aria-label="工作详情">
-          <header className="sa-inspector-head">
-            <div><span className="sa-eyebrow">工作</span><h2>{activeGroup ? `${inspectorRows.length} 个 Agent` : activeTicket ? '工作详情' : '最近工作'}</h2></div>
-            <button type="button" className="sa-icon" aria-label="收起工作详情" title="收起工作详情" onClick={() => setInspectorOpen(false)}><ChevronRight size={15} /></button>
-          </header>
-          <div className="sa-inspector-tabs" role="tablist" aria-label="工作详情分类">
-            {([
-              { id: 'inbox', label: '需要你', count: attentionRows.length },
-              { id: 'artifacts', label: '产物', count: artifactFiles.length },
-            ] as const).map(tab => <button key={tab.id} type="button" role="tab" aria-selected={inspectorTab === tab.id} className={inspectorTab === tab.id ? 'active' : ''} onClick={() => setInspectorTab(tab.id)}>
-              {tab.label}{tab.count ? <span className="sa-tab-count">{tab.count}</span> : null}
-            </button>)}
-          </div>
-          <div className="sa-inspector-list">
-            {inspectorTab === 'inbox' && <>
-              {attentionRecent.length > 0 && <div className="sa-attention-states">
-                <div className="sa-attention-states-head"><span>最近状态</span>{attentionUnread > 0 && <button type="button" className="sa-link" onClick={markAllAttentionRead}>全部已读</button>}</div>
-                {attentionRecent.map(renderAttentionState)}
-              </div>}
-              {attentionRows.length
-                ? renderAttention(attentionRows.map(row => row.item))
-                : <p className="sa-inspector-empty">没有需要你确认的事。需要批准的工单会排在这里，按风险从高到低。</p>}
-              {attentionSettings || attentionStates.length > 0 ? renderAttentionSettings() : null}
-            </>}
-            {inspectorTab === 'artifacts' && (artifactPath ? (
-              <div className="sa-inspector-preview">
-                <header className="sa-inspector-preview-head">
-                  <button type="button" className="sa-icon" aria-label="返回产物列表" title="返回产物列表" onClick={() => setArtifactPath(null)}><ArrowLeft size={15} /></button>
-                  <span className="sa-inspector-preview-name" title={artifactPath}>{artifactPath}</span>
-                  <button type="button" className="sa-icon" aria-label="关闭预览" title="关闭预览" onClick={() => setArtifactPath(null)}><X size={14} /></button>
-                </header>
-                <div className="sa-inspector-preview-body">
-                  {artifactLoading
-                    ? <p className="sa-inspector-empty">正在读取文件…</p>
-                    : artifactError
-                      ? <p className="sa-inspector-empty">{artifactError}</p>
-                      : artifactPreview
-                        ? <FilePreviewBody projectId={artifactProjectId} preview={artifactPreview} />
-                        : null}
-                </div>
-              </div>
-            ) : artifactFiles.length ? (
-              <div className="sa-inspector-artifacts">
-                <p className="sa-artifacts-hint">点开文件直接在这里预览，不必切到项目页。</p>
-                {artifactFiles.map(file => <button type="button" className="sa-artifact-row" key={file.path} title={`预览 ${file.path}`} onClick={() => setArtifactPath(file.path)}>
-                  <FileKindIcon kind={fileKindFromPath(file.path)} />
-                  <span className="sa-artifact-name">{file.path}</span>
-                  <time>{formatFileTime(file.at)}</time>
-                </button>)}
-              </div>
-            ) : <p className="sa-inspector-empty">{artifactProjectId ? '这次运行还没有留下文件。执行器改动文件后会出现在这里。' : '这个会话没有绑定项目文件夹，暂不能预览文件。'}</p>)}
-          </div>
-          <div className="sa-dock-foot"><span>{runtime.mode === 'cloud' ? '云端运行时' : '本地运行时'}</span><span>{tickets.length} 个工单</span></div>
-        </aside>
-      : <button type="button" className="sa-inspector-tab" aria-label="展开工作详情" title="展开工作详情" onClick={() => setInspectorOpen(true)}>工作</button>)}
+    {view === 'command' && (railWorkbench
+      ? <RailWorkbench
+          key={railTaskKey}
+          taskKey={railTaskKey}
+          open={inspectorOpen}
+          onOpen={() => setInspectorOpen(true)}
+          onClose={() => setInspectorOpen(false)}
+          counts={{ inbox: attentionRows.length, files: artifactFiles.length, changes: artifactFiles.length, tasks: railTaskCount }}
+          slots={{ inbox: railInbox, files: railArtifacts, changes: railChanges, tasks: railTasks, sidechat: railSideChat }}
+          projectId={artifactProjectId}
+          artifacts={artifactFiles}
+          footer={<><span>{runtime.mode === 'cloud' ? '云端运行时' : '本地运行时'}</span><span>{tickets.length} 个工单</span></>}
+        />
+      : inspectorOpen
+        ? <aside className="sa-inspector" aria-label="工作详情">
+            <header className="sa-inspector-head">
+              <div><span className="sa-eyebrow">工作</span><h2>{activeGroup ? `${inspectorRows.length} 个 Agent` : activeTicket ? '工作详情' : '最近工作'}</h2></div>
+              <button type="button" className="sa-icon" aria-label="收起工作详情" title="收起工作详情" onClick={() => setInspectorOpen(false)}><ChevronRight size={15} /></button>
+            </header>
+            <div className="sa-inspector-tabs" role="tablist" aria-label="工作详情分类">
+              {([
+                { id: 'inbox', label: '需要你', count: attentionRows.length },
+                { id: 'artifacts', label: '产物', count: artifactFiles.length },
+              ] as const).map(tab => <button key={tab.id} type="button" role="tab" aria-selected={inspectorTab === tab.id} className={inspectorTab === tab.id ? 'active' : ''} onClick={() => setInspectorTab(tab.id)}>
+                {tab.label}{tab.count ? <span className="sa-tab-count">{tab.count}</span> : null}
+              </button>)}
+            </div>
+            <div className="sa-inspector-list">
+              {inspectorTab === 'inbox' && railInbox}
+              {inspectorTab === 'artifacts' && railArtifacts}
+            </div>
+            <div className="sa-dock-foot"><span>{runtime.mode === 'cloud' ? '云端运行时' : '本地运行时'}</span><span>{tickets.length} 个工单</span></div>
+          </aside>
+        : <button type="button" className="sa-inspector-tab" aria-label="展开工作详情" title="展开工作详情" onClick={() => setInspectorOpen(true)}>工作</button>)}
     <div className={`sa-statusbar ${error ? 'is-offline' : ''}`}>
       <span className="sa-statusbar-live"><i />{error ? '指挥服务未连接' : runtime.mode === 'cloud' ? '云端已连接' : '本地已连接'}</span>
       <span>{runtime.mode === 'cloud' ? '云端运行时' : '本地运行时'}</span>
