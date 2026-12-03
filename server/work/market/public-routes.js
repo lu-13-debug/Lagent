@@ -34,17 +34,21 @@ export function registerPublicMarketRoutes(app, { dir, env = process.env } = {})
     if (versionMeta?.digest) res.setHeader('X-Lagent-Digest', versionMeta.digest);
     res.sendFile(file);
   });
-  app.post('/api/market/publish', express.raw({ type: 'application/zip', limit: '25mb' }), async (req, res) => {
+  // 先校验令牌再读请求体，避免未授权请求占用 25MB 上传解析。
+  const requirePublisher = (req, res, next) => {
     const token = String(env.LAGENT_MARKET_ADMIN_TOKEN || '').trim();
     if (!token) return res.status(503).json({ error: '未配置 LAGENT_MARKET_ADMIN_TOKEN，当前实例不接受发布' });
     const provided = String(req.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
     if (!sameSecret(provided, token)) return res.status(403).json({ error: '发布令牌无效' });
+    next();
+  };
+  app.post('/api/market/publish', requirePublisher, express.raw({ type: 'application/zip', limit: '25mb' }), async (req, res) => {
     if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: '请以 application/zip 发送插件包' });
     const rawChangelog = String(req.get('x-lagent-changelog') || '');
     let changelog = rawChangelog.slice(0, 2000);
     try { changelog = decodeURIComponent(rawChangelog).slice(0, 2000); } catch { /* 非编码文本按原样保留。 */ }
     const built = await inspectPackage(req.body);
     const saved = await store.publish({ ...built, buffer: req.body, changelog });
-    res.status(201).json(saved);
+    res.status(201).json({ ...saved, packageUrl: `/api/market/packages/${encodeURIComponent(saved.plugin.name)}/${encodeURIComponent(saved.version.version)}.zip` });
   });
 }
