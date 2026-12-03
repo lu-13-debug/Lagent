@@ -38,7 +38,8 @@ function parseRange(header, size) {
 }
 
 // 附件读写：上传走 octet-stream 原始体（不需要 multipart 依赖），下载支持 Range。
-export function registerAttachmentRoutes(app, { attachments, publish = () => {} } = {}) {
+// work 与 mobile 共用同一套处理器，只是前缀与鉴权中间件不同。
+export function registerAttachmentApi(app, { attachments, prefix = '/api/work/attachments', publish = () => {} } = {}) {
   if (!attachments) throw new Error('附件路由缺少附件服务');
   const fail = (res, error, fallback) => res.status(error?.status || 500).json({
     error: error?.status ? error.message : fallback,
@@ -54,7 +55,7 @@ export function registerAttachmentRoutes(app, { attachments, publish = () => {} 
     });
   });
 
-  app.post('/api/work/attachments', readBody, async (req, res) => {
+  app.post(prefix, readBody, async (req, res) => {
     try {
       const header = name => {
         const value = typeof req.get === 'function' ? req.get(name) : undefined;
@@ -77,7 +78,7 @@ export function registerAttachmentRoutes(app, { attachments, publish = () => {} 
     }
   });
 
-  app.get('/api/work/attachments', async (req, res) => {
+  app.get(prefix, async (req, res) => {
     try {
       const rows = await attachments.list({
         projectId: typeof req.query?.projectId === 'string' ? req.query.projectId : '',
@@ -89,7 +90,7 @@ export function registerAttachmentRoutes(app, { attachments, publish = () => {} 
     }
   });
 
-  app.get('/api/work/attachments/:id/content', async (req, res) => {
+  app.get(`${prefix}/:id/content`, async (req, res) => {
     try {
       const target = await attachments.fileOf(req.params.id);
       if (!target) return res.status(404).json({ error: '这个附件已经不存在了。', code: 'ATTACHMENT_NOT_FOUND' });
@@ -119,7 +120,7 @@ export function registerAttachmentRoutes(app, { attachments, publish = () => {} 
     }
   });
 
-  app.get('/api/work/attachments/:id/preview', async (req, res) => {
+  app.get(`${prefix}/:id/preview`, async (req, res) => {
     try {
       const target = await attachments.fileOf(req.params.id);
       if (!target) return res.status(404).json({ error: '这个附件已经不存在了。', code: 'ATTACHMENT_NOT_FOUND' });
@@ -139,7 +140,7 @@ export function registerAttachmentRoutes(app, { attachments, publish = () => {} 
     }
   });
 
-  app.delete('/api/work/attachments/:id', async (req, res) => {
+  app.delete(`${prefix}/:id`, async (req, res) => {
     try {
       const result = await attachments.remove(req.params.id);
       publish({ type: 'attachment.removed', payload: { id: result.id, attachment: result.attachment } });
@@ -148,4 +149,9 @@ export function registerAttachmentRoutes(app, { attachments, publish = () => {} 
       fail(res, error, '删除附件失败');
     }
   });
+}
+
+
+export function registerAttachmentRoutes(app, { attachments, publish = () => {} } = {}) {
+  return registerAttachmentApi(app, { attachments, publish, prefix: '/api/work/attachments' });
 }

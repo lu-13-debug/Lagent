@@ -383,6 +383,7 @@ outbox 默认关闭；`LAGENT_WORK_OUTBOX=1` 时启用，工单启动先入队�
 - 项目附件写入 `<project>/.lagent/attachments/<taskId>/`，并追加 `.lagent/` 到该仓库 `.git/info/exclude`，不污染 `git status`；无项目或远端项目写入数据目录的 `attachments/files/<taskId>/`，此时 `storedPath` 不能当作本机路径使用。
 - `GET /api/work/attachments?projectId=&taskId=` 列出任务附件；`GET /api/work/attachments/:id/content` 支持 `Range`（206/416），HTML 一律以 `attachment` 下载并带 CSP sandbox；`GET /api/work/attachments/:id/preview?thumb=1` 返回 webp 预览或缩略图；`DELETE /api/work/attachments/:id` 删除记录，仍被其它附件引用的 blob 保留。
 - `POST /api/work/conversations/:id/messages`、`POST /api/work/chats/:id/messages` 与 `POST /api/work/command` 接受 `attachments:[id]`。服务端只向执行上下文注入名称、类型、路径与文本前 200 行，不注入二进制；附件项目必须与消息项目一致，否则忽略。
+- 手机端使用同一实现，路由挂在 `/api/mobile/attachments`（同样支持上传、列表、Range 内容、预览、删除），必须先通过设备 token 鉴权；手机消息 `POST /api/mobile/conversations/:id/messages` 接受 `attachments:[id]`，附件不属于该会话工作文件夹时返回 400，不静默丢弃。
 
 ### 安全边界
 

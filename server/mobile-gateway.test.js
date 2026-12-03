@@ -5,10 +5,12 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
+import sharp from 'sharp';
 import { createApp } from './app.js';
 import { createCloudApp } from './cloud-app.js';
 import { tokenHash } from './accounts.js';
 import { createProjectFiles } from './work/project-files.js';
+import { createAttachmentService } from './work/attachments.js';
 import {
   MOBILE_DEVICE_TTL_MS,
   MOBILE_NOTIFICATION_MAX,
@@ -622,4 +624,91 @@ test('项目在本机节点时，移动端文件列表、预览与下载改走�
   assert.equal(await downloaded.text(), '# 节点报告');
   assert.equal(calls.at(-1).op, 'read');
   assert.equal(existsSync(join(dir, 'relayed-download.md')), false, '临时文件在下载后清理');
+});
+
+
+test('手机附件：设备 token 上传、预览与消息注入，跨项目被拒绝', async t => {
+  const dir = tempDir('mobile-attach-');
+  const root = join(dir, 'project');
+  mkdirSync(root, { recursive: true });
+  const project = { id: 'p1', name: '手机项目', path: root, remote: false };
+  const other = { id: 'p2', name: '另一个项目', path: join(dir, 'other'), remote: false };
+  mkdirSync(other.path, { recursive: true });
+  const attachments = createAttachmentService({
+    dataDir: join(dir, 'data'),
+    projectOf: id => [project, other].find(item => item.id === id) || null,
+    now: () => '2026-12-04T00:00:00.000Z'
+  });
+  const inputs = [];
+  const conversation = { id: 'c1', projectId: 'p1', turns: [], participants: ['model'] };
+  const engine = {
+    getConversation: id => id === 'c1' ? { conversation, tickets: [] } : null,
+    conversationMessage: async (id, input) => {
+      inputs.push({ id, input });
+      return { conversation, turn: { id: 'turn-1' }, tickets: [] };
+    },
+    policy: () => ({ allowedExecutors: ['model'] })
+  };
+  const gateway = new MobileGateway({ dataDir: join(dir, 'gateway') });
+  const app = express();
+  app.use(express.json());
+  registerMobileWorkRoutes(app, gateway, { engine, ownerId: 'owner-a', attachments });
+  app.use((error, _req, res, _next) => res.status(error.status || 500).json({ error: error.message, code: error.code }));
+  const { server, base } = await serve(app);
+  t.after(async () => { await stop(server, app); gateway.close(); rmSync(dir, { recursive: true, force: true }); });
+  const token = issueDevice(gateway).deviceToken;
+  const headers = {
+    authorization: `Bearer ${token}`,
+    'content-type': 'application/octet-stream',
+    'x-attachment-task': 'draft-mobile-1',
+    'x-attachment-project': 'p1',
+    'x-attachment-name': encodeURIComponent('手机记录.txt'),
+    'x-attachment-mime': 'text/plain',
+    'x-attachment-source': 'camera'
+  };
+
+  const anonymous = await fetch(`${base}/api/mobile/attachments`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-attachment-task': 'draft-anon', 'x-attachment-name': 'x.txt' }, body: '未授权' });
+  assert.equal(anonymous.status, 401);
+
+  const upload = await fetch(`${base}/api/mobile/attachments`, { method: 'POST', headers, body: '手机上传内容' });
+  assert.equal(upload.status, 201, await upload.clone().text());
+  const { attachment } = await upload.json();
+  assert.equal(attachment.source, 'camera');
+  assert.match(attachment.storedPath, /^\.lagent\/attachments\/draft-mobile-1\//);
+
+  const png = await sharp({ create: { width: 16, height: 16, channels: 3, background: { r: 20, g: 40, b: 60 } } }).png().toBuffer();
+  const image = await fetch(`${base}/api/mobile/attachments`, {
+    method: 'POST',
+    headers: { ...headers, 'x-attachment-task': 'draft-mobile-2', 'x-attachment-name': encodeURIComponent('拍照.png'), 'x-attachment-mime': 'image/png', 'x-attachment-source': 'album' },
+    body: png
+  });
+  const imageRow = (await image.json()).attachment;
+  const preview = await fetch(`${base}/api/mobile/attachments/${imageRow.id}/preview?thumb=1`, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.headers.get('content-type'), 'image/webp');
+  assert.equal(preview.headers.get('x-content-type-options'), 'nosniff');
+
+  const content = await fetch(`${base}/api/mobile/attachments/${attachment.id}/content`, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(content.status, 200);
+  assert.equal(await content.text(), '手机上传内容');
+
+  const sent = await request(base, '/api/mobile/conversations/c1/messages', {
+    method: 'POST', token, body: { text: '看看附件', mode: 'auto', attachments: [attachment.id] }
+  });
+  assert.equal(sent.status, 201);
+  assert.deepEqual(inputs[0].input.attachments, [attachment.id]);
+  assert.match(inputs[0].input.commandContext, /手机记录\.txt/);
+  assert.match(inputs[0].input.commandContext, /手机上传内容/);
+  assert.equal(inputs[0].input.text, '看看附件', '用户可见消息保持原文');
+
+  const foreign = await attachments.add({ projectId: 'p2', taskId: 'draft-mobile-3', name: '别的.txt', mime: 'text/plain', buffer: Buffer.from('跨项目') });
+  const rejected = await request(base, '/api/mobile/conversations/c1/messages', {
+    method: 'POST', token, body: { text: '跨项目', mode: 'auto', attachments: [foreign.attachment.id] }
+  });
+  assert.equal(rejected.status, 400);
+  assert.match((await rejected.json()).error, /不属于这个会话/);
+
+  const removed = await fetch(`${base}/api/mobile/attachments/${attachment.id}`, { method: 'DELETE', headers: { authorization: `Bearer ${token}` } });
+  assert.equal(removed.status, 200);
+  assert.equal((await fetch(`${base}/api/mobile/attachments/${attachment.id}/content`, { headers: { authorization: `Bearer ${token}` } })).status, 404);
 });

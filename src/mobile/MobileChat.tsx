@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Menu, MoreHorizontal, Plus, RefreshCw, Send, Terminal, X } from 'lucide-react';
+import { Check, Menu, MoreHorizontal, Paperclip, Plus, RefreshCw, Send, Terminal, X } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { mobileApi, MobileApiError } from './mobile-api';
 import { MobileCommand } from './MobileCommand';
+import { AttachmentSheet, MobileAttachmentStrip, attachmentsMatchProject, useMobileAttachments } from './AttachmentSheet';
+import { useUiFlag } from '../ui-flags';
 import { MobileThinking } from './MobileThinking';
 import {
   assistantReport, collaboratorEfforts, conversationTitle, conversationWorkspace, groupConversations, lagentEfforts,
@@ -77,6 +79,23 @@ export function MobileChat({ token, bootstrap, event, refreshKey, onOpenTicket, 
   const clientRequestId = useRef('');
   const lastLoaded = useRef('');
   const loadedTickets = useRef(new Set<string>());
+
+  // 附件按当前会话/工作文件夹分桶；切换会话或项目时清空，避免把 A 项目的文件发到 B 项目。
+  const attachmentsEnabled = useUiFlag('attachments');
+  const attachmentProjectId = conversation?.projectId || projectId || '';
+  const attachments = useMobileAttachments({ token, projectId: attachmentProjectId, onToast });
+  const [attachOpen, setAttachOpen] = useState(false);
+  const holdAttachments = useRef(false);
+  const lastAttachmentProject = useRef(attachmentProjectId);
+  // 切换会话/项目时清空附件；新会话发送时的 activeId 变化不清空，失败重试还留着文件。
+  useEffect(() => {
+    const projectChanged = lastAttachmentProject.current !== attachmentProjectId;
+    lastAttachmentProject.current = attachmentProjectId;
+    if (!projectChanged && holdAttachments.current) { holdAttachments.current = false; return; }
+    holdAttachments.current = false;
+    attachments.clear();
+    setAttachOpen(false);
+  }, [activeId, attachmentProjectId]);
 
   const agents = bootstrap?.agents || [];
   const projects = bootstrap?.projects || [];
@@ -261,6 +280,11 @@ export function MobileChat({ token, bootstrap, event, refreshKey, onOpenTicket, 
     const text = draft.trim();
     if (!text || busy) return;
     if (text.length > MAX_LENGTH) { setError(`消息不能超过 ${MAX_LENGTH} 字`); return; }
+    if (attachmentsEnabled && attachments.pendingCount > 0) { setError('还有附件没上传完成，请重试或移除后再发送'); return; }
+    if (attachmentsEnabled && attachments.items.length && !attachmentsMatchProject(attachments.items, attachmentProjectId)) {
+      setError('附件是在另一个工作文件夹下添加的，请移除后重新选择'); return;
+    }
+    const attachmentIds = attachmentsEnabled ? attachments.readyIds : [];
     if (mode === 'multi' && collaborators.length === 0) { setError('多 Agent 模式至少选择一个协作 Agent'); return; }
     if (bootstrap?.lagent && !bootstrap.lagent.ready) { setError('Lagent 尚未配置模型，请到电脑端设置'); return; }
     if (!clientRequestId.current) clientRequestId.current = `mobile-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -274,6 +298,7 @@ export function MobileChat({ token, bootstrap, event, refreshKey, onOpenTicket, 
           ...(projectId ? { projectId } : {})
         });
         id = created.conversation.id;
+        holdAttachments.current = true;
         setActiveId(id);
         lastLoaded.current = id;
         setConversation({ ...created.conversation, turns: [], hasMore: false, nextBefore: null });
@@ -287,9 +312,12 @@ export function MobileChat({ token, bootstrap, event, refreshKey, onOpenTicket, 
         ...(mode === 'multi' ? { agentIds: collaborators } : {}),
         ...(settings ? { settings } : {}),
         ...(effortMap ? { efforts: effortMap } : {}),
+        ...(attachmentIds.length ? { attachments: attachmentIds } : {}),
         clientRequestId: clientRequestId.current
       });
       setDraft('');
+      attachments.clear();
+      setAttachOpen(false);
       clientRequestId.current = '';
       setConversation(previous => previous && previous.id === id
         ? { ...previous, ...result.conversation, turns: mergeTurns(previous.turns, [result.turn]) }
@@ -427,7 +455,9 @@ export function MobileChat({ token, bootstrap, event, refreshKey, onOpenTicket, 
         {!conversation && <button type="button" className={projectId ? 'active' : ''} onClick={() => setSheet('project')}>{projectId ? projectName(projectId) : '工作文件夹'}</button>}
         {conversation && <span className="mob-chip" title="会话工作区">{workspaceLabel(conversation.projectId)}</span>}
       </div>
+      {attachmentsEnabled && <MobileAttachmentStrip items={attachments.items} onOpen={() => setAttachOpen(true)} />}
       <div className="mob-composer-input">
+        {attachmentsEnabled && <button type="button" className="mob-attach-button" aria-label="添加附件" title="拍照、相册或文件" onClick={() => setAttachOpen(true)}><Paperclip size={18} /></button>}
         <textarea
           value={draft} rows={1} aria-label="消息"
           onChange={input => setDraft(input.target.value)}
@@ -486,6 +516,11 @@ export function MobileChat({ token, bootstrap, event, refreshKey, onOpenTicket, 
       onClose={() => setSheet('')} onToggle={toggleAgent} onEffort={chooseAgentEffort}
     />}
     {sheet === 'project' && <ProjectSheet projects={projects} selected={projectId} onClose={() => setSheet('')} onChoose={chooseProject} />}
+    {attachmentsEnabled && <AttachmentSheet
+      open={attachOpen} items={attachments.items} onAdd={attachments.addFiles}
+      onRemove={attachments.remove} onRetry={key => attachments.retry(key)} onCancel={attachments.cancel}
+      onMove={attachments.move} onConfirm={key => attachments.retry(key, true)} onClose={() => setAttachOpen(false)}
+    />}
 
     {tools && <div className="mob-sheet-layer" role="dialog" aria-modal="true" aria-label="工具指令">
       <button type="button" className="mob-sheet-backdrop" aria-label="关闭" onClick={() => setTools(false)} />

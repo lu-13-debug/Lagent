@@ -7,6 +7,7 @@ import { projectFileMime } from './work/project-files.js';
 import { clipReportText, reportTextOfReport } from './work/report-text.js';
 import { isEffort } from './work/efforts.js';
 import { parseEventCursor } from './work/sse-v2.js';
+import { registerAttachmentApi } from './work/attachment-routes.js';
 
 export const MOBILE_PAIR_TTL_MS = 5 * 60 * 1000;
 export const MOBILE_DEVICE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
@@ -1028,7 +1029,7 @@ export function registerMobilePushRoutes(app, gateway, { ownerId, push } = {}) {
   });
 }
 
-export function registerMobileWorkRoutes(app, gateway, { engine, executors, ownerId, onConnect, runEvents = null, approvals = null, decideApproval = null, toolRegistry = null } = {}) {
+export function registerMobileWorkRoutes(app, gateway, { engine, executors, ownerId, onConnect, runEvents = null, approvals = null, decideApproval = null, toolRegistry = null, attachments = null } = {}) {
   if (!gateway || !engine) throw new TypeError('移动 Work 路由需要 gateway 与 engine');
   const auth = req => {
     if (req.mobileAuthenticated === true && req.mobileDevice) {
@@ -1036,6 +1037,21 @@ export function registerMobileWorkRoutes(app, gateway, { engine, executors, owne
       return req.mobileDevice;
     }
     return gateway.authenticateRequest(req, { ownerId });
+  };
+  // 附件沿用 work 的读写实现，但必须先过设备 token，且只读写当前账号工作区的数据。
+  if (attachments) {
+    app.use('/api/mobile/attachments', (req, res, next) => {
+      try { auth(req); next(); }
+      catch (error) { res.status(error?.status || 401).json({ error: error?.message || '设备认证失败', code: error?.code }); }
+    });
+    registerAttachmentApi(app, { attachments, prefix: '/api/mobile/attachments' });
+  }
+  const attachmentIdsOf = value => {
+    if (value === undefined) return [];
+    if (!Array.isArray(value)) throw mobileError('attachments 必须是数组', 400);
+    const ids = [...new Set(value.map(item => typeof item === 'string' ? item.trim() : '').filter(Boolean))];
+    if (ids.length > 30) throw mobileError('一条消息最多 30 个附件', 400);
+    return ids;
   };
   const MOBILE_AGENT_KINDS = new Set(['model', 'cli']);
   const LAGENT_ID = 'model';
@@ -1179,6 +1195,8 @@ export function registerMobileWorkRoutes(app, gateway, { engine, executors, owne
   app.post('/api/mobile/conversations/:id/messages', async (req, res) => {
     auth(req);
     const text = readText(req.body?.text, 3000, '消息须为 1–3000 字');
+    const attachmentIds = attachmentIdsOf(req.body?.attachments);
+    if (attachmentIds.length && !attachments) throw mobileError('附件功能未启用', 400);
     const mode = req.body?.mode === 'multi' ? 'multi' : 'auto';
     let agentIds = [LAGENT_ID];
     if (mode === 'multi') {
@@ -1195,7 +1213,17 @@ export function registerMobileWorkRoutes(app, gateway, { engine, executors, owne
       }
       clientRequestId = req.body.clientRequestId.trim();
     }
-    const result = await engine.conversationMessage(req.params.id, { text, mode, agentIds, settings, efforts, clientRequestId, autoRun: true });
+    let attached = null;
+    if (attachmentIds.length) {
+      const current = engine.getConversation(req.params.id)?.conversation;
+      const resolved = await attachments.contextFor(attachmentIds, { projectId: current?.projectId || '' });
+      if (!resolved.ids.length) throw mobileError('附件不属于这个会话的工作文件夹，请重新上传', 400);
+      attached = resolved;
+    }
+    const result = await engine.conversationMessage(req.params.id, {
+      text, mode, agentIds, settings, efforts, clientRequestId, autoRun: true,
+      ...(attached ? { attachments: attached.ids, commandContext: attached.block } : {})
+    });
     res.status(201).json({
       conversation: sanitizeMobileConversationSummary(result?.conversation),
       turn: sanitizeMobileTurn(result?.turn),

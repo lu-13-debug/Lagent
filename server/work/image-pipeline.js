@@ -75,12 +75,26 @@ async function loadSharp() {
   }
 }
 
+// 官方 sharp 预编译包只解码 AVIF，不含 HEIC；用 heic-convert（libheif wasm）先转 JPEG。
+export async function decodeHeic(buffer) {
+  try {
+    const module = await import('heic-convert');
+    const convert = module.default || module;
+    const jpeg = await convert({ buffer, format: 'JPEG', quality: 0.92 });
+    return Buffer.from(jpeg);
+  } catch {
+    return null;
+  }
+}
+
 export async function prepareImage(buffer, { maxEdge = MAX_EDGE, thumbEdge = THUMB_EDGE } = {}) {
   const sniffed = sniffImage(buffer);
   const sharp = await loadSharp();
   if (!sharp) return { width: sniffed?.width || 0, height: sniffed?.height || 0, mime: sniffed?.mime || '', preview: null, thumbnail: null };
   try {
-    const image = sharp(buffer, { failOn: 'error', limitInputPixels: 80_000_000 });
+    // HEIC 先转 JPEG；预览输出不写元数据，EXIF 中的 GPS 不会进入 webp。
+    const working = sniffed?.mime === 'image/heic' ? (await decodeHeic(buffer)) || buffer : buffer;
+    const image = sharp(working, { failOn: 'error', limitInputPixels: 80_000_000 });
     const meta = await image.metadata();
     const swap = [5, 6, 7, 8].includes(meta.orientation || 1);
     const width = swap ? meta.height : meta.width;

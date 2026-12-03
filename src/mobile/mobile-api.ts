@@ -39,7 +39,7 @@ export const mobileApi = {
     mobileRequest<{ ok: boolean }>(`/conversations/${encodeURIComponent(id)}`, token, { method: 'DELETE' }),
   sendMessage: (token: string, id: string, input: {
     text: string; mode: 'auto' | 'multi'; agentIds?: string[];
-    settings?: MobileChatSettings | null; efforts?: MobileEfforts; clientRequestId?: string;
+    settings?: MobileChatSettings | null; efforts?: MobileEfforts; clientRequestId?: string; attachments?: string[];
   }) => mobileRequest<{ conversation: MobileConversationSummary; turn: MobileTurn; tickets: MobileTicket[] }>(
     `/conversations/${encodeURIComponent(id)}/messages`, token, { method: 'POST', body: JSON.stringify(input) }, 60000
   ),

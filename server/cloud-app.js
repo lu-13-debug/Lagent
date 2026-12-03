@@ -338,6 +338,10 @@ export function createCloudApp(options = {}) {
     // 工单产物列表、预览与签名下载；下载地址自带令牌，仍由路由自身校验。
     if (method === 'GET' && (/^\/api\/mobile\/tickets\/[^/]+\/files$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+\/file\/preview$/.test(route) || /^\/api\/mobile\/files\/[^/]+$/.test(route))) return true;
     if ((method === 'PATCH' || method === 'DELETE') && /^\/api\/mobile\/conversations\/[^/]+$/.test(route)) return true;
+    // 手机附件：上传、列表、原文件/预览读取与删除。
+    if (method === 'POST' && route === '/api/mobile/attachments') return true;
+    if (method === 'GET' && (route === '/api/mobile/attachments' || /^\/api\/mobile\/attachments\/[^/]+\/(content|preview)$/.test(route))) return true;
+    if (method === 'DELETE' && /^\/api\/mobile\/attachments\/[^/]+$/.test(route)) return true;
     return method === 'POST' && (route === '/api/mobile/command' || route === '/api/mcp' || route === '/api/mobile/notifications/read-all' || route === '/api/mobile/conversations' || route === '/api/mobile/push/subscribe' || route === '/api/mobile/push/unsubscribe' || /^\/api\/mobile\/conversations\/[^/]+\/messages$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+\/file\/link$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+\/actions$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+\/permissions\/[^/]+$/.test(route) || /^\/api\/mobile\/notifications\/[^/]+\/read$/.test(route) || /^\/api\/mobile\/approvals\/[^/]+\/decision$/.test(route) || /^\/api\/mobile\/tools\/[^/]+\/state$/.test(route) || /^\/api\/mobile\/market\/[^/]+\/install$/.test(route));
   };
   app.use((req, res, next) => {

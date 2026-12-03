@@ -128,6 +128,24 @@ test('图片管道生成 webp 预览与缩略图，尺寸按 EXIF 方向修正',
   assert.equal(preview.subarray(8, 12).toString('latin1'), 'WEBP');
 });
 
+test('AVIF 转码为 webp，预览不带 EXIF/GPS，原图保留', async t => {
+  const { attachments, project } = fixture(t);
+  const avif = await sharp({ create: { width: 24, height: 16, channels: 3, background: { r: 10, g: 20, b: 30 } } }).avif().toBuffer();
+  const converted = await attachments.add({ projectId: 'p1', taskId: 'media', name: '照片.avif', mime: 'image/avif', buffer: avif });
+  const webp = readFileSync(path.join(project.path, converted.attachment.previewPath));
+  assert.equal(webp.subarray(8, 12).toString('latin1'), 'WEBP');
+  assert.equal(converted.attachment.width, 24);
+
+  const jpeg = await sharp({ create: { width: 20, height: 20, channels: 3, background: { r: 1, g: 2, b: 3 } } })
+    .jpeg().withMetadata({ exif: { IFD0: { Copyright: 'LAGENT-EXIF' } } }).toBuffer();
+  assert.equal(jpeg.includes(Buffer.from('LAGENT-EXIF')), true, '测试图片确实带 EXIF');
+  const photo = await attachments.add({ projectId: 'p1', taskId: 'media', name: '带定位.jpg', mime: 'image/jpeg', buffer: jpeg });
+  const preview = readFileSync(path.join(project.path, photo.attachment.previewPath));
+  assert.equal(preview.includes(Buffer.from('LAGENT-EXIF')), false, '预览不能带原图 EXIF');
+  assert.equal((await sharp(preview).metadata()).exif, undefined);
+  assert.ok(existsSync(path.join(project.path, photo.attachment.storedPath)), '原图保留');
+});
+
 test('压缩包只列目录，不解压', async t => {
   const { attachments } = fixture(t);
   const zip = new JSZip();

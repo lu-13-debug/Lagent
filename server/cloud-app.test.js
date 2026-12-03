@@ -78,7 +78,12 @@ test('云端移动文件接口进入鉴权而不是被路由白名单拦成 404'
     ['/api/mobile/approvals/demo/decision', 'POST'],
     ['/api/mobile/capabilities', 'GET'],
     ['/api/mobile/tools/builtin%3Aterminal/state', 'POST'],
-    ['/api/mobile/market/sample/install', 'POST']
+    ['/api/mobile/market/sample/install', 'POST'],
+    ['/api/mobile/attachments', 'GET'],
+    ['/api/mobile/attachments', 'POST'],
+    ['/api/mobile/attachments/att_demo/content', 'GET'],
+    ['/api/mobile/attachments/att_demo/preview', 'GET'],
+    ['/api/mobile/attachments/att_demo', 'DELETE']
   ]) assert.equal((await anon.api(route, method, method === 'GET' || method === 'DELETE' ? undefined : {})).status, 401, `${method} ${route}`);
   // 未登记的手机接口仍然保持 404，避免把 /api/mobile 变成任意路由入口。
   assert.equal((await anon.api('/api/mobile/unknown')).status, 404);
