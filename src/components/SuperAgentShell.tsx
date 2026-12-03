@@ -21,6 +21,7 @@ import { lagentOnlySuggestion } from '../agent-choice';
 import { teamBudget } from '../budget';
 import { buildRunTopology } from '../run-topology';
 import { SkillsPanel } from './SkillsPanel';
+import { PluginCommandPicker } from './PluginCommandPicker';
 import { WorkOpsPanel } from './WorkOpsPanel';
 import { ToolRegistryPanel } from './ToolRegistryPanel';
 import { ConnectorsPanel } from './ConnectorsPanel';
@@ -2713,6 +2714,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
                 </label>
               </>;
             })()}
+            <PluginCommandPicker projectId={activeProjectChat?.projectId || folderState.projectId || undefined} onPick={body => setCommand(body)} disabled={sending} />
             {projectChatId && activeProjectChat && activeChatAgent && (activeChatAgent === 'model' || agents.find(agent => agent.id === activeChatAgent)?.kind === 'cli') && (activeChatAgent === 'model'
               ? <ChatModelPicker chatId={activeProjectChat.id} value={activeChatModel} onChange={updateActiveChatModel} disabled={sending} />
               : <CliModelPicker executorId={activeChatAgent} executorName={executorNames[activeChatAgent] || activeChatAgent} value={cliChoiceOf(cliChoiceKey(activeProjectChat.id, activeChatAgent, activeProjectChat.executorId))} onChange={next => saveCliChoice(cliChoiceKey(activeProjectChat.id, activeChatAgent, activeProjectChat.executorId), next)} disabled={sending} />)}

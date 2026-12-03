@@ -1,5 +1,6 @@
 import express from 'express';
 import path from 'node:path';
+import { timingSafeEqual } from 'node:crypto';
 import { createWorkEngine } from './engine.js';
 import { createBackupService } from './backup.js';
 import { scanHistoricalUsage } from './session-usage.js';
@@ -30,6 +31,7 @@ import { registerMcpRoutes } from './mcp.js';
 import { createMcpTokenService } from './mcp-tokens.js';
 import { createRoutineService, ROUTINE_KINDS } from './routines.js';
 import { createMcpBridge, loadMcpServers, normalizeMcpServers } from './mcp-client.js';
+import { listMcpConfig, publicMcpServer, saveMcpConfig } from './mcp-config.js';
 import { createImNotifier } from './im-notify.js';
 import { createLiveService, SENSITIVE_TITLE } from './live-session.js';
 import { withNodeProviders } from './providers.js';
@@ -54,7 +56,7 @@ export function projectStateOf(workspace) {
   }
 }
 
-export function registerWork(app,store,executor,{isSessionValid,onConnect,mobileGateway,mobileOwnerId,onMobileEventConnect,planner,windowBridge,providerRegistry,workspace,brain,ownerId='local',allowFilesystemBrowser=false,mcpTokenIndex=null,webPush:webPushImpl=null}={}) {
+export function registerWork(app,store,executor,{isSessionValid,onConnect,mobileGateway,mobileOwnerId,onMobileEventConnect,planner,windowBridge,providerRegistry,workspace,brain,ownerId='local',allowFilesystemBrowser=false,mcpTokenIndex=null,webPush:webPushImpl=null,home,marketDir,marketRemoteUrl}={}) {
   // P0.1：双写 run-event，并让 SSE 带上 id/after_seq。默认开启；LAGENT_RUN_EVENTS=0 退回旧路径。
   const runEventsOn=(process.env.LAGENT_RUN_EVENTS||'').trim()!=='0';
   const positiveInt=(value,fallback)=>{const n=Number(value);return Number.isSafeInteger(n)&&n>0?n:fallback;};
@@ -256,7 +258,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     dataDir: path.dirname(store.dbPath),
     enabled: (process.env.LAGENT_WORKTREE || '1').trim() !== '0'
   });
-  const engine=createWorkEngine(store,executor,publish,{planner,windowBridge,workspace,brain,runEvents,approvals,checkpoints,worktrees,nodeHub:()=>app.locals.nodeHub,outboxEnabled:process.env.LAGENT_WORK_OUTBOX==='1'});
+  const engine=createWorkEngine(store,executor,publish,{planner,windowBridge,workspace,brain,runEvents,approvals,checkpoints,worktrees,nodeHub:()=>app.locals.nodeHub,outboxEnabled:process.env.LAGENT_WORK_OUTBOX==='1',home,ownerId,marketDir,marketRemoteUrl});
   // 评审发回 Agent：优先落到来源工单所在的项目对话；其次是会话本身。
   const dispatchReview=async input=>{
     let chatId='';
@@ -698,6 +700,40 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   app.post('/api/work/plugins/:id/disable',async(req,res)=>{res.json(await engine.disablePlugin(req.params.id,{scope:req.body?.scope}));});
   app.post('/api/work/plugins/:id/update',async(req,res)=>{res.json(await engine.updatePlugin(req.params.id));});
   app.delete('/api/work/plugins/:id',async(req,res)=>{res.json(await engine.uninstallPlugin(req.params.id));});
+  // 自建插件市场：目录、包下载与发布；发布只接受 zip，令牌来自 LAGENT_MARKET_ADMIN_TOKEN。
+  const sameSecret=(left,right)=>{
+    const a=Buffer.from(String(left||''));const b=Buffer.from(String(right||''));
+    return a.length===b.length&&timingSafeEqual(a,b);
+  };
+  app.get('/api/market/plugins',async(req,res)=>{res.json(await engine.marketCatalog({query:req.query?.q}));});
+  app.get('/api/market/plugins/:name',async(req,res)=>{res.json(await engine.marketPlugin(req.params.name));});
+  app.get('/api/market/packages/:name/:version',(req,res)=>{
+    const info=engine.marketPackage(req.params.name,String(req.params.version||'').replace(/\.zip$/i,''));
+    res.setHeader('Content-Type','application/zip');
+    res.setHeader('Content-Length',String(info.size));
+    res.setHeader('X-Lagent-Digest',info.digest);
+    res.sendFile(info.file);
+  });
+  app.post('/api/market/publish',express.raw({type:'application/zip',limit:'25mb'}),async(req,res)=>{
+    const token=String(process.env.LAGENT_MARKET_ADMIN_TOKEN||'').trim();
+    if(!token)return res.status(503).json({error:'未配置 LAGENT_MARKET_ADMIN_TOKEN，当前实例不接受发布'});
+    const provided=String(req.get('authorization')||'').replace(/^Bearer\s+/i,'').trim();
+    if(!sameSecret(provided,token))return res.status(403).json({error:'发布令牌无效'});
+    if(!Buffer.isBuffer(req.body)||!req.body.length)return res.status(400).json({error:'请以 application/zip 发送插件包'});
+    // HTTP 头只能是 ByteString；中文说明由发布脚本 encodeURIComponent 后再传。
+    const rawChangelog=String(req.get('x-lagent-changelog')||'');
+    let changelog=rawChangelog.slice(0,2000);
+    try{changelog=decodeURIComponent(rawChangelog).slice(0,2000);}catch{/* 非编码文本按原样保留。 */}
+    res.status(201).json(await engine.publishMarketPlugin(req.body,{changelog}));
+  });
+  app.get('/api/work/market/installed',(_req,res)=>res.json(engine.marketInstalled()));
+  app.post('/api/work/market/install',async(req,res)=>{res.status(201).json(await engine.installMarketPlugin(req.body||{}));});
+  app.post('/api/work/market/:id/enable',(req,res)=>res.json(engine.enableMarketPlugin(req.params.id)));
+  app.post('/api/work/market/:id/disable',(req,res)=>res.json(engine.disableMarketPlugin(req.params.id)));
+  app.post('/api/work/market/:id/update',async(req,res)=>{res.json(await engine.updateMarketPlugin(req.params.id));});
+  app.post('/api/work/market/:id/mcp',(req,res)=>res.json(engine.setMarketPluginMcp(req.params.id,req.body?.enabled!==false)));
+  app.delete('/api/work/market/:id',(req,res)=>res.json(engine.removeMarketPlugin(req.params.id)));
+  app.get('/api/work/commands',(req,res)=>res.json(engine.marketCommands(req.query?.projectId)));
   app.get('/api/work/projects/:id/changes',(req,res)=>res.json({changes:engine.projectChanges(req.params.id)}));
   app.post('/api/work/projects/:id/changes',(req,res)=>res.status(201).json({change:engine.recordProjectChange(req.params.id,req.body)}));
   app.delete('/api/work/projects/:id/changes/:changeId',(req,res)=>res.json(engine.deleteProjectChange(req.params.id,req.params.changeId)));
@@ -729,9 +765,8 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   app.post('/api/work/live/:id/takeover',(req,res)=>res.json({session:live.takeover(req.params.id)}));
   app.post('/api/work/live/:id/stop',(req,res)=>res.json(live.stop(req.params.id)));
   // MCP 客户端配置：只保存显式添加的服务器；env 值写库但不回显，只返回键名。
-  const mcpConfigKey=`mcp-servers-v1:${ownerId}`;
-  const mcpRows=()=>store.config(mcpConfigKey)||[];
-  const publicMcp=row=>({id:row.id,name:row.name,command:row.command,args:row.args||[],enabled:row.enabled!==false,tools:row.tools||[],envKeys:Object.keys(row.env||{}),cwd:row.cwd||''});
+  const mcpRows=()=>listMcpConfig(store,ownerId);
+  const publicMcp=publicMcpServer;
   app.get('/api/work/mcp/servers',(_req,res)=>res.json({servers:mcpRows().map(publicMcp),projectConfig:process.env.LAGENT_MCP_PROJECT_CONFIG==='1'}));
   app.post('/api/work/mcp/servers',(req,res)=>{
     const body=req.body||{};
@@ -740,13 +775,13 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     const next={...(body.env&&typeof body.env==='object'?{env:row.env}:{}),id:row.id,name:row.name,command:row.command,args:row.args,enabled:row.enabled,tools:row.tools||[],...(row.cwd?{cwd:row.cwd}:{})};
     const rows=mcpRows().filter(item=>item.id!==next.id);
     if(rows.length>=10)throw Object.assign(new Error('最多配置 10 个 MCP 服务器'),{status:429});
-    store.config(mcpConfigKey,[...rows,next]);
+    saveMcpConfig(store,ownerId,[...rows,next]);
     res.status(201).json({server:publicMcp(next)});
   });
   app.delete('/api/work/mcp/servers/:id',(req,res)=>{
     const rows=mcpRows();
     if(!rows.some(row=>row.id===req.params.id))throw Object.assign(new Error('MCP 服务器不存在'),{status:404});
-    store.config(mcpConfigKey,rows.filter(row=>row.id!==req.params.id));
+    saveMcpConfig(store,ownerId,rows.filter(row=>row.id!==req.params.id));
     res.json({ok:true,id:req.params.id});
   });
   app.post('/api/work/mcp/test',async(req,res)=>{

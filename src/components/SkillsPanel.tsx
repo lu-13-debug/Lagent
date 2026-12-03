@@ -1,17 +1,19 @@
 import { useEffect, useState } from 'react';
-import { BookOpen, Check, Download, Package, Plug, RefreshCw, Trash2, X } from 'lucide-react';
+import { BookOpen, Check, Copy, Download, Package, Plug, RefreshCw, Store, Terminal, Trash2, X } from 'lucide-react';
 import { api } from '../api';
-import type { WorkPluginMarketplace, WorkPlugins, WorkProject, WorkSkill, WorkSkillCatalogEntry, WorkSkillPreview, WorkSkillScope } from '../superagent';
+import type { WorkCommand, WorkInstalledPlugin, WorkMarketCatalog, WorkMarketPlugin, WorkPluginMarketplace, WorkPlugins, WorkProject, WorkSkill, WorkSkillCatalogEntry, WorkSkillPreview, WorkSkillScope } from '../superagent';
 import { AsyncRegion } from './AsyncRegion';
 import { Spinner } from './ui';
 
 type Notify = (message: string, error?: boolean) => void;
-type Tab = 'installed' | 'discover' | 'plugins' | 'sources';
+type Tab = 'installed' | 'discover' | 'market' | 'commands' | 'plugins' | 'sources';
 
 const TABS: { id: Tab; label: string; icon: typeof Package }[] = [
-  { id: 'installed', label: '已安装', icon: Check },
+  { id: 'installed', label: '已安装技能', icon: Check },
   { id: 'discover', label: '发现', icon: Download },
-  { id: 'plugins', label: '插件市场', icon: Plug },
+  { id: 'market', label: '插件市场', icon: Store },
+  { id: 'commands', label: '命令', icon: Terminal },
+  { id: 'plugins', label: 'Claude 市场', icon: Plug },
   { id: 'sources', label: '来源', icon: BookOpen },
 ];
 
@@ -31,11 +33,16 @@ export function SkillsPanel({ projects, notify }: { projects: WorkProject[]; not
   const [skills, setSkills] = useState<WorkSkill[]>([]);
   const [catalog, setCatalog] = useState<WorkSkillCatalogEntry[]>([]);
   const [plugins, setPlugins] = useState<WorkPlugins | null>(null);
+  const [market, setMarket] = useState<WorkMarketCatalog | null>(null);
+  const [marketInstalled, setMarketInstalled] = useState<WorkInstalledPlugin[]>([]);
+  const [commands, setCommands] = useState<WorkCommand[]>([]);
   const [busy, setBusy] = useState('');
   const [skillsLoading, setSkillsLoading] = useState(true);
   const [skillsError, setSkillsError] = useState('');
   const [pluginsLoading, setPluginsLoading] = useState(true);
   const [pluginsError, setPluginsError] = useState('');
+  const [marketLoading, setMarketLoading] = useState(true);
+  const [marketError, setMarketError] = useState('');
 
   const loadSkills = async () => {
     setSkillsLoading(true);
@@ -65,16 +72,44 @@ export function SkillsPanel({ projects, notify }: { projects: WorkProject[]; not
       setPluginsLoading(false);
     }
   };
+  const loadMarket = async (query = '') => {
+    setMarketLoading(true);
+    setMarketError('');
+    try {
+      const [nextMarket, nextInstalled, nextCommands] = await Promise.all([
+        api.workMarketCatalog(query),
+        api.workMarketInstalled(),
+        api.workCommands(),
+      ]);
+      setMarket(nextMarket);
+      setMarketInstalled(nextInstalled.plugins);
+      setCommands(nextCommands.commands);
+      if (nextMarket.error) setMarketError(nextMarket.error);
+    } catch (cause) {
+      const message = (cause as Error).message || '读取插件市场失败';
+      setMarketError(message);
+      notify(message, true);
+    } finally {
+      setMarketLoading(false);
+    }
+  };
   useEffect(() => { void loadSkills(); void loadPlugins(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+  useEffect(() => { if (tab === 'market' || tab === 'commands') void loadMarket(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [tab]);
 
   return <section className="sa-page">
-    <header className="sa-page-head"><div><p className="sa-eyebrow">能力扩展</p><h1>技能与插件</h1><p>安装后供内置 Agent 与 CLI 直接使用。</p></div></header>
+    <header className="sa-page-head"><div><p className="sa-eyebrow">能力扩展</p><h1>技能与插件</h1><p>技能装进工作区，插件来自 Lagent 市场；装好后供内置 Agent 与 CLI 使用。</p></div></header>
     <div className="sa-ops-tabs" role="tablist">{TABS.map(item => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={tab === item.id ? 'is-on' : ''} onClick={() => setTab(item.id)}><item.icon size={14} />{item.label}</button>)}</div>
     {tab === 'installed' && <AsyncRegion loading={skillsLoading} error={skillsError} empty={!skills.length} loadingText="正在读取已安装技能…" emptyText="还没有安装技能。去「发现」里选一个，或贴一个 GitHub 仓库地址。" onRetry={() => void loadSkills()}>
       <InstalledSkills skills={skills} notify={notify} busy={busy} setBusy={setBusy} reload={loadSkills} />
     </AsyncRegion>}
     {tab === 'discover' && <DiscoverSkills skills={skills} catalog={catalog} projects={projects} notify={notify} reload={loadSkills} />}
-    {tab === 'plugins' && <AsyncRegion loading={pluginsLoading} error={pluginsError} loadingText="正在读取插件市场…" onRetry={() => void loadPlugins()}>
+    {tab === 'market' && <AsyncRegion loading={marketLoading} error={marketError} loadingText="正在读取插件市场…" onRetry={() => void loadMarket()}>
+      <MarketPanel market={market} installed={marketInstalled} projects={projects} notify={notify} busy={busy} setBusy={setBusy} reload={loadMarket} />
+    </AsyncRegion>}
+    {tab === 'commands' && <AsyncRegion loading={marketLoading} error={marketError} loadingText="正在读取命令…" empty={!commands.length} emptyText="还没有插件命令。安装带命令的插件后会出现在这里。" onRetry={() => void loadMarket()}>
+      <CommandsPanel commands={commands} />
+    </AsyncRegion>}
+    {tab === 'plugins' && <AsyncRegion loading={pluginsLoading} error={pluginsError} loadingText="正在读取 Claude Code 插件市场…" onRetry={() => void loadPlugins()}>
       <PluginMarket plugins={plugins} notify={notify} busy={busy} setBusy={setBusy} reload={loadPlugins} />
     </AsyncRegion>}
     {tab === 'sources' && <AsyncRegion loading={pluginsLoading} error={pluginsError} loadingText="正在读取插件来源…" onRetry={() => void loadPlugins()}>
@@ -174,6 +209,137 @@ function DiscoverSkills({ skills, catalog, projects, notify, reload }: { skills:
         return <div className="sa-ops-row" key={entry.id}><div><strong>{entry.title} · {entry.name}</strong><span>{entry.description}</span><span>{entry.repo} · {entry.path === '.' ? '仓库根目录' : entry.path} · {entry.license}</span></div><button type="button" className="sa-button" disabled={busy === 'preview'} onClick={() => void startPreview({ catalogId: entry.id })}>{installed ? '重新安装' : '安装'}</button></div>;
       })}</div>
     </div>)}
+  </div>;
+}
+
+function MarketPanel({ market, installed, projects, notify, busy, setBusy, reload }: { market: WorkMarketCatalog | null; installed: WorkInstalledPlugin[]; projects: WorkProject[]; notify: Notify; busy: string; setBusy: (value: string) => void; reload: (query?: string) => Promise<void> }) {
+  const [query, setQuery] = useState('');
+  const [pick, setPick] = useState<{ plugin: WorkMarketPlugin; version: string; scope: WorkSkillScope; projectId: string } | null>(null);
+  const [error, setError] = useState('');
+  const [conflict, setConflict] = useState(false);
+  // 项目列表可能晚于页面返回；补上默认项目，避免安装按钮一直禁用。
+  useEffect(() => { if (pick?.scope === 'project' && !pick.projectId && projects[0]) setPick({ ...pick, projectId: projects[0].id }); }, [projects, pick]);
+
+  const installedByName = new Map(installed.map(plugin => [plugin.name, plugin]));
+  const openPlugin = (plugin: WorkMarketPlugin) => {
+    setError(''); setConflict(false);
+    setPick({ plugin, version: plugin.latest, scope: projects.length ? 'project' : 'global', projectId: projects[0]?.id || '' });
+  };
+  const install = async (onConflict?: 'overwrite') => {
+    if (!pick) return;
+    setBusy('market-install'); setError('');
+    try {
+      const result = await api.workMarketInstall({
+        name: pick.plugin.name,
+        version: pick.version,
+        scope: pick.scope,
+        ...(pick.scope === 'project' ? { projectId: pick.projectId } : {}),
+        ...(onConflict ? { onConflict } : {}),
+      });
+      notify(result.warnings?.length ? `插件已安装；${result.warnings.join('；')}` : '插件已安装。');
+      setPick(null); setConflict(false);
+      await reload(query);
+    } catch (cause) {
+      if ((cause as { code?: string }).code === 'plugin_skill_exists') setConflict(true);
+      setError((cause as Error).message || '安装失败');
+    } finally { setBusy(''); }
+  };
+  const act = async (key: string, action: () => Promise<unknown>, message: string) => {
+    setBusy(key);
+    try { await action(); notify(message); await reload(query); }
+    catch (cause) { notify((cause as Error).message || '操作失败', true); }
+    finally { setBusy(''); }
+  };
+
+  const versions = pick?.plugin.versions || [];
+  const selected = versions.find(item => item.version === pick?.version);
+
+  return <div className="sa-ops-section">
+    {installed.length > 0 && <>
+      <div className="sa-section-head"><h3>已安装插件</h3><span>{installed.length} 个</span></div>
+      <div className="sa-ops-list">{installed.map(plugin => {
+        const mcpOn = plugin.components.mcp.some(item => item.enabled);
+        return <div className="sa-ops-row" key={plugin.id}>
+          <div>
+            <strong>{plugin.displayName} · {plugin.version}{plugin.missing ? ' · 文件缺失' : plugin.enabled ? '' : ' · 已停用'}</strong>
+            <span>{plugin.description || '没有描述'} · {plugin.scope === 'global' ? '全局' : '项目'} · {plugin.components.skills.length} 技能 · {plugin.components.commands.length} 命令 · {plugin.components.mcp.length} MCP</span>
+            <code>{plugin.targetPath}</code>
+          </div>
+          <div className="sa-ops-row-actions">
+            {plugin.components.mcp.length > 0 && <button type="button" className="sa-link" disabled={Boolean(busy)} onClick={() => void act(`mcp-${plugin.id}`, () => api.workMarketSetMcp(plugin.id, !mcpOn), mcpOn ? '插件 MCP 已停用。' : '插件 MCP 已启用，下次连接时生效。')}>{mcpOn ? '停用 MCP' : '启用 MCP'}</button>}
+            <button type="button" className="sa-link" disabled={plugin.enabled || plugin.missing || Boolean(busy)} onClick={() => void act(`enable-${plugin.id}`, () => api.workMarketEnable(plugin.id), '插件已启用。')}>启用</button>
+            <button type="button" className="sa-link" disabled={!plugin.enabled || Boolean(busy)} onClick={() => void act(`disable-${plugin.id}`, () => api.workMarketDisable(plugin.id), '插件已停用。')}>停用</button>
+            <button type="button" className="sa-link" disabled={Boolean(busy)} onClick={() => void act(`update-${plugin.id}`, () => api.workMarketUpdate(plugin.id), '插件已更新，旧版本已备份。')}>更新</button>
+            <button type="button" className="sa-link" disabled={Boolean(busy)} onClick={() => { if (confirm(`卸载 ${plugin.displayName}？技能与插件目录会先备份。`)) void act(`remove-${plugin.id}`, () => api.workMarketUninstall(plugin.id), '插件已卸载。'); }}><Trash2 size={12} />卸载</button>
+          </div>
+        </div>;
+      })}</div>
+    </>}
+
+    <div className="sa-section-head"><h3>市场</h3><span>{market?.source === 'remote' ? market.url : '本机托管'}</span></div>
+    <div className="sa-ops-actions">
+      <input value={query} placeholder="搜索插件名称或说明" onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void reload(query); } }} />
+      <button type="button" className="sa-button" disabled={busy === 'market-refresh'} onClick={() => void act('market-refresh', () => reload(query), '市场已刷新。')}>{busy === 'market-refresh' ? <Spinner size={14} /> : <RefreshCw size={14} />}刷新</button>
+    </div>
+    {market?.error && <p className="sa-inline-note is-error">{market.error}</p>}
+
+    {pick && <div className="sa-ops-section">
+      <div className="sa-section-head"><h3>{pick.plugin.displayName} · {pick.plugin.name}</h3><button type="button" className="sa-link" onClick={() => { setPick(null); setError(''); setConflict(false); }}><X size={12} />关闭</button></div>
+      <dl className="sa-ops-facts">
+        <div><dt>版本</dt><dd><select value={pick.version} onChange={event => setPick({ ...pick, version: event.target.value })}>{versions.map(item => <option key={item.version} value={item.version}>{item.version}{item.minLagent ? `（需 Lagent ${item.minLagent}+）` : ''}</option>)}</select></dd></div>
+        <div><dt>来源</dt><dd>{pick.plugin.author || '未署名'} · {pick.plugin.license || '未声明许可证'}</dd></div>
+        <div><dt>内容</dt><dd>{selected?.components.skills.length || 0} 技能 · {selected?.components.commands.length || 0} 命令 · {selected?.components.mcp.length || 0} MCP</dd></div>
+        <div><dt>摘要</dt><dd><code>{selected?.digest.slice(0, 16)}</code></dd></div>
+      </dl>
+      <p className="sa-inline-note">{pick.plugin.description || '没有描述'}</p>
+      {selected?.changelog && <p className="sa-inline-note">更新说明：{selected.changelog}</p>}
+      {selected?.components.mcp.length ? <details className="sa-ops-preview"><summary>MCP 连接器（安装后默认停用）</summary><pre>{selected.components.mcp.map(item => `${item.name}：${item.command} ${(item.args || []).join(' ')}${item.envKeys?.length ? `\n  需要环境变量：${item.envKeys.join('、')}` : ''}`).join('\n')}</pre></details> : null}
+      <div className="sa-ops-form">
+        <label>安装范围<select value={pick.scope} onChange={event => setPick({ ...pick, scope: event.target.value as WorkSkillScope })}><option value="project">当前项目</option><option value="global">账号全局</option></select></label>
+        {pick.scope === 'project' && <label>项目<select value={pick.projectId} onChange={event => setPick({ ...pick, projectId: event.target.value })}>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>}
+      </div>
+      {pick.scope === 'project' && !projects.length && <p className="sa-inline-note">还没有导入项目，请先切到全局或导入一个文件夹。</p>}
+      {error && <p className="sa-inline-note is-error">{error}</p>}
+      <div className="sa-ops-actions">
+        <button type="button" className="sa-button sa-primary" disabled={busy === 'market-install' || (pick.scope === 'project' && !pick.projectId)} onClick={() => void install()}>{busy === 'market-install' ? '安装中…' : '安装'}</button>
+        {conflict && <button type="button" className="sa-button" disabled={busy === 'market-install'} onClick={() => void install('overwrite')}>覆盖同名技能并安装</button>}
+      </div>
+    </div>}
+
+    <div className="sa-ops-list">{(market?.plugins || []).map(plugin => {
+      const current = installedByName.get(plugin.name);
+      return <div className="sa-ops-row" key={plugin.name}>
+        <div>
+          <strong>{plugin.displayName} · {plugin.name}{current ? ' · 已安装' : ''}</strong>
+          <span>{plugin.description || '没有描述'}</span>
+          <span>{plugin.author || '未署名'} · {plugin.license || '未声明许可证'} · 最新 {plugin.latest}</span>
+        </div>
+        <div className="sa-ops-row-actions">
+          <button type="button" className="sa-button" onClick={() => openPlugin(plugin)}>{current ? '详情' : '安装'}</button>
+          {current && plugin.latest !== current.version && <button type="button" className="sa-link" disabled={Boolean(busy)} onClick={() => void act(`update-${current.id}`, () => api.workMarketUpdate(current.id), '插件已更新。')}>更新到 {plugin.latest}</button>}
+        </div>
+      </div>;
+    })}</div>
+    {market && !market.plugins.length && !market.error && <p className="sa-inline-note">市场里还没有插件。用 `node scripts/market-publish.mjs` 发布第一个包。</p>}
+  </div>;
+}
+
+function CommandsPanel({ commands }: { commands: WorkCommand[] }) {
+  const [copied, setCopied] = useState('');
+  const copy = async (command: WorkCommand) => {
+    try { await navigator.clipboard.writeText(command.body); setCopied(command.id); }
+    catch { /* 浏览器拒绝剪贴板时仍可展开正文手动复制。 */ }
+  };
+  return <div className="sa-ops-section">
+    <p className="sa-inline-note">输入框左侧的「命令」可以直接插入这些模板；这里可以查看全文并复制。</p>
+    <div className="sa-ops-list">{commands.map(command => <div className="sa-ops-row" key={command.id}>
+      <div>
+        <strong>{command.name}</strong>
+        <span>{command.description || '没有描述'} · {command.pluginName} · {command.scope === 'global' ? '全局' : '项目'}</span>
+        <details className="sa-ops-preview"><summary>查看正文</summary><pre>{command.body}</pre></details>
+      </div>
+      <button type="button" className="sa-link" onClick={() => void copy(command)}>{copied === command.id ? <Check size={12} /> : <Copy size={12} />}{copied === command.id ? '已复制' : '复制'}</button>
+    </div>)}</div>
   </div>;
 }
 

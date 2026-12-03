@@ -31,10 +31,17 @@ function allowedEnv(extra = {}) {
   return env;
 }
 
-function commandAllowed(command) {
+// 插件市场只接受白名单命令；本机手工配置仍允许用户选择绝对路径的可执行文件。
+export function isAllowedMcpCommand(command) {
   if (typeof command !== 'string' || !command.trim() || command.length > 500 || /[\r\n\0]/.test(command)) return false;
-  const base = path.basename(command).toLowerCase();
-  return COMMAND_ALLOWLIST.has(base) || path.isAbsolute(command);
+  return COMMAND_ALLOWLIST.has(path.basename(command).toLowerCase());
+}
+
+function commandAllowed(command) {
+  if (!isAllowedMcpCommand(command)) {
+    return typeof command === 'string' && command.length <= 500 && !/[\r\n\0]/.test(command) && path.isAbsolute(command);
+  }
+  return true;
 }
 
 export function normalizeMcpServers(input, { workspace, env } = {}) {

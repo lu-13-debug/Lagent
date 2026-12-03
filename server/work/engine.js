@@ -28,6 +28,7 @@ import { createAgentMarket } from './agent-market.js';
 import { createLibrarySync } from './library-sync.js';
 import { createSkillService } from './skills/service.js';
 import { createPluginService } from './skills/plugins.js';
+import { createMarketBridge, enabledSkillNames, mergedSkillIndex } from './market/engine-bridge.js';
 import { createTeamRoomService } from './team-room.js';
 import { createBotProfileService } from './bot-profile.js';
 import { conversationStatus, createConversationService } from './conversations.js';
@@ -134,6 +135,9 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
   const library = createLibrarySync(db, { projects, memory });
   const skillService = options.skills || createSkillService(db, { projects, home: options.home, env });
   const pluginService = options.plugins || createPluginService({ environment: env });
+  // 自建插件市场：目录可来自远端服务，安装与注册表落当前账号/项目。
+  const marketBridge = options.marketBridge || createMarketBridge({ db, projects, store, options, env, now });
+  const marketService = marketBridge.marketService;
   const brain = options.brain || null;
   // 受管项目对话默认开启；没有 brain 的嵌入式/测试环境退回旧派单，
   // 显式 LAGENT_MANAGED_CONVERSATIONS=0 可临时回滚。
@@ -338,10 +342,10 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     } catch {
       base = null;
     }
-    // 技能中心装好的技能也进入 Library 清单，其他 CLI 至少能从上下文里知道它们存在。
+    // 技能中心与插件市场装好的技能都进入 Library 清单，其他 CLI 至少能从上下文里知道它们存在。
     let installed = [];
     try {
-      installed = skillService.enabledForProject(projectId).map(skill => skill.name);
+      installed = enabledSkillNames(projectId, skillService, marketService);
     } catch {
       installed = [];
     }
@@ -352,7 +356,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
   // 内置模型只拿索引，正文由 read_skill 按需读取；控制数量，避免系统提示被技能撑爆。
   const modelSkillIndex = projectId => {
     try {
-      return skillService.enabledForProject(projectId).slice(0, 20).map(skill => ({
+      return mergedSkillIndex(projectId, skillService, marketService).slice(0, 20).map(skill => ({
         name: skill.name,
         description: String(skill.description || '').slice(0, 240),
         path: skill.path,
@@ -974,6 +978,12 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     const activeId=assignmentExecutorId(ticket, assignment);
     const active=executors.resolve(activeId);
     if(!active)return;
+    // 远程节点任务 start() 返回时状态还是 queued，下面按状态同步会提前返回；
+    // 先把任务 id 记进 assignment，节点真正开跑后 reconcile 才能按 sessionId 找回任务。
+    if(task.id&&assignment&&assignment.sessionId!==task.id){
+      assignment={...assignment,sessionId:task.id};
+      db.put('assignment',assignment);
+    }
     const team=projectTeamTask(task);
     if(team)announceTeam(ticket.id, task, team);
     // P0.2：执行器在 running 中挂起的文件授权也要进审批收件箱；
@@ -2813,7 +2823,11 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     enableSkill(id){const result=skillService.enable(id);audit(null,'skill','skill','allowed',`启用技能 ${result.skill?.name||''}`);return result;},
     disableSkill(id){const result=skillService.disable(id);audit(null,'skill','skill','allowed',`停用技能 ${result.skill?.name||''}`);return result;},
     removeSkill(id){const result=skillService.remove(id);audit(null,'skill','skill','allowed','卸载技能');return result;},
-    readSkill(name,projectId){return skillService.read(projectId,name);},
+    readSkill(name,projectId){
+      try{return skillService.read(projectId,name);}
+      catch(error){if(error?.status!==404)throw error;return marketService.readSkill(projectId,name);}
+    },
+    ...marketBridge.methods,
     listPlugins(options){return pluginService.list(options);},
     pluginDetails(name){return pluginService.details(name);},
     addPluginMarketplace(source,options){return pluginService.addMarketplace(source,options);},

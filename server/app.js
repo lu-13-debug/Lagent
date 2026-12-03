@@ -70,6 +70,14 @@ export function createApp(options = {}) {
     next();
   });
   const storeDir = options.dataDir || process.env.LAGENT_DATA_DIR || path.join(root, 'data');
+  // 插件市场目录是实例级共享的，不能放进云端每个账号的 dataDir。
+  const pluginMarketDir = options.marketDir || process.env.LAGENT_MARKET_DIR || path.join(process.env.LAGENT_DATA_DIR || path.join(root, 'data'), 'market');
+  // 桌面端默认从 lagent.site 读取市场；云端实例自己托管市场，不再回源。
+  const pluginMarketUrl = options.pluginMarketUrl !== undefined
+    ? String(options.pluginMarketUrl || '')
+    : (options.cloud ? '' : String(process.env.LAGENT_PLUGIN_MARKET_URL ?? 'https://lagent.site'));
+  // 云端 global 作用域用账号自己的 home，避免跨账号共享技能与插件。
+  const workHome = options.home || (options.cloud ? path.join(storeDir, 'home') : undefined);
   const store = new Store(storeDir);
   let key = ''; let keyBaseUrl = '';
   let settings = store.config('settings') || { ...DEFAULT_SETTINGS };
@@ -178,7 +186,7 @@ export function createApp(options = {}) {
     ownsMobileGateway = !options.mobileGateway;
     // 云端由外层应用统一注册配对接口，子工作区应用不重复注册同一组路由。
     if (!options.cloud) registerMobilePairingRoutes(app, mobileGateway, { desktopOwner: options.mobileDesktopOwner || (() => mobileOwnerId) });
-    closeWork = registerWork(app, store, executors, { isSessionValid: options.isSessionValid, onConnect: options.onTaskEventConnect, mobileGateway, mobileOwnerId, onMobileEventConnect: options.onMobileEventConnect, workspace: workCwd, brain: workBrain, planner: options.workPlanner ?? (async input => { try { return await modelHub.suggestWorkPlan(input); } catch (error) { try { return await agentPlanner(input); } catch (fallbackError) { throw fallbackError?.message ? Object.assign(error, { message: `${error.message}；本机 Agent 也无法拆解：${fallbackError.message}` }) : error; } } }), windowBridge, providerRegistry, ownerId: options.userId || 'local', allowFilesystemBrowser: !options.cloud, mcpTokenIndex: options.mcpTokenIndex });
+    closeWork = registerWork(app, store, executors, { isSessionValid: options.isSessionValid, onConnect: options.onTaskEventConnect, mobileGateway, mobileOwnerId, onMobileEventConnect: options.onMobileEventConnect, workspace: workCwd, brain: workBrain, planner: options.workPlanner ?? (async input => { try { return await modelHub.suggestWorkPlan(input); } catch (error) { try { return await agentPlanner(input); } catch (fallbackError) { throw fallbackError?.message ? Object.assign(error, { message: `${error.message}；本机 Agent 也无法拆解：${fallbackError.message}` }) : error; } } }), windowBridge, providerRegistry, ownerId: options.userId || 'local', allowFilesystemBrowser: !options.cloud, mcpTokenIndex: options.mcpTokenIndex, home: workHome, marketDir: pluginMarketDir, marketRemoteUrl: pluginMarketUrl });
     // 本机执行节点：桌面端连上来后，它电脑上的 CLI 会作为执行器出现在这个工作区里。
     const nodeSecret = options.nodeSecret || loadNodeSecret(storeDir, process.env);
     const nodeHub = createNodeHub({

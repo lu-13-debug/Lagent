@@ -735,6 +735,35 @@ export interface WorkPlugins {
   available: boolean; reason?: string; binary?: string;
   installed: Record<string, unknown>[]; catalog: Record<string, unknown>[]; marketplaces: WorkPluginMarketplace[];
 }
+// 自建插件市场：包托管在 Lagent 服务端，安装后写工作区并注册到内置引擎。
+export interface WorkMarketComponents {
+  skills: { name: string; description?: string; path?: string }[];
+  commands: { name: string; description?: string; file?: string }[];
+  mcp: { name: string; description?: string; command?: string; args?: string[]; envKeys?: string[] }[];
+}
+export interface WorkMarketVersion {
+  version: string; digest: string; size: number; fileCount: number; publishedAt: string;
+  changelog?: string; minLagent?: string; components: WorkMarketComponents;
+}
+export interface WorkMarketPlugin {
+  name: string; displayName: string; description: string; author: string; license: string;
+  tags: string[]; latest: string; versions: WorkMarketVersion[]; createdAt: string; updatedAt: string;
+}
+export interface WorkMarketCatalog { source: 'local' | 'remote'; url?: string; error?: string; plugins: WorkMarketPlugin[] }
+export interface WorkInstalledPlugin {
+  id: string; name: string; displayName: string; description: string; version: string; digest: string;
+  scope: WorkSkillScope; projectId: string | null; enabled: boolean; missing: boolean; targetPath: string;
+  components: {
+    skills: { name: string; description: string }[];
+    commands: { id: string; name: string }[];
+    mcp: { name: string; id: string; enabled: boolean }[];
+  };
+  source: { type: string; url: string }; installedAt: string; updatedAt: string;
+}
+export interface WorkCommand {
+  id: string; name: string; description: string; body: string;
+  pluginId: string; pluginName: string; scope: WorkSkillScope; projectId: string | null;
+}
 
 // P1-1 编排协议：Task → Dispatch → Message / Gate。服务端关闭时接口返回 503。
 export interface WorkOrchestrationAttempt {

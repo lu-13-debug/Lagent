@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "name": "hello-plugin",
+  "version": "0.1.0",
+  "displayName": "你好插件",
+  "description": "一个最小的 Lagent 插件包示例，包含技能与命令模板。",
+  "author": "lagent",
+  "license": "MIT",
+  "components": {
+    "skills": [
+      { "name": "hello", "description": "演示如何写一个可被 read_skill 读取的技能", "path": "skills/hello" }
+    ],
+    "commands": [
+      { "name": "hello", "description": "插入一段问候与自检模板", "file": "commands/hello.md" }
+    ]
+  }
+}

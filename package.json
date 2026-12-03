@@ -1,6 +1,6 @@
 {
   "name": "lagent",
-  "version": "1.4.8",
+  "version": "1.4.9",
   "private": true,
   "type": "module",
   "main": "desktop/main.cjs",
@@ -27,7 +27,8 @@
     "desktop:pack": "npm run build && electron-builder --dir --win --x64 --publish never",
     "desktop:build": "npm run build && electron-builder --win nsis --x64 --publish never",
     "test:e2e": "playwright test",
-    "mobile:build": "node scripts/build-mobile.mjs"
+    "mobile:build": "node scripts/build-mobile.mjs",
+    "market:publish": "node scripts/market-publish.mjs"
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.0",

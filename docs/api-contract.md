@@ -368,6 +368,15 @@ outbox 默认关闭；`LAGENT_WORK_OUTBOX=1` 时启用，工单启动先入队�
 - `POST /api/work/skills/:id/update|enable|disable`、`DELETE /api/work/skills/:id` 管理已安装技能。安装期审查返回 `review.risk`；`high` 风险技能默认停用，需用户 `enable`。
 - `GET /api/work/plugins?refresh=1` → 本机 Claude Code CLI 的插件与市场状态；`POST /api/work/plugins/preview {name}` 预览；`POST/DELETE /api/work/plugins/marketplaces[/:name]` 增删市场；`POST /api/work/plugins/install {name,marketplace?,scope?,acceptCommand?}` 安装（180 秒超时）；`POST /api/work/plugins/:id/enable|disable|update`、`DELETE /api/work/plugins/:id` 管理插件。所有插件操作都通过本机 CLI 执行，服务端不直接执行插件代码。
 
+### 自建插件市场（/api/market · /api/work/market）
+
+- `GET /api/market/plugins?q=` → `{source:'local'|'remote',url?,error?,plugins:[{name,displayName,description,author,license,tags,latest,versions[]}]}`；桌面端由服务端转发到 `LAGENT_PLUGIN_MARKET_URL`，云端读共享目录 `data/market`。
+- `GET /api/market/plugins/:name` → 单个插件与全部版本、各版本的 components（skills/commands/mcp）。`GET /api/market/packages/:name/:version.zip` 下载包，响应头带 `X-Lagent-Digest`。
+- `POST /api/market/publish`：请求体必须是 `application/zip`，`Authorization: Bearer $LAGENT_MARKET_ADMIN_TOKEN`；可选 `X-Lagent-Changelog`（URL 编码）。未配置令牌时返回 503，令牌错误返回 403；同版本不同内容返回 409。
+- `GET /api/work/market/installed` → `{plugins}`。`POST /api/work/market/install {name,version?,scope:'project'|'global',projectId?,onConflict?:'overwrite'}` 安装并校验整体与逐文件 sha256；同名技能冲突返回 409 `{code:'plugin_skill_exists'}`。
+- `POST /api/work/market/:id/enable|disable|update|mcp {enabled}`、`DELETE /api/work/market/:id` 管理已安装插件。MCP 连接器安装后默认停用；停用插件会同时停用它的 MCP。
+- `GET /api/work/commands?projectId=` → 已安装插件提供的命令模板正文，供输入框插入。
+
 ### 安全边界
 
 - `server/work/command-risk.js` 对模型执行器的 shell 命令分级：`read|write|danger|blocked`。`blocked`（删根、格式化、下载后直接执行、编码 PowerShell 等）永不执行；`danger`（递归删除、`git reset --hard`、强制推送、提权等）即使带确认也必须先获用户批准。
