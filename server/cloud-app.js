@@ -11,6 +11,7 @@ import { createPhoneAuth, createSmsSender } from './phone-auth.js';
 import { MobileGateway, hasDeviceToken, mobileFileOwner, registerMobilePairingRoutes } from './mobile-gateway.js';
 import { loadNodeSecret } from './work/node-hub.js';
 import { registerNodeRoutes } from './work/node-routes.js';
+import { registerPublicMarketRoutes } from './work/market/public-routes.js';
 import { randomBytes } from 'node:crypto';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -50,6 +51,8 @@ export function createCloudApp(options = {}) {
   const hosts = options.modelHosts ?? (process.env.LAGENT_MODEL_HOSTS === undefined ? DEFAULT_MODEL_HOSTS : process.env.LAGENT_MODEL_HOSTS.split(','));
   const policy = modelPolicy(hosts, { ...options, production });
   const dataDir = path.resolve(options.dataDir || process.env.LAGENT_DATA_DIR || path.join(root, 'data', 'cloud'));
+  // 插件市场是实例级共享目录；桌面端不登录也能读取目录与安装包。
+  const marketDir = path.resolve(options.marketDir || process.env.LAGENT_MARKET_DIR || path.join(process.env.LAGENT_DATA_DIR || path.join(root, 'data'), 'market'));
   const now = options.now || Date.now;
   const enableWork = workEnabled(options);
   const mobileGateway = enableWork ? new MobileGateway({ dataDir: path.join(dataDir, 'mobile-gateway'), now }) : null;
@@ -143,6 +146,7 @@ export function createCloudApp(options = {}) {
     });
   }
   if (enableWork) registerMobilePairingRoutes(app, mobileGateway, { desktopOwner: req => requireSession(req).user.id });
+  registerPublicMarketRoutes(app, { dir: marketDir });
   // GitHub webhook 来自外部服务，没有浏览器会话；云端目前没有账号级连接器路由，
   // 在鉴权中间件之前给出明确状态，避免 GitHub 收到一个误导性的 401。
   if (enableWork) app.post('/api/work/connectors/github/webhook', (_req, res) => res.status(503).json({ error: '云端暂不支持 GitHub 连接器，请在本地应用中配置', code: 'CONNECTOR_CLOUD_UNSUPPORTED' }));

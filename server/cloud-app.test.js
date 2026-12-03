@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readdir, readFile, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { APP_VERSION } from './version.js';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { request } from 'node:http';
+import { buildPackageFromDirectory } from './work/market/package.js';
+import { createMarketStore } from './work/market/store.js';
 const module = await import('./cloud-app.js').catch(() => ({}));
 const password = 'account-password-2026';
 async function walkFiles(dir) {
@@ -83,13 +85,60 @@ test('云端移动文件接口进入鉴权而不是被路由白名单拦成 404'
   assert.equal((await anon.api('/api/mobile/tools/x/unknown', 'POST', {})).status, 404);
 });
 
+test('插件市场目录与安装包无需登录，发布默认关闭', async t => {
+  const s = await setup(t, { workEnabled: true });
+  const anon = s.client();
+  const empty = await anon.api('/api/market/plugins');
+  assert.equal(empty.status, 200);
+  assert.deepEqual(empty.plugins, []);
+
+  const source = path.join(s.dir, 'plugin-src');
+  await mkdir(path.join(source, 'skills', 'demo'), { recursive: true });
+  await writeFile(path.join(source, 'lagent-plugin.json'), JSON.stringify({
+    schema: 1,
+    name: 'cloud-demo',
+    version: '1.0.0',
+    displayName: '云端演示包',
+    description: '公开目录',
+    license: 'MIT',
+    components: { skills: [{ name: 'demo', description: '演示', path: 'skills/demo' }] },
+  }));
+  await writeFile(path.join(source, 'skills', 'demo', 'SKILL.md'), '---\nname: demo\ndescription: 演示\n---\n\n# Demo\n');
+  const built = await buildPackageFromDirectory(source);
+  await createMarketStore({ dir: path.join(s.dir, 'market') }).publish(built);
+
+  const catalog = await anon.api('/api/market/plugins');
+  assert.equal(catalog.status, 200);
+  assert.equal(catalog.plugins[0].name, 'cloud-demo');
+  assert.equal((await anon.api('/api/market/plugins/cloud-demo')).plugin.latest, '1.0.0');
+
+  const raw = (route, { method = 'GET', headers = {}, body } = {}) => new Promise((resolve, reject) => {
+    const req = request(s.base + route, { method, headers: { host: 'localhost:3002', ...headers } }, res => {
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.once('error', reject);
+    req.end(body);
+  });
+
+  const download = await raw('/api/market/packages/cloud-demo/1.0.0.zip');
+  assert.equal(download.status, 200);
+  assert.equal(download.headers['x-lagent-digest'], built.digest);
+  assert.equal(download.body.length, built.buffer.length);
+
+  // 未配置管理员令牌时公开发布接口不可用，但目录与下载保持只读可用。
+  const refused = await raw('/api/market/publish', { method: 'POST', headers: { 'content-type': 'application/zip', 'content-length': built.buffer.length }, body: built.buffer });
+  assert.equal(refused.status, 503);
+});
+
 async function setup(t, options = {}) {
   assert.equal(typeof module.createCloudApp, 'function', '必须提供 createCloudApp');
   const dir = await mkdtemp(path.join(tmpdir(), 'lagent-cloud-'));
   const publicUrl = options.production ? 'https://cloud.example.test' : 'http://localhost:3002';
   let app, server, base;
   const start = async () => {
-    app = module.createCloudApp({ dataDir: dir, publicUrl, ...options });
+    app = module.createCloudApp({ dataDir: dir, publicUrl, marketDir: path.join(dir, 'market'), ...options });
     server = app.listen(0, '127.0.0.1');
     await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
     base = `http://127.0.0.1:${server.address().port}`;
