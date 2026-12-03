@@ -106,6 +106,7 @@ export function createMcpClient({ id, name, command, args = [], cwd, env, timeou
   let stderr = '';
   let sequence = 0;
   let initialized = false;
+  let initResult = null;
   const pending = new Map();
   const closed = new Set();
 
@@ -188,7 +189,7 @@ export function createMcpClient({ id, name, command, args = [], cwd, env, timeou
   }
 
   async function initialize() {
-    if (initialized) return { serverInfo: { name: name || id } };
+    if (initialized) return initResult || { serverInfo: { name: name || id } };
     const result = await request('initialize', {
       protocolVersion: '2024-11-05',
       capabilities: {},
@@ -196,7 +197,8 @@ export function createMcpClient({ id, name, command, args = [], cwd, env, timeou
     }, timeoutMs);
     try { write({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }); } catch { /* 部分服务端不要求。 */ }
     initialized = true;
-    return result || { serverInfo: { name: name || id } };
+    initResult = result || { serverInfo: { name: name || id } };
+    return initResult;
   }
 
   async function listTools() {
@@ -219,6 +221,56 @@ export function createMcpClient({ id, name, command, args = [], cwd, env, timeou
       if (!cursor || tools.length >= MAX_TOOLS) break;
     }
     return tools.slice(0, MAX_TOOLS);
+  }
+
+  // prompts 是 MCP 的可选能力；服务端没有声明时直接返回空，不把能力缺失当成错误。
+  async function listPrompts() {
+    const init = await initialize();
+    if (!init?.capabilities?.prompts) return [];
+    const prompts = [];
+    let cursor;
+    for (let page = 0; page < 10; page++) {
+      const result = await request('prompts/list', cursor ? { cursor } : {}, timeoutMs);
+      for (const row of Array.isArray(result?.prompts) ? result.prompts : []) {
+        const promptName = typeof row?.name === 'string' ? row.name.trim() : '';
+        if (!promptName || promptName.length > 120 || /[\r\n\0]/.test(promptName)) continue;
+        prompts.push({
+          name: promptName,
+          description: typeof row.description === 'string' ? row.description.slice(0, 600) : '',
+          arguments: Array.isArray(row.arguments)
+            ? row.arguments.slice(0, 12).map(arg => ({
+                name: typeof arg?.name === 'string' ? arg.name.slice(0, 80) : '',
+                description: typeof arg?.description === 'string' ? arg.description.slice(0, 300) : '',
+                required: arg?.required === true
+              })).filter(arg => arg.name)
+            : []
+        });
+      }
+      cursor = typeof result?.nextCursor === 'string' ? result.nextCursor : '';
+      if (!cursor || prompts.length >= 100) break;
+    }
+    return prompts.slice(0, 100);
+  }
+
+  async function getPrompt(promptName, args = {}) {
+    await initialize();
+    const result = await request('prompts/get', {
+      name: promptName,
+      arguments: args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+    }, toolTimeoutMs);
+    const parts = [];
+    for (const message of Array.isArray(result?.messages) ? result.messages : []) {
+      const content = message?.content;
+      if (content?.type === 'text' && typeof content.text === 'string') parts.push(content.text);
+      else if (content?.type === 'image') parts.push('[图片内容已省略]');
+      else if (content?.type === 'resource' && typeof content.resource?.text === 'string') parts.push(content.resource.text);
+    }
+    return {
+      server: id,
+      prompt: promptName,
+      description: typeof result?.description === 'string' ? result.description.slice(0, 600) : '',
+      content: parts.join('\n\n').trim().slice(0, 12000)
+    };
   }
 
   async function callTool(toolName, args = {}, { timeout = toolTimeoutMs } = {}) {
@@ -247,13 +299,14 @@ export function createMcpClient({ id, name, command, args = [], cwd, env, timeou
     initialized = false;
   }
 
-  return { id, name: name || id, initialize, listTools, callTool, close, get stderr() { return stderr; } };
+  return { id, name: name || id, initialize, listTools, listPrompts, getPrompt, callTool, close, get stderr() { return stderr; } };
 }
 
 // 工具桥：把多个 MCP 服务器的工具映射成 model.js 能识别的 function schema。
 export function createMcpBridge({ servers = [], spawnImpl = spawn, timeoutMs = 30000, toolTimeoutMs = 120000, onEvent } = {}) {
   const clients = new Map();
   const mapping = new Map();
+  const promptRows = [];
   const health = [];
 
   async function connect() {
@@ -271,6 +324,11 @@ export function createMcpBridge({ servers = [], spawnImpl = spawn, timeoutMs = 3
           if (mapping.has(exposed)) continue;
           mapping.set(exposed, { serverId: server.id, tool: tool.name, description: tool.description, inputSchema: tool.inputSchema });
         }
+        // prompts 是可选能力；单个服务器不支持或列失败，不影响工具桥。
+        try {
+          const prompts = await client.listPrompts();
+          for (const prompt of prompts) promptRows.push({ serverId: server.id, serverName: server.name || server.id, ...prompt });
+        } catch { /* 该服务器没有可用的 prompts。 */ }
         health.push({ id: server.id, name: server.name, ok: true, tools: tools.length });
         onEvent?.({ type: 'mcp', server: server.id, ok: true, tools: tools.length });
       } catch (failure) {
@@ -307,11 +365,18 @@ export function createMcpBridge({ servers = [], spawnImpl = spawn, timeoutMs = 3
     return client.callTool(entry.tool, args);
   }
 
+  async function getPrompt(serverId, name, args = {}) {
+    const client = clients.get(serverId);
+    if (!client) throw error('MCP 服务器已断开', 409);
+    return client.getPrompt(name, args);
+  }
+
   async function close() {
     await Promise.all([...clients.values()].map(client => client.close().catch(() => {})));
     clients.clear();
     mapping.clear();
+    promptRows.length = 0;
   }
 
-  return { connect, schemas, owns, call, close, health: () => health.slice(), toolCount: () => mapping.size };
+  return { connect, schemas, owns, call, prompts: () => promptRows.slice(), getPrompt, close, health: () => health.slice(), toolCount: () => mapping.size };
 }

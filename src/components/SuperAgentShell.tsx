@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { Activity, AlertTriangle, AppWindow, ArrowLeft, Bell, Bot, Brain, Check, ChevronRight, Clock, Database, FileText, FolderGit2, GitBranch, Globe, Info, ListChecks, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Plus, Puzzle, RefreshCw, Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, Square, SunMoon, Terminal, Trash2, Users, Wrench, X } from 'lucide-react';
 import { api } from '../api';
 import { useAppearance } from '../appearance-context';
 import type { Settings, User } from '../types';
-import type { WorkAction, WorkApproval, WorkAttentionEventPayload, WorkAttentionRecord, WorkAttentionSettings, WorkAttentionState, WorkBootstrap, WorkCheckpoint, WorkCheckpointPreview, WorkConversation, WorkConversationRun, WorkConversationSummary, WorkConversationTurn, WorkInboxItem, WorkMcpToken, WorkPlan, WorkPolicy, WorkProject, WorkProjectChange, WorkProjectChat, WorkReport, WorkRosterEntry, WorkRun, WorkOrchestrationAttempt, WorkWorkersView, WorkTeam, WorkTeamTemplate, WorkThread, WorkThreadTimelineRow, WorkTicket, WorkTicketDetail, WorkTrace, WorkUsageReport } from '../superagent';
+import type { WorkAction, WorkApproval, WorkAttentionEventPayload, WorkAttentionRecord, WorkAttentionSettings, WorkAttentionState, WorkBootstrap, WorkCheckpoint, WorkCheckpointPreview, WorkCommandInvocation, WorkCommandPaletteItem, WorkConversation, WorkConversationRun, WorkConversationSummary, WorkConversationTurn, WorkInboxItem, WorkMcpToken, WorkPlan, WorkPolicy, WorkProject, WorkProjectChange, WorkProjectChat, WorkReport, WorkRosterEntry, WorkRun, WorkOrchestrationAttempt, WorkWorkersView, WorkTeam, WorkTeamTemplate, WorkThread, WorkThreadTimelineRow, WorkTicket, WorkTicketDetail, WorkTrace, WorkUsageReport } from '../superagent';
 import { notifyDesktop, setDesktopAttention, subscribeDesktopOpenThread } from '../desktop-tray';
 import { checkMobileUpdate } from '../mobile/mobile-update';
 import { MemoryPanel } from './MemoryPanel';
@@ -24,6 +24,9 @@ import { teamBudget } from '../budget';
 import { buildRunTopology } from '../run-topology';
 import { SkillsPanel } from './SkillsPanel';
 import { PluginCommandPicker } from './PluginCommandPicker';
+import { SlashMenu } from './composer/SlashMenu';
+import { useCommandPalette } from './composer/useCommandPalette';
+import { filterCommandGroups, findCommand, findSlashTrigger, flattenCommandGroups, invocationOf, parseSlashInput, readRecentCommands, rememberRecentCommand, unescapeSlashes, withRecentGroup, type SlashTrigger } from '../commands/registry';
 import { WorkOpsPanel } from './WorkOpsPanel';
 import { ToolRegistryPanel } from './ToolRegistryPanel';
 import { ConnectorsPanel } from './ConnectorsPanel';
@@ -134,7 +137,7 @@ const time = (value?: string) => value ? new Date(value).toLocaleString('zh-CN',
 // 行模型的类型标签：一件事一行，先看类型再看内容。
 const TIMELINE_KINDS: Record<string, string> = {
   thinking: '思考', tool: '工具', command: '命令', approval: '审批', plan: '计划',
-  artifact: '产物', subagent: '协作', error: '错误', fold: '汇总', text: '说明'
+  artifact: '产物', subagent: '协作', error: '错误', fold: '汇总', text: '说明', skill: '技能'
 };
 const timelineKindLabel = (kind: string) => TIMELINE_KINDS[kind] || kind || '事件';
 const shortTime = (value?: string) => {
@@ -303,6 +306,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
 }) {
   const appearance = useAppearance();
   const railWorkbench = useUiFlag('railWorkbench');
+  const slashCommands = useUiFlag('slashCommands');
   // 主壳自己渲染提示条，不依赖外层容器。
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
   const notify = useCallback((text: string, error = false) => { pushNotify(text, error); setToast({ text, error }); }, [pushNotify]);
@@ -539,6 +543,108 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     setDrafts(previous => (previous[draftKey] === value ? previous : { ...previous, [draftKey]: value }));
   };
   useEffect(() => { writeJson(DRAFTS_KEY, drafts); }, [drafts]);
+  // 斜杠命令：面板数据按项目预取，输入 `/` 时只做本地过滤；关闭开关后完全不介入发送。
+  const slashProjectId = (projectChatId
+    ? projects?.flatMap(project => project.chats).find(chat => chat.id === projectChatId)?.projectId
+    : undefined) || activeConversation?.projectId || folderState.projectId || newFolder || undefined;
+  const commandPalette = useCommandPalette({ projectId: slashProjectId, enabled: slashCommands });
+  const commandInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const [slashTrigger, setSlashTrigger] = useState<SlashTrigger | null>(null);
+  const [slashClosed, setSlashClosed] = useState(false);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [recentCommands, setRecentCommands] = useState<string[]>(() => { try { return readRecentCommands(window.localStorage); } catch { return []; } });
+  const [unknownCommandText, setUnknownCommandText] = useState('');
+  const [unknownCommand, setUnknownCommand] = useState('');
+  const slashGroups = useMemo(() => {
+    if (!slashCommands || !slashTrigger) return [];
+    return filterCommandGroups(withRecentGroup(commandPalette.groups, recentCommands), slashTrigger.query);
+  }, [slashCommands, slashTrigger, commandPalette.groups, recentCommands]);
+  const slashItems = useMemo(() => flattenCommandGroups(slashGroups), [slashGroups]);
+  const slashOpen = slashCommands && Boolean(slashTrigger) && !slashClosed;
+  const slashActive = slashItems.length ? Math.min(slashIndex, slashItems.length - 1) : -1;
+  const rememberCommand = (name: string) => {
+    try { setRecentCommands(rememberRecentCommand(window.localStorage, name)); } catch { /* 隐私模式只影响本机记忆。 */ }
+  };
+  const updateCommandInput = (value: string, caret?: number | null) => {
+    setCommand(value);
+    setUnknownCommand('');
+    if (!slashCommands) return;
+    setSlashTrigger(findSlashTrigger(value, caret ?? value.length));
+    setSlashClosed(false);
+    setSlashIndex(0);
+  };
+  const replaceSlashToken = (replacement: string) => {
+    const trigger = slashTrigger;
+    const next = trigger ? `${command.slice(0, trigger.start)}${replacement}${command.slice(trigger.end)}` : replacement;
+    setCommand(next);
+    setSlashTrigger(null);
+    setSlashClosed(false);
+    if (!trigger) return;
+    const caret = trigger.start + replacement.length;
+    requestAnimationFrame(() => {
+      const input = commandInputRef.current;
+      if (!input) return;
+      input.focus();
+      input.setSelectionRange(caret, caret);
+    });
+  };
+  // 选中一条命令：内置直接执行；插件/项目命令填模板；技能与连接提示补全为 `/名称 ` 等用户补参数。
+  const pickSlashItem = (item: WorkCommandPaletteItem) => {
+    if (item.kind === 'builtin') {
+      replaceSlashToken('');
+      runBuiltinCommand(item.action || '');
+      return;
+    }
+    if (item.kind === 'plugin' || item.kind === 'project') {
+      rememberCommand(item.command);
+      replaceSlashToken(item.body || '');
+      notify(`已填入「${item.title}」，可以改完再发送。`);
+      return;
+    }
+    rememberCommand(item.command);
+    replaceSlashToken(`${item.command} `);
+  };
+  const moveSlashIndex = (delta: number) => {
+    if (!slashItems.length) return;
+    setSlashIndex(previous => (previous + delta + slashItems.length) % slashItems.length);
+  };
+  // 输入框旁的「命令」按钮与直接输入 `/` 走同一份面板。
+  const openSlashMenu = () => {
+    if (!slashCommands) return;
+    const next = !command || /\s$/.test(command) ? `${command}/` : `${command} /`;
+    setCommand(next);
+    setUnknownCommand('');
+    setSlashTrigger({ start: next.length - 1, end: next.length, query: '' });
+    setSlashClosed(false);
+    setSlashIndex(0);
+    requestAnimationFrame(() => {
+      const input = commandInputRef.current;
+      if (!input) return;
+      input.focus();
+      input.setSelectionRange(next.length, next.length);
+    });
+  };
+  const onCommandKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (slashOpen) {
+      if (event.key === 'ArrowDown') { event.preventDefault(); moveSlashIndex(1); return; }
+      if (event.key === 'ArrowUp') { event.preventDefault(); moveSlashIndex(-1); return; }
+      if (event.key === 'Escape') { event.preventDefault(); setSlashClosed(true); return; }
+      if (event.key === 'Tab') { event.preventDefault(); if (slashItems[slashActive]) pickSlashItem(slashItems[slashActive]); return; }
+      if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing) {
+        event.preventDefault();
+        const item = slashItems[slashActive];
+        // 有候选项就执行/补全；没有候选项时交给 send()，它会提示未知命令并允许当普通消息发出。
+        if (item) pickSlashItem(item);
+        else void send();
+        return;
+      }
+    }
+    if (event.key !== 'Enter') return;
+    if (event.nativeEvent.isComposing) return;
+    if (event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    void send();
+  };
   const [chatSeen, setChatSeen] = useState<Record<string, string>>(() => readJson<Record<string, string>>(CHAT_SEEN_KEY, {}));
   const [pinnedProjects, setPinnedProjects] = useState<string[]>(() => readJson<string[]>(PINNED_KEY, []));
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => Number(readJson<number>(SIDEBAR_WIDTH_KEY, 0)) || 0);
@@ -1604,13 +1710,92 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     if (id === 'github' && (!githubOwner.trim() || !githubRepo.trim())) return '请填写 GitHub owner 和 repo。';
     return null;
   };
+  // 内置命令复用现有动作：清空、停止、聚焦选择器、打开改动页，不新造状态机。
+  const runBuiltinCommand = (action: string) => {
+    if (action === 'new') { newChat(); notify('已回到新任务，直接输入目标。'); return; }
+    if (action === 'stop') {
+      if (activeTicket && ['working', 'queued', 'waiting'].includes(activeTicket.status)) { void act(activeTicket.id, 'stop'); return; }
+      notify('当前没有正在执行的任务可以停止。', true);
+      return;
+    }
+    const focusField = (selector: string) => {
+      const field = document.querySelector<HTMLElement>(selector);
+      if (!field) return false;
+      field.focus();
+      return true;
+    };
+    if (action === 'model') {
+      if (focusField('.sa-composer-tools select[aria-label$="使用的模型"]')) notify('已定位到模型选择。');
+      else notify('在输入框下方的模型选择里切换模型。');
+      return;
+    }
+    if (action === 'permission') {
+      if (focusField('.sa-composer-tools select[aria-label="这次对话的工作权限"], .sa-composer-tools select[aria-label="这条对话的工作权限"]')) notify('已定位到权限选择。');
+      else notify('在输入框下方的权限选择里切换。');
+      return;
+    }
+    if (action === 'compact') {
+      // 真正的上下文压缩在 M6；现在只填入一条用户可确认、可修改的指令。
+      setCommand('请把我们上面这段对话压缩成简短摘要：保留目标、已经确认的决定、改过的文件和还没做完的步骤，不要编造没有发生的事。');
+      requestAnimationFrame(() => commandInputRef.current?.focus());
+      notify('已填入压缩指令，确认后发送。');
+      return;
+    }
+    if (action === 'review') {
+      if (activeConversationId || activeTicket?.worktreeId) { setChatPage('changes'); return; }
+      notify('还没有可查看的本轮改动。', true);
+    }
+  };
   const send = async (text = command) => {
     const value = text.trim(); if (!value || sending) return;
     if (value.length > 3000) { notify('指令不能超过 3000 字。', true); return; }
+    // 斜杠命令：内置走本地动作，插件/项目命令填模板，技能与连接提示带上调用元数据发给服务端。
+    let invocation: WorkCommandInvocation | undefined;
+    let outgoing = value;
+    if (slashCommands) {
+      const parsed = parseSlashInput(text);
+      if (parsed) {
+        const item = findCommand(withRecentGroup(commandPalette.groups, recentCommands), parsed.name);
+        if (!item) {
+          // 未知命令不吞掉：第一次 Enter 只提示，同样的内容再按一次就按普通消息发送。
+          if (unknownCommandText !== value) {
+            setUnknownCommand(`没有「${parsed.command}」这个命令。再按一次 Enter 会作为普通消息发送。`);
+            setUnknownCommandText(value);
+            return;
+          }
+          setUnknownCommand('');
+        } else if (item.kind === 'builtin') {
+          setCommand('');
+          runBuiltinCommand(item.action || '');
+          return;
+        } else if (item.kind === 'plugin' || item.kind === 'project') {
+          setCommand(item.body || '');
+          notify(`已填入「${item.title}」，可以改完再发送。`);
+          return;
+        } else {
+          const meta = invocationOf(item, parsed.args);
+          if (meta) {
+            invocation = meta;
+            // 用户看到与时间线记录的仍是自己的话；技能正文由服务端注入执行上下文。
+            outgoing = parsed.args.trim() || item.title;
+            rememberCommand(item.command);
+          }
+        }
+      } else {
+        outgoing = unescapeSlashes(value);
+      }
+      setSlashTrigger(null);
+      setSlashClosed(false);
+      if (unknownCommand) setUnknownCommand('');
+    }
     // 每个对话都必须由 Lagent 主控；模型没配置时直接引导去设置，外部 Agent 不能绕过。
     if (!lagentReady) {
       notify(lagentState?.reason || 'Lagent 尚未配置模型，请先到「设置 → 模型与 API」配置。', true);
       setView('settings');
+      return;
+    }
+    if (invocation && teamMode) {
+      notify('技能和连接提示暂时只能交给单个 Agent 执行，请切到单 Agent 后重试。', true);
       return;
     }
     if (projectChatId) {
@@ -1627,7 +1812,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           const choice = cliChoiceOf(agentId === activeProjectChat.executorId ? activeProjectChat.id : `${activeProjectChat.id}:${agentId}`);
           options = { ...options, model: choice.model, effort: choice.effort };
         }
-        const result = await api.workProjectChatMessage(projectChatId, value, undefined, options);
+        const result = await api.workProjectChatMessage(projectChatId, outgoing, undefined, { ...options, ...(invocation ? { command: invocation } : {}) });
         setCommand('');
         // 受管入口会把项目对话接进会话：直接落到统一线程，不再维护第二套工单列表。
         if (result.conversationId) {
@@ -1685,16 +1870,17 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         const executorInputs: Record<string, unknown> = {};
         for (const id of chosen) {
           const execId = execIdFor(id);
-          const input = inputFor(id, value);
+          const input = inputFor(id, outgoing);
           if (input) executorInputs[execId] = input;
         }
         const mode = composeMode === 'multi' ? 'multi' : 'auto';
         await api.workConversationMessage(activeConversationId, {
-          text: value,
+          text: outgoing,
           mode,
           agentIds: execIds,
           ...(settingsFor(chosen) ? { settings: settingsFor(chosen) } : {}),
           ...(Object.keys(executorInputs).length ? { executorInputs } : {}),
+          ...(invocation ? { command: invocation } : {}),
           clientRequestId: `conv-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           autoRun: true
         });
@@ -1715,7 +1901,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       setSending(true);
       try {
         const models = Object.fromEntries(Object.entries(teamModels).filter(([id, value]) => execs.includes(id) && value.trim()));
-        const result = await api.workCollaborate(value, execs, {
+        const result = await api.workCollaborate(outgoing, execs, {
           ...(scope ? { projectId: scope.id } : {}),
           ...(teamProfile ? { profileId: teamProfile } : {}),
           ...(Object.keys(models).length ? { models } : {}),
@@ -1744,8 +1930,8 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     const execIds = [...new Set(chosen.map(execIdFor))];
     try {
       const created = await api.workCreateConversation({
-        goal: value,
-        title: value.slice(0, 60),
+        goal: outgoing,
+        title: outgoing.slice(0, 60),
         ...(scope ? { projectId: scope.id } : {}),
         agentIds: execIds
       });
@@ -1758,11 +1944,12 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       }
       const mode = composeMode === 'multi' ? 'multi' : 'auto';
       await api.workConversationMessage(conversationId, {
-        text: value,
+        text: outgoing,
         mode,
         agentIds: execIds,
         ...(settingsFor(chosen) ? { settings: settingsFor(chosen) } : {}),
         ...(Object.keys(executorInputs).length ? { executorInputs } : {}),
+        ...(invocation ? { command: invocation } : {}),
         clientRequestId: `conv-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         autoRun: true
       });
@@ -2695,7 +2882,9 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           </details>}
           <button type="button" className="sa-link" onClick={() => setPlanOpen(true)}>手动编排多步计划</button>
         </div>}
-        <textarea id="sa-command" value={command} maxLength={3000} onChange={event => setCommand(event.target.value)} onKeyDown={event => { if (event.key !== 'Enter') return; if (event.nativeEvent.isComposing) return; if (event.shiftKey || event.altKey) return; event.preventDefault(); void send(); }} rows={2} placeholder={projectChatId ? '回复这个项目对话，例如：先跑一遍测试，再修失败项' : activeConversationId ? '继续这个会话，或换一组 Agent 再问一轮…' : composeMode === 'multi' ? '描述目标，Lagent 会拆解、分派，并让协作 Agent 互相验收' : '描述目标，仅由 Lagent 完成，例如：检查仓库 CI 并修复失败项'} />
+        {slashOpen && <SlashMenu groups={slashGroups} activeIndex={slashActive} onPick={pickSlashItem} onHover={setSlashIndex} />}
+        <textarea id="sa-command" ref={commandInputRef} value={command} maxLength={3000} onChange={event => updateCommandInput(event.target.value, event.target.selectionStart)} onClick={event => { if (slashCommands) updateCommandInput(event.currentTarget.value, event.currentTarget.selectionStart); }} onKeyDown={onCommandKeyDown} rows={2} aria-autocomplete={slashCommands ? 'list' : undefined} aria-expanded={slashOpen} aria-controls={slashOpen ? 'sa-slash-menu' : undefined} aria-activedescendant={slashOpen && slashActive >= 0 ? `sa-slash-opt-${slashActive}` : undefined} placeholder={projectChatId ? '回复这个项目对话，例如：先跑一遍测试，再修失败项' : activeConversationId ? '继续这个会话，或换一组 Agent 再问一轮…' : composeMode === 'multi' ? '描述目标，Lagent 会拆解、分派，并让协作 Agent 互相验收' : '描述目标，仅由 Lagent 完成，例如：检查仓库 CI 并修复失败项'} />
+        {slashCommands && unknownCommand ? <p className="sa-slash-note" role="status">{unknownCommand}</p> : null}
         {!projectChatId && singleExecutor === 'terminal' && <div className="sa-executor-fields"><label className="sa-field"><span>程序</span><select value={terminalProgram} onChange={event => setTerminalProgram(event.target.value)}><option value="git">git</option><option value="npm">npm</option><option value="ls">ls</option><option value="pwd">pwd</option></select></label><label className="sa-field"><span>参数</span><input value={terminalArgs} onChange={event => setTerminalArgs(event.target.value)} placeholder="status --short" /></label></div>}
         {!projectChatId && singleExecutor === 'browser' && <div className="sa-executor-fields"><label className="sa-field"><span>页面地址</span><input type="url" value={browserUrl} onChange={event => setBrowserUrl(event.target.value)} placeholder="https://example.com/page" /></label></div>}
         {!projectChatId && singleExecutor === 'github' && <div className="sa-executor-fields"><label className="sa-field"><span>GitHub 动作</span><select value={githubAction} onChange={event => setGithubAction(event.target.value)}><option value="repo">仓库</option><option value="issues">Issues</option><option value="pulls">Pull Requests</option><option value="checks">CI Checks</option><option value="file">文件</option></select></label><label className="sa-field"><span>owner</span><input value={githubOwner} onChange={event => setGithubOwner(event.target.value)} placeholder="acme" /></label><label className="sa-field"><span>repo</span><input value={githubRepo} onChange={event => setGithubRepo(event.target.value)} placeholder="lagent" /></label>{['issues', 'pulls', 'checks'].includes(githubAction) && <label className="sa-field"><span>编号</span><input inputMode="numeric" value={githubNumber} onChange={event => setGithubNumber(event.target.value)} placeholder="7" /></label>}{githubAction === 'file' && <label className="sa-field"><span>文件路径</span><input value={githubPath} onChange={event => setGithubPath(event.target.value)} placeholder="docs/readme.md" /></label>}</div>}
@@ -2717,7 +2906,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
                 </label>
               </>;
             })()}
-            <PluginCommandPicker projectId={activeProjectChat?.projectId || folderState.projectId || undefined} onPick={body => setCommand(body)} disabled={sending} />
+            <PluginCommandPicker projectId={activeProjectChat?.projectId || folderState.projectId || undefined} onPick={body => setCommand(body)} disabled={sending} slashEnabled={slashCommands} onOpenSlash={openSlashMenu} />
             {projectChatId && activeProjectChat && activeChatAgent && (activeChatAgent === 'model' || agents.find(agent => agent.id === activeChatAgent)?.kind === 'cli') && (activeChatAgent === 'model'
               ? <ChatModelPicker chatId={activeProjectChat.id} value={activeChatModel} onChange={updateActiveChatModel} disabled={sending} />
               : <CliModelPicker executorId={activeChatAgent} executorName={executorNames[activeChatAgent] || activeChatAgent} value={cliChoiceOf(cliChoiceKey(activeProjectChat.id, activeChatAgent, activeProjectChat.executorId))} onChange={next => saveCliChoice(cliChoiceKey(activeProjectChat.id, activeChatAgent, activeProjectChat.executorId), next)} disabled={sending} />)}

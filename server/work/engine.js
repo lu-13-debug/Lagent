@@ -28,7 +28,7 @@ import { createAgentMarket } from './agent-market.js';
 import { createLibrarySync } from './library-sync.js';
 import { createSkillService } from './skills/service.js';
 import { createPluginService } from './skills/plugins.js';
-import { createMarketBridge, enabledSkillNames, mergedSkillIndex } from './market/engine-bridge.js';
+import { createMarketBridge, enabledSkillNames, mergedSkillDetails, mergedSkillIndex } from './market/engine-bridge.js';
 import { createTeamRoomService } from './team-room.js';
 import { createBotProfileService } from './bot-profile.js';
 import { conversationStatus, createConversationService } from './conversations.js';
@@ -1931,12 +1931,13 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     });
   }
 
-  function dispatchConversationRun(conversation, agentId, text, { turnId, settings = null, role = 'answer', clientRequestId, executorInput } = {}) {
+  function dispatchConversationRun(conversation, agentId, text, { turnId, settings = null, role = 'answer', clientRequestId, executorInput, commandRisk = '' } = {}) {
     const shared = {
       ...(clientRequestId ? { clientRequestId } : {}),
       conversationId: conversation.id,
       ...(turnId ? { turnId } : {}),
       agentId,
+      ...(commandRisk ? { commandRisk } : {}),
       ...(role === 'synthesis' || role === 'step' || role === 'verify' ? { role } : {})
     };
     if (conversation.projectId) {
@@ -2066,7 +2067,9 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
    * - 有协作 Agent：Lagent 分工 → 协作方并行 → Lagent 汇总；
    * - 计划模式：Lagent 先拆步骤，再把整体收进同一轮会话。
    */
-  function buildManagedSteps({ goal, collaborators, mode, settings, models, efforts, executorInputs, suggestedSteps = [] }) {
+  function buildManagedSteps({ goal: inputGoal, collaborators, mode, settings, models, efforts, executorInputs, suggestedSteps = [], commandContext = '' }) {
+    // 技能/连接提示作为任务前置上下文进入每一步；会话气泡仍只显示用户原话。
+    const goal = commandContext ? `${commandContext}\n\n${inputGoal}` : inputGoal;
     // 多 Agent 模式：Lagent 拆解分发 → 各自执行 → 互相验收 → Lagent 汇总。
     if (mode === 'multi') {
       const others = collaborators.filter(id => id !== LAGENT_EXECUTOR_ID);
@@ -2221,7 +2224,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     return steps;
   }
 
-  function startManagedTurn(conversation, { text, mode = 'auto', agentIds = [], settings = null, efforts = null, models = {}, executorInputs = {}, clientRequestId = '', autoRun = true, suggestedSteps = [] } = {}) {
+  function startManagedTurn(conversation, { text, mode = 'auto', agentIds = [], settings = null, efforts = null, models = {}, executorInputs = {}, clientRequestId = '', autoRun = true, suggestedSteps = [], commandContext = '', commandRisk = '' } = {}) {
     // 轮次级幂等：同一个 clientRequestId 已经落过轮次时直接复用，弱网重试不重复派活。
     const replay = clientRequestId ? conversations.turnByClientRequestId(conversation.id, clientRequestId) : null;
     if (replay) {
@@ -2242,6 +2245,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         turnId,
         settings: lagentSettings,
         role: 'answer',
+        ...(commandContext ? { executorInput: { prompt: `${commandContext}\n\n${text}`.slice(0, 12000) } } : {}),
+        ...(commandRisk ? { commandRisk } : {}),
         clientRequestId: clientRequestId ? `${clientRequestId}-model`.slice(0, 120) : undefined
       });
       const runs = [{ ticketId: ticket.id, agentId: LAGENT_EXECUTOR_ID, role: 'answer' }];
@@ -2249,7 +2254,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       for (const run of runs) linkConversationTicket(run, conversation.id, turnId, run.agentId, run.role);
       return { conversation: conversationSummary(conversations.getRaw(conversation.id)), turn, tickets: [get(ticket.id)] };
     }
-    const steps = buildManagedSteps({ goal: text, collaborators, mode, settings, models, efforts, executorInputs, suggestedSteps });
+    const steps = buildManagedSteps({ goal: text, collaborators, mode, settings, models, efforts, executorInputs, suggestedSteps, commandContext });
     const plan = startPlan({
       goal: text,
       steps,
@@ -2827,6 +2832,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       try{return skillService.read(projectId,name);}
       catch(error){if(error?.status!==404)throw error;return marketService.readSkill(projectId,name);}
     },
+    // 斜杠菜单用：只返回元数据（权限、风险），不读 SKILL.md 正文。
+    commandSkills(projectId){return mergedSkillDetails(projectId,skillService,marketService);},
     ...marketBridge.methods,
     listPlugins(options){return pluginService.list(options);},
     pluginDetails(name){return pluginService.details(name);},
@@ -2986,6 +2993,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         mode:targets.length>1?'review':'auto',
         agentIds:targets,
         settings,
+        ...(typeof input?.commandContext==='string'&&input.commandContext.trim()?{commandContext:input.commandContext}:{}),
+        ...(input?.commandRisk==='high'?{commandRisk:'high'}:{}),
         clientRequestId:typeof input?.clientRequestId==='string'?input.clientRequestId.trim():'',
         autoRun:input?.autoRun!==false
       });
@@ -3240,6 +3249,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         }catch{/* 规划器不可用时退回通用分工，不能让主控缺席。 */}
       }
       return startManagedTurn(row,{text,mode,agentIds,settings,efforts,models,executorInputs,suggestedSteps,
+        ...(typeof input?.commandContext==='string'&&input.commandContext.trim()?{commandContext:input.commandContext}:{}),
+        ...(input?.commandRisk==='high'?{commandRisk:'high'}:{}),
         clientRequestId:typeof input?.clientRequestId==='string'?input.clientRequestId.trim():'',
         autoRun:input?.autoRun!==false});
     },
@@ -3286,6 +3297,10 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     },
     command(input){
       const trigger=manualTrigger(input);
+      // 技能/MCP 提示只进入执行上下文，不改用户原话；菜单与时间线仍显示原始指令。
+      const commandContext=typeof input?.commandContext==='string'&&input.commandContext.trim()?input.commandContext.trim().slice(0,12000):'';
+      const commandRisk=input?.commandRisk==='high'?'high':'';
+      const promptText=commandContext?`${commandContext}\n\n${trigger.text}`:trigger.text;
       const requestedExecutor=typeof input?.executorId==='string'&&input.executorId.trim()?input.executorId.trim():'';
       // 外部作用域令牌通常只知道项目，不认识具体对话；这里允许只传 projectId，
       // 自动落到该项目最近使用的对话上。没有显式执行器时沿用该对话绑定的执行器。
@@ -3341,14 +3356,18 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       let rawInput=input?.executorInput;
       if(project){
         const options=settings?{...(input?.executorInput&&typeof input.executorInput==='object'?input.executorInput:{}),...(settings.profileId?{profileId:settings.profileId}:{}),...(settings.model?{model:settings.model}:{}),...(settings.effort?{effort:settings.effort}:{})}:input?.executorInput;
-        projectInput=projectExecutorInput(projectChatView||project.chat,project.project,trigger.text,options,active);
+        const withContext=commandContext?{...(options&&typeof options==='object'?options:{}),prompt:promptText}:options;
+        projectInput=projectExecutorInput(projectChatView||project.chat,project.project,promptText,withContext,active);
       }else if(settings){
         // 非项目对话：把选择合并成执行器输入，后续重试复用同一份冻结输入。
         const base=input?.executorInput&&typeof input.executorInput==='object'?input.executorInput:{};
         const prompt=typeof base.prompt==='string'&&base.prompt.trim()?base.prompt:trigger.text;
+        const composed=commandContext?`${commandContext}\n\n${prompt}`:prompt;
         rawInput=activeId==='model'
-          ?{...base,prompt,...(settings.profileId?{profileId:settings.profileId}:{}),...(settings.effort?{effort:settings.effort}:{}),...(settings.permission?{permission:settings.permission}:{})}
-          :{...base,prompt,...(settings.model?{model:settings.model}:{}),...(settings.effort?{effort:settings.effort}:{}),...(settings.permission?{write:settings.permission!=='read'}:{})};
+          ?{...base,prompt:composed,...(settings.profileId?{profileId:settings.profileId}:{}),...(settings.effort?{effort:settings.effort}:{}),...(settings.permission?{permission:settings.permission}:{})}
+          :{...base,prompt:composed,...(settings.model?{model:settings.model}:{}),...(settings.effort?{effort:settings.effort}:{}),...(settings.permission?{write:settings.permission!=='read'}:{})};
+      }else if(commandContext){
+        rawInput={...(rawInput&&typeof rawInput==='object'&&!Array.isArray(rawInput)?rawInput:{}),prompt:promptText};
       }
       // 非项目对话没有工作目录，但仍要遵守配置档里的工作约定（额度、审查口径、禁止项）。
       if(!project&&(activeId==='model'||['cli','model'].includes(active.kind))){
@@ -3367,13 +3386,14 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         }
       }
       const executorInput=project
-        ?normalizeExecutorInput(activeId,active,projectInput,trigger.text)
-        :normalizeExecutorInput(activeId,active,rawInput,trigger.text);
+        ?normalizeExecutorInput(activeId,active,projectInput,promptText)
+        :normalizeExecutorInput(activeId,active,rawInput,promptText);
       enforceBrowserHost(activeId, executorInput, policy.limits?.browserHosts);
       const verify=normalizeVerify(input?.verify);
       const contract=normalizeContract(input?.contract);
       const origin=input?.origin==='mcp'?'mcp':'ui';
-      const preview=buildPreview({executor:active,executorInput,project:project?.project,fallbackText:trigger.text});
+      const preview=buildPreview({executor:active,executorInput,project:project?.project,fallbackText:promptText});
+      const effectiveRisk=commandRisk==='high'?'high':preview.risk;
       const prior=trigger.clientRequestId&&db.list('ticket').find(t=>store.get('work-control',t.id)?.clientRequestId===trigger.clientRequestId);
       if(prior){
         const control=store.get('work-control',prior.id);
@@ -3382,11 +3402,11 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       }
       const stamp=now();
       const cli=['cli','model'].includes(active.kind);
-      // 策略没有要求先批准时直接开跑；高风险动作（窗口键入等）始终先确认。
-      const auto=policy.requireApproval!==true&&preview.risk!=='high'&&!(origin==='mcp'&&preview.risk!=='low');
+      // 策略没有要求先批准时直接开跑；高风险技能/动作始终先确认。
+      const auto=policy.requireApproval!==true&&effectiveRisk!=='high'&&!(origin==='mcp'&&effectiveRisk!=='low');
       // 内置模型 Agent 的能力取决于权限模式，文案不能说「只读」。
       const modelCopy=executorInput?.write===true?'执行中（会在项目目录内读写文件）':'执行中（只读项目文件）';
-      const confirmCopy=preview.risk==='high'?previewQuestion(active.name,preview):activeId==='browser'?'请确认受控浏览器读取后批准执行':activeId==='github'?'请确认 GitHub 只读查询后批准执行':activeId==='terminal'?'请确认终端命令后批准执行':activeId==='model'?modelCopy:cli?'请确认只读 CLI 任务后批准执行':'请确认执行此任务';
+      const confirmCopy=effectiveRisk==='high'?previewQuestion(active.name,{...preview,risk:'high'}):activeId==='browser'?'请确认受控浏览器读取后批准执行':activeId==='github'?'请确认 GitHub 只读查询后批准执行':activeId==='terminal'?'请确认终端命令后批准执行':activeId==='model'?modelCopy:cli?'请确认只读 CLI 任务后批准执行':'请确认执行此任务';
       // 标题只取第一行：把整段多行需求塞进标题会让侧栏和工单卡片变成一大坨。
       const headline=trigger.text.split('\n').map(line=>line.trim()).find(Boolean)||trigger.text;
       // 会话归属：一条命令属于哪个会话、哪一轮、由哪个 Agent 作答。
@@ -3395,7 +3415,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       const turnId=typeof input?.turnId==='string'&&input.turnId.trim()?input.turnId.trim().slice(0,120):'';
       const agentId=typeof input?.agentId==='string'&&input.agentId.trim()?input.agentId.trim().slice(0,60):activeId;
       const role=['synthesis','step','verify'].includes(input?.role)?input.role:'answer';
-      const record={id:randomUUID(),title:(typeof input?.title==='string'&&input.title.trim()?input.title.trim():headline).slice(0,60),status:auto?'queued':'awaiting_review',stage:auto?'launch':'approval',source:'manual',executor:activeId,summary:auto?(activeId==='model'?modelCopy:activeId==='terminal'?'终端命令执行中':cli?'CLI 执行中':'执行中'):confirmCopy,attention:auto?undefined:review(preview.risk==='high'?previewQuestion(active.name,preview):reviewQuestion(activeId,project?((projectChatView?.executorId||project.chat.executorId)==='window'?'window':'write'):undefined)),createdAt:stamp,updatedAt:stamp,command:trigger.text,clientRequestId:trigger.clientRequestId,origin,executorInput,preview,...(verify?{verify}:{}),...(contract?{contract}:{}),...(project?{projectChatId:project.chat.id}:{}),...(conversationId?{conversationId,turnId:turnId||null,agentId,role}:{})};
+      const record={id:randomUUID(),title:(typeof input?.title==='string'&&input.title.trim()?input.title.trim():headline).slice(0,60),status:auto?'queued':'awaiting_review',stage:auto?'launch':'approval',source:'manual',executor:activeId,summary:auto?(activeId==='model'?modelCopy:activeId==='terminal'?'终端命令执行中':cli?'CLI 执行中':'执行中'):confirmCopy,attention:auto?undefined:review(effectiveRisk==='high'?previewQuestion(active.name,{...preview,risk:'high'}):reviewQuestion(activeId,project?((projectChatView?.executorId||project.chat.executorId)==='window'?'window':'write'):undefined)),createdAt:stamp,updatedAt:stamp,command:trigger.text,clientRequestId:trigger.clientRequestId,origin,executorInput,preview:{...preview,...(effectiveRisk!==preview.risk?{risk:effectiveRisk}:{})},...(input?.command?{commandMeta:input.command}:{}),...(verify?{verify}:{}),...(contract?{contract}:{}),...(project?{projectChatId:project.chat.id}:{}),...(conversationId?{conversationId,turnId:turnId||null,agentId,role}:{})};
       // P0.2：需要人工确认的工单同时生成审批记录；失败不影响工单本身。
       if(!auto){
         const approval=requestApproval({
@@ -3406,8 +3426,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
           title:record.title,
           summary:record.summary,
           options:['allow_once','deny'],
-          risk:preview.risk,
-          input:{command:trigger.text,executor:activeId,preview},
+          risk:effectiveRisk,
+          input:{command:trigger.text,executor:activeId,preview:{...preview,...(effectiveRisk!==preview.risk?{risk:effectiveRisk}:{})},...(input?.command?{invocation:input.command}:{})},
           ...(project?.project?.path?{scope:{path:project.project.path}}:{})
         });
         if(approval?.id)record.approvalId=approval.id;

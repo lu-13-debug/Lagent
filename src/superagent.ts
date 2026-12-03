@@ -764,6 +764,44 @@ export interface WorkCommand {
   id: string; name: string; description: string; body: string;
   pluginId: string; pluginName: string; scope: WorkSkillScope; projectId: string | null;
 }
+export type WorkCommandKind = 'builtin' | 'skill' | 'plugin' | 'mcp' | 'project';
+export interface WorkCommandPaletteItem {
+  id: string;
+  command: string;
+  title: string;
+  description: string;
+  kind: WorkCommandKind;
+  action?: string;
+  body?: string;
+  argsHint?: string;
+  permissions?: Record<string, unknown>;
+  risk?: 'low' | 'medium' | 'high';
+  serverId?: string;
+  prompt?: string;
+  arguments?: { name: string; description?: string; required?: boolean }[];
+  source?: string;
+}
+export interface WorkCommandPaletteGroup {
+  id: string;
+  label: string;
+  items: WorkCommandPaletteItem[];
+  pending?: boolean;
+}
+export interface WorkCommandPalette {
+  groups: WorkCommandPaletteGroup[];
+  recent: string[];
+  mcpPending?: boolean;
+  mcpError?: string;
+}
+export interface WorkCommandInvocation {
+  kind: 'skill' | 'mcp';
+  name: string;
+  args?: string;
+  serverId?: string;
+  prompt?: string;
+  arguments?: { name: string; description?: string; required?: boolean }[];
+  confirmed?: boolean;
+}
 
 // P1-1 编排协议：Task → Dispatch → Message / Gate。服务端关闭时接口返回 503。
 export interface WorkOrchestrationAttempt {

@@ -23,13 +23,13 @@ const WORK_TYPE_TO_EVENT_TYPE = Object.freeze({
   'usage-alert': 'usage',
   report: 'report.created',
   assignment: 'run.assignment',
-  // 审批服务会在 source.eventType 里区分 requested/resolved；默认归到 requested。
-  approval: 'approval.requested'
+  approval: 'approval.requested',
+  skill: 'skill_invoked'
 });
 
 const EVENT_TYPES = new Set([
   'thread.created', 'run.started', 'run.status', 'step.status', 'ticket.status',
-  'approval.requested', 'approval.resolved', 'tool.call', 'tool.result',
+  'approval.requested', 'approval.resolved', 'tool.call', 'tool.result', 'skill_invoked',
   'artifact.created', 'usage', 'error', 'activity', 'team', 'delete', 'report.created', 'run.assignment'
 ]);
 

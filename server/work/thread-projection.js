@@ -126,6 +126,17 @@ function timelineRows(events) {
       rows.push({ ...base, id: event.id, kind: 'text', title: '会话开始', text: '' });
       continue;
     }
+    if (event.type === 'skill_invoked') {
+      rows.push({
+        ...base,
+        id: event.id,
+        kind: 'skill',
+        title: `技能 · ${text(payload.name, 120) || '未命名'}`,
+        text: text(payload.args, 600) || '',
+        status: 'resolved'
+      });
+      continue;
+    }
     if (event.type === 'approval' || event.type === 'approval.requested' || event.type === 'approval.resolved') {
       rows.push({
         ...base,

@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from 'react';
 
-// 前端灰度开关：默认开启新右坞；关掉后 1.4.9 的 sa-inspector 原样保留。
+// 前端灰度开关：新能力默认关闭，回滚时行为与 1.4.9 一致。
 // 支持 URL 覆盖（?ui.railWorkbench=0）与显示设置里的开关，便于回滚和 e2e。
-export type UiFlag = 'railWorkbench';
+export type UiFlag = 'railWorkbench' | 'slashCommands';
 
 const STORAGE_KEY = 'lagent.ui-flags.v1';
-const DEFAULTS: Record<UiFlag, boolean> = { railWorkbench: true };
+const DEFAULTS: Record<UiFlag, boolean> = { railWorkbench: true, slashCommands: false };
 const FLAGS = Object.keys(DEFAULTS) as UiFlag[];
 const listeners = new Set<() => void>();
 let snapshot: Record<UiFlag, boolean> | null = null;

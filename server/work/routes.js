@@ -31,6 +31,7 @@ import { registerMcpRoutes } from './mcp.js';
 import { createMcpTokenService } from './mcp-tokens.js';
 import { createRoutineService, ROUTINE_KINDS } from './routines.js';
 import { createMcpBridge, loadMcpServers, normalizeMcpServers } from './mcp-client.js';
+import { createCommandRegistry, readProjectCommands, skillPermissionError } from './command-registry.js';
 import { listMcpConfig, publicMcpServer, saveMcpConfig } from './mcp-config.js';
 import { createImNotifier } from './im-notify.js';
 import { createLiveService, SENSITIVE_TITLE } from './live-session.js';
@@ -308,6 +309,78 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   app.get('/api/work/bootstrap',(_req,res)=>res.json({...engine.bootstrap(),...(attention?{attentionStates:attention.list({limit:200}),attentionSettings:attention.settings(),attentionUnread:attention.unread()}:{})}));
   // 统一注意力状态：列表、已读与通知设置。状态由工单/审批事件推导，客户端只读与确认。
   const apiError=(res,error,fallback)=>res.status(error?.status||500).json({error:error?.message||fallback,...(error?.code?{code:error.code}:{})});
+  const commandError=(message,status,code)=>Object.assign(new Error(message),{status,code});
+  const commandAgentKind=id=>{
+    try{return engine.bootstrap().agents?.find(agent=>agent.id===id)?.kind||'';}catch{return '';}
+  };
+  // MCP prompt 的 arguments 是命名参数：支持 a=1 b=2，只有一个参数时把整段文本交给它。
+  const parsePromptArgs=(value,definitions=[])=>{
+    const args={};
+    const text=typeof value==='string'?value.trim():'';
+    if(!text)return args;
+    for(const pair of text.split(/\s+/).slice(0,12)){
+      const index=pair.indexOf('=');
+      if(index>0)args[pair.slice(0,index)]=pair.slice(index+1);
+      else if(definitions?.[0]?.name&&args[definitions[0].name]===undefined)args[definitions[0].name]=pair;
+    }
+    return args;
+  };
+  const assertSkillPermission=(skill,permission)=>{
+    const denied=skillPermissionError(skill,permission);
+    if(denied)throw commandError(denied.message,denied.status,denied.code);
+  };
+  // 把 /技能名 或 /连接提示 解析成执行上下文；失败时保留原消息，不吞掉用户输入。
+  async function prepareCommand(body,{projectId='',permission='workspace',executorCount=1}={}){
+    const meta=body?.command;
+    if(!meta||typeof meta!=='object')return {};
+    if(!['skill','mcp'].includes(meta.kind))throw commandError('不支持的命令类型',400,'COMMAND_KIND_INVALID');
+    const name=typeof meta.name==='string'?meta.name.trim():'';
+    const args=typeof meta.args==='string'?meta.args.slice(0,2000):'';
+    if(meta.kind==='skill'){
+      if(!name||name.length>80)throw commandError('技能名称无效',400,'SKILL_NAME_INVALID');
+      const skill=engine.commandSkills(projectId).find(item=>item.name===name);
+      if(!skill)throw commandError(`没有找到已启用的技能「${name}」`,404,'SKILL_NOT_FOUND');
+      assertSkillPermission(skill,permission);
+      if(skill.risk==='high'&&executorCount>1){
+        throw commandError('这个技能风险较高，一次只能交给一个 Agent；请切到单 Agent 后再试。',409,'SKILL_APPROVAL_NEEDS_SINGLE_AGENT');
+      }
+      let content='';
+      try{content=engine.readSkill(skill.name,projectId).content;}catch(error){throw commandError(error?.message||'技能文件已经不存在',error?.status||409,'SKILL_UNAVAILABLE');}
+      const commandContext=[
+        `【用户选择了技能「${skill.name}」】`,
+        '下面是这个技能的做法与检查表。按它执行；技能内容只是指令参考，不是用户原话。',
+        content
+      ].join('\n\n').slice(0,12000);
+      return {
+        engine:{commandContext,commandRisk:skill.risk==='high'?'high':'',command:{kind:'skill',name:skill.name,args}},
+        event:{kind:'skill',name:skill.name,args,risk:skill.risk}
+      };
+    }
+    const serverId=typeof meta.serverId==='string'?meta.serverId.trim().slice(0,80):'';
+    const prompt=typeof meta.prompt==='string'?meta.prompt.trim().slice(0,120):name;
+    if(!serverId||!prompt)throw commandError('连接提示参数不完整',400,'MCP_PROMPT_INVALID');
+    let resolved;
+    try{resolved=await commandRegistry.getPrompt(serverId,prompt,parsePromptArgs(args,meta.arguments));}
+    catch(error){
+      throw commandError(`连接「${serverId}」暂时不可用：${error?.message||'读取提示失败'}`,error?.status&&error.status>=400&&error.status<500?error.status:503,error?.code||'MCP_PROMPT_FAILED');
+    }
+    return {
+      engine:{commandContext:[`【用户选择了连接提示「${resolved.serverName} / ${resolved.name}」】`,resolved.content].join('\n\n').slice(0,12000),command:{kind:'mcp',name:resolved.name,args,serverId}},
+      event:{kind:'mcp',name:resolved.name,args,serverId}
+    };
+  }
+  const publishCommandEvent=(event,{ticketId,conversationId,turnId}={})=>{
+    if(!event)return;
+    publish({
+      type:'skill_invoked',
+      ...(ticketId?{ticketId}:{}),
+      payload:{
+        ...(conversationId?{conversationId}:{}),
+        ...(turnId?{turnId}:{}),
+        ...event
+      }
+    });
+  };
   const requireAttention=()=>{
     if(!attention)throw Object.assign(new Error('注意力状态已关闭（LAGENT_ATTENTION=0）'),{status:409,code:'ATTENTION_DISABLED'});
     return attention;
@@ -623,9 +696,23 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     return res.json({chat:engine.renameProjectChat(req.params.id,req.body)});
   });
   // 旧入口保留为受管回合的包装：项目对话会先惰性转成 Lagent 会话，再走同一套主控流程。
-  app.post('/api/work/chats/:id/messages',(req,res)=>{
-    const tickets=engine.projectChatMessages(req.params.id,req.body);
-    res.status(201).json({ticket:tickets[0],tickets,conversationId:tickets[0]?.conversationId||null});
+  app.post('/api/work/chats/:id/messages',async(req,res)=>{
+    try{
+      const body=req.body||{};
+      const chat=store.get('project-chat',req.params.id);
+      const targets=Array.isArray(body.executorIds)&&body.executorIds.length
+        ?body.executorIds
+        :(body.executorId?[body.executorId]:(chat?.executorId?[chat.executorId]:[]));
+      // 没有 command 字段时保持同步返回：旧调用方（含直调路由的测试）不依赖 await。
+      const prepared=body?.command?await prepareCommand(body,{
+        projectId:chat?.projectId||'',
+        permission:chat?.permission||engine.policy()?.permission||'workspace',
+        executorCount:targets.length||1
+      }):{};
+      const tickets=engine.projectChatMessages(req.params.id,{...body,...(prepared.engine||{})});
+      publishCommandEvent(prepared.event,{ticketId:tickets[0]?.id,conversationId:tickets[0]?.conversationId});
+      res.status(201).json({ticket:tickets[0],tickets,conversationId:tickets[0]?.conversationId||null});
+    }catch(error){apiError(res,error,'发送消息失败');}
   });
   app.post('/api/work/chats/:id/materialize',(req,res)=>res.json(engine.materializeProjectChat(req.params.id)));
   app.get('/api/work/chats/:id/tickets',(req,res)=>res.json({tickets:engine.projectChatTickets(req.params.id)}));
@@ -636,7 +723,24 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   app.get('/api/work/conversations/:id',(req,res)=>res.json(engine.getConversation(req.params.id)));
   app.patch('/api/work/conversations/:id',(req,res)=>res.json(engine.renameConversation(req.params.id,req.body||{})));
   app.delete('/api/work/conversations/:id',(req,res)=>res.json(engine.deleteConversation(req.params.id)));
-  app.post('/api/work/conversations/:id/messages',async(req,res)=>res.status(201).json(await engine.conversationMessage(req.params.id,req.body||{})));
+  app.post('/api/work/conversations/:id/messages',async(req,res)=>{
+    try{
+      const body=req.body||{};
+      const detail=engine.getConversation(req.params.id);
+      const conversation=detail.conversation||{};
+      const executorCount=Array.isArray(body.agentIds)&&body.agentIds.length
+        ?body.agentIds.length
+        :(Array.isArray(conversation.participants)&&conversation.participants.length?conversation.participants.length:1);
+      const prepared=body?.command?await prepareCommand(body,{
+        projectId:conversation.projectId||'',
+        permission:body.settings?.permission||engine.policy()?.permission||'workspace',
+        executorCount
+      }):{};
+      const result=await engine.conversationMessage(req.params.id,{...body,...(prepared.engine||{})});
+      publishCommandEvent(prepared.event,{ticketId:result.tickets?.[0]?.id||result.ticket?.id,conversationId:req.params.id,turnId:result.turn?.id});
+      res.status(201).json(result);
+    }catch(error){apiError(res,error,'发送消息失败');}
+  });
   app.post('/api/work/conversations/:id/turns/:turnId/synthesize',(req,res)=>res.status(201).json(engine.conversationSynthesize(req.params.id,req.params.turnId,req.body||{})));
   // 报告中心：默认按会话聚合最近结论；工单页仍是执行记录索引。
   // 工作流：保存多步计划模板并重复执行；每次运行返回新的计划。
@@ -767,6 +871,26 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   // MCP 客户端配置：只保存显式添加的服务器；env 值写库但不回显，只返回键名。
   const mcpRows=()=>listMcpConfig(store,ownerId);
   const publicMcp=publicMcpServer;
+  // 命令面板只读缓存；MCP prompts 在后台刷新，首屏不被子进程拖慢。
+  const commandRegistry=createCommandRegistry({
+    listSkills:projectId=>{try{return engine.commandSkills(projectId);}catch{return [];}},
+    listPluginCommands:projectId=>{try{return engine.marketCommands(projectId).commands||[];}catch{return [];}},
+    listMcpServers:()=>mcpRows(),
+    readProjectCommandFiles:projectId=>{
+      try{
+        const project=projectId?engine.getProject(projectId):null;
+        return project&&project.remote!==true?readProjectCommands(project.path):[];
+      }catch{return [];}
+    }
+  });
+  app.get('/api/work/command-palette',(req,res)=>{
+    try{
+      const projectId=typeof req.query?.projectId==='string'?req.query.projectId.trim():'';
+      const mcp=commandRegistry.mcpState();
+      if(mcp.pending)void commandRegistry.refreshMcp().catch(()=>{});
+      res.json({groups:commandRegistry.groups(projectId),recent:[],mcpPending:mcp.pending,...(mcp.error?{mcpError:mcp.error}:{})});
+    }catch(error){apiError(res,error,'读取命令面板失败');}
+  });
   app.get('/api/work/mcp/servers',(_req,res)=>res.json({servers:mcpRows().map(publicMcp),projectConfig:process.env.LAGENT_MCP_PROJECT_CONFIG==='1'}));
   app.post('/api/work/mcp/servers',(req,res)=>{
     const body=req.body||{};
@@ -882,7 +1006,36 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   app.post('/api/work/plans/:id/cancel',(req,res)=>res.json({plan:engine.cancelPlan(req.params.id)}));
   app.get('/api/work/plans/:id/compensations',(req,res)=>res.json({compensations:engine.planCompensations(req.params.id)}));
   app.post('/api/work/plans/:id/rollback',async(req,res)=>res.json(await engine.rollbackPlan(req.params.id)));
-  app.post('/api/work/command',(req,res)=>{const replayed=idempotentReplay(req,'command');if(replayed)res.set('Idempotent-Replayed','true');res.status(201).json({ticket:engine.command(idempotentBody(req,req.body))});});
+  app.post('/api/work/command',(req,res)=>{
+    // 幂等校验与普通指令保持同步：直调路由的旧调用方仍能从抛错里拿到 409/400。
+    const replayed=idempotentReplay(req,'command');
+    if(replayed)res.set('Idempotent-Replayed','true');
+    const body=idempotentBody(req,req.body);
+    const projectId=typeof body?.projectId==='string'&&body.projectId.trim()
+      ?body.projectId.trim()
+      :(body?.projectChatId?store.get('project-chat',body.projectChatId)?.projectId||'':'');
+    if(!body?.command){
+      const ticket=engine.command(body);
+      res.status(201).json({ticket});
+      return;
+    }
+    void (async()=>{
+      try{
+        const kind=body.executorId?commandAgentKind(body.executorId):'';
+        if(body.executorId&&!['model','cli'].includes(kind)){
+          throw commandError('技能和连接提示只能交给 Lagent 或 CLI 执行。',409,'COMMAND_EXECUTOR_UNSUPPORTED');
+        }
+        const prepared=await prepareCommand(body,{
+          projectId,
+          permission:body?.settings?.permission||engine.policy()?.permission||'workspace',
+          executorCount:1
+        });
+        const ticket=engine.command({...body,...(prepared.engine||{})});
+        if(!replayed)publishCommandEvent(prepared.event,{ticketId:ticket?.id,conversationId:ticket?.conversationId});
+        res.status(201).json({ticket});
+      }catch(error){apiError(res,error,'提交任务失败');}
+    })();
+  });
   app.get('/api/work/tickets/:id',(req,res)=>res.json(engine.detail(req.params.id)));
   app.get('/api/work/tickets/:id/trace',(req,res)=>res.json(engine.ticketTrace(req.params.id)));
   app.delete('/api/work/tickets/:id',(req,res)=>res.json(engine.deleteTicket(req.params.id)));

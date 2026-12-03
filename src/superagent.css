@@ -1007,6 +1007,125 @@ html[data-theme="dark"] .sa-newchat kbd {
   box-shadow: var(--sa-ring);
 }
 
+/* 斜杠命令面板：浮在输入框上方，不挤动对话；窄屏最多占一半高度。 */
+.sa-composer {
+  position: relative;
+}
+
+.sa-slash {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 40;
+  max-height: min(46vh, 340px);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--sa-line-strong);
+  border-radius: var(--sa-r-md);
+  background: var(--sa-surface);
+  box-shadow: var(--sa-shadow-md);
+}
+
+.sa-slash-group + .sa-slash-group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--sa-line);
+}
+
+.sa-slash-label {
+  margin: 4px 8px 2px;
+  font-size: 12px;
+  color: var(--sa-text-3);
+  letter-spacing: 0.02em;
+}
+
+.sa-slash-item {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--sa-r-sm);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sa-slash-item.is-active,
+.sa-slash-item:hover {
+  background: var(--sa-accent-soft);
+}
+
+.sa-slash-icon {
+  flex: none;
+  color: var(--sa-text-3);
+}
+
+.sa-slash-command {
+  flex: none;
+  font-family: var(--sa-font-mono);
+  font-size: 12px;
+  color: var(--sa-accent);
+  white-space: nowrap;
+}
+
+.sa-slash-title {
+  font-size: 13px;
+  color: var(--sa-text);
+}
+
+.sa-slash-kind,
+.sa-slash-risk {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--sa-text-3);
+  white-space: nowrap;
+}
+
+.sa-slash-risk {
+  margin-left: 0;
+  color: var(--sa-danger);
+}
+
+.sa-slash-desc {
+  flex-basis: 100%;
+  padding-left: 21px;
+  font-size: 12px;
+  color: var(--sa-text-2);
+}
+
+.sa-slash-empty {
+  margin: 8px;
+  font-size: 12px;
+  color: var(--sa-text-2);
+}
+
+.sa-slash-foot {
+  margin: 6px 8px 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--sa-line);
+  font-size: 12px;
+  color: var(--sa-text-3);
+}
+
+.sa-slash-foot kbd {
+  padding: 0 4px;
+  border: 1px solid var(--sa-line);
+  border-radius: var(--sa-r-sm);
+  font-family: var(--sa-font-mono);
+  font-size: 12px;
+}
+
+.sa-slash-note {
+  margin: 2px 2px 0;
+  font-size: 12px;
+  color: var(--sa-text-2);
+}
+
 /* 桌面允许换行：Agent 多时不再裁切或依赖横向滚动。 */
 .sa-agent-picks {
   display: flex;

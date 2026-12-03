@@ -54,3 +54,19 @@ export function mergedSkillIndex(projectId, skillService, marketService) {
 export function enabledSkillNames(projectId, skillService, marketService) {
   return [...new Set(mergedSkillIndex(projectId, skillService, marketService).map(skill => skill.name))];
 }
+
+// 斜杠菜单只需要元数据：权限与风险来自安装记录，不读取 SKILL.md 正文。
+export function mergedSkillDetails(projectId, skillService, marketService) {
+  const rows = skillService.list();
+  return mergedSkillIndex(projectId, skillService, marketService).map(skill => {
+    const row = rows.find(item => item.name === skill.name && item.scope === skill.scope && ((item.projectId || null) === (skill.projectId || null)))
+      || rows.find(item => item.name === skill.name);
+    return {
+      name: skill.name,
+      description: skill.description || '',
+      scope: skill.scope,
+      permissions: row?.permissions && typeof row.permissions === 'object' ? row.permissions : {},
+      risk: row?.review?.risk || 'medium'
+    };
+  });
+}
