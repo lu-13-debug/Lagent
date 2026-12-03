@@ -39,7 +39,7 @@ function parseRange(header, size) {
 
 // 附件读写：上传走 octet-stream 原始体（不需要 multipart 依赖），下载支持 Range。
 // work 与 mobile 共用同一套处理器，只是前缀与鉴权中间件不同。
-export function registerAttachmentApi(app, { attachments, prefix = '/api/work/attachments', publish = () => {} } = {}) {
+export function registerAttachmentApi(app, { attachments, prefix = '/api/work/attachments', publish = () => {}, telemetry = null } = {}) {
   if (!attachments) throw new Error('附件路由缺少附件服务');
   const fail = (res, error, fallback) => res.status(error?.status || 500).json({
     error: error?.status ? error.message : fallback,
@@ -72,8 +72,10 @@ export function registerAttachmentApi(app, { attachments, prefix = '/api/work/at
         buffer: Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0)
       });
       if (!result.deduped) publish({ type: 'attachment.added', payload: { attachment: result.attachment, taskId: result.attachment.taskId } });
+      telemetry?.attachment('upload', true);
       res.status(201).json(result);
     } catch (error) {
+      telemetry?.attachment('upload', false, error?.code);
       fail(res, error, '上传附件失败');
     }
   });
@@ -86,6 +88,7 @@ export function registerAttachmentApi(app, { attachments, prefix = '/api/work/at
       });
       res.json({ attachments: rows });
     } catch (error) {
+      telemetry?.attachment('content', false, error?.code);
       fail(res, error, '读取附件失败');
     }
   });
@@ -93,9 +96,9 @@ export function registerAttachmentApi(app, { attachments, prefix = '/api/work/at
   app.get(`${prefix}/:id/content`, async (req, res) => {
     try {
       const target = await attachments.fileOf(req.params.id);
-      if (!target) return res.status(404).json({ error: '这个附件已经不存在了。', code: 'ATTACHMENT_NOT_FOUND' });
+      if (!target) { telemetry?.attachment('content', false, 'ATTACHMENT_NOT_FOUND'); return res.status(404).json({ error: '这个附件已经不存在了。', code: 'ATTACHMENT_NOT_FOUND' }); }
       const info = await stat(target.file).catch(() => null);
-      if (!info?.isFile()) return res.status(404).json({ error: '附件文件已丢失，请重新上传。', code: 'ATTACHMENT_NOT_FOUND' });
+      if (!info?.isFile()) { telemetry?.attachment('content', false, 'ATTACHMENT_NOT_FOUND'); return res.status(404).json({ error: '附件文件已丢失，请重新上传。', code: 'ATTACHMENT_NOT_FOUND' }); }
       const inline = INLINE_KINDS.has(target.kind) && !target.dangerous;
       applySafetyHeaders(res, target.row);
       res.setHeader('Content-Type', target.dangerous ? 'application/octet-stream' : target.mime || 'application/octet-stream');
@@ -103,6 +106,7 @@ export function registerAttachmentApi(app, { attachments, prefix = '/api/work/at
       res.setHeader('Accept-Ranges', 'bytes');
       const range = req.headers?.range ? parseRange(req.headers.range, info.size) : null;
       if (req.headers?.range && !range) {
+        telemetry?.attachment('content', false, 'ATTACHMENT_RANGE_INVALID');
         res.setHeader('Content-Range', `bytes */${info.size}`);
         return res.status(416).end();
       }
@@ -110,12 +114,15 @@ export function registerAttachmentApi(app, { attachments, prefix = '/api/work/at
         res.status(206);
         res.setHeader('Content-Range', `bytes ${range.start}-${range.end}/${info.size}`);
         res.setHeader('Content-Length', String(range.end - range.start + 1));
+        telemetry?.attachment('content', true);
         createReadStream(target.file, { start: range.start, end: range.end }).pipe(res);
         return;
       }
       res.setHeader('Content-Length', String(info.size));
+      telemetry?.attachment('content', true);
       createReadStream(target.file).pipe(res);
     } catch (error) {
+      telemetry?.attachment('content', false, error?.code);
       fail(res, error, '读取附件失败');
     }
   });
@@ -123,19 +130,21 @@ export function registerAttachmentApi(app, { attachments, prefix = '/api/work/at
   app.get(`${prefix}/:id/preview`, async (req, res) => {
     try {
       const target = await attachments.fileOf(req.params.id);
-      if (!target) return res.status(404).json({ error: '这个附件已经不存在了。', code: 'ATTACHMENT_NOT_FOUND' });
+      if (!target) { telemetry?.attachment('preview', false, 'ATTACHMENT_NOT_FOUND'); return res.status(404).json({ error: '这个附件已经不存在了。', code: 'ATTACHMENT_NOT_FOUND' }); }
       const thumb = String(req.query?.thumb || '') === '1';
       const preferred = thumb ? target.thumbFile : target.previewFile;
       const fallback = target.kind === 'image' && !target.dangerous ? target.file : '';
       const file = preferred && await stat(preferred).then(info => info.isFile()).catch(() => false) ? preferred : fallback;
-      if (!file) return res.status(415).json({ error: '这个文件没有可预览的缩略图。', code: 'ATTACHMENT_NO_PREVIEW' });
+      if (!file) { telemetry?.attachment('preview', false, 'ATTACHMENT_NO_PREVIEW'); return res.status(415).json({ error: '这个文件没有可预览的缩略图。', code: 'ATTACHMENT_NO_PREVIEW' }); }
       const info = await stat(file);
       applySafetyHeaders(res, target.row);
       res.setHeader('Content-Type', path.extname(file) === '.webp' ? 'image/webp' : target.mime || 'application/octet-stream');
       res.setHeader('Content-Disposition', disposition(target.name, true));
       res.setHeader('Content-Length', String(info.size));
+      telemetry?.attachment('preview', true);
       createReadStream(file).pipe(res);
     } catch (error) {
+      telemetry?.attachment('preview', false, error?.code);
       fail(res, error, '读取附件预览失败');
     }
   });
@@ -144,14 +153,16 @@ export function registerAttachmentApi(app, { attachments, prefix = '/api/work/at
     try {
       const result = await attachments.remove(req.params.id);
       publish({ type: 'attachment.removed', payload: { id: result.id, attachment: result.attachment } });
+      telemetry?.attachment('remove', true);
       res.json({ ok: true, id: result.id });
     } catch (error) {
+      telemetry?.attachment('remove', false, error?.code);
       fail(res, error, '删除附件失败');
     }
   });
 }
 
 
-export function registerAttachmentRoutes(app, { attachments, publish = () => {} } = {}) {
-  return registerAttachmentApi(app, { attachments, publish, prefix: '/api/work/attachments' });
+export function registerAttachmentRoutes(app, { attachments, publish = () => {}, telemetry = null } = {}) {
+  return registerAttachmentApi(app, { attachments, publish, telemetry, prefix: '/api/work/attachments' });
 }

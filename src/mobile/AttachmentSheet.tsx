@@ -188,7 +188,37 @@ export function AttachmentSheet({ open, items, onAdd, onRemove, onRetry, onCance
   onClose: () => void;
 }) {
   const [previewKey, setPreviewKey] = useState('');
+  const layerRef = useRef<HTMLDivElement>(null);
+  const previousFocus = useRef<Element | null>(null);
   useEffect(() => { if (!open) setPreviewKey(''); }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    previousFocus.current = typeof document === 'undefined' ? null : document.activeElement;
+    const frame = requestAnimationFrame(() => {
+      layerRef.current?.querySelector<HTMLElement>('.mob-attach-sheet .mob-icon')?.focus();
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      const previous = previousFocus.current;
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
+  }, [open]);
+  useEffect(() => {
+    if (!previewKey) return;
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('.mob-attach-preview-close')?.focus());
+  }, [previewKey]);
+  // Esc 先关预览，再关面板；焦点回到打开它的按钮。
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      if (previewKey) setPreviewKey('');
+      else onClose();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [open, previewKey, onClose]);
   if (!open) return null;
   const preview = items.find(item => item.key === previewKey);
   const previewIndex = preview ? items.findIndex(item => item.key === preview.key) : -1;
@@ -200,7 +230,7 @@ export function AttachmentSheet({ open, items, onAdd, onRemove, onRetry, onCance
     event.target.value = '';
     if (files.length) onAdd(files, source);
   };
-  return <div className="mob-sheet-layer" role="dialog" aria-modal="true" aria-label="附件">
+  return <div className="mob-sheet-layer" role="dialog" aria-modal="true" aria-label="附件" ref={layerRef}>
     <button type="button" className="mob-sheet-backdrop" aria-label="关闭附件" onClick={onClose} />
     <div className="mob-sheet mob-attach-sheet">
       <header className="mob-sheet-head">

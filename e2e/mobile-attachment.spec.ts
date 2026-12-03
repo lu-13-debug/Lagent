@@ -146,3 +146,21 @@ test('手机附件：上传中可取消，取消后可重试', async ({ page }) 
   await page.getByRole('button', { name: '重试上传 大文件.zip' }).click();
   await expect(cells(page).first()).toHaveClass(/is-ready/, { timeout: 5000 });
 });
+
+test('手机附件：20MB 图片有进度可取消，Esc 关闭面板并回到触发按钮', async ({ page }) => {
+  await stage(page, { uploadDelayMs: 1500 });
+  const trigger = page.getByRole('button', { name: '添加附件' });
+  await trigger.click();
+  await expect(sheet(page)).toBeVisible();
+  const big = Buffer.alloc(20 * 1024 * 1024, 1);
+  await sheet(page).locator('input[type="file"]').nth(2).setInputFiles({ name: '二十兆.png', mimeType: 'image/png', buffer: big });
+  await expect(page.getByRole('button', { name: '取消上传 二十兆.png' })).toBeVisible();
+  await expect(cells(page).locator('.mob-attach-spin')).toBeVisible();
+  await page.getByRole('button', { name: '取消上传 二十兆.png' }).click();
+  await expect(cells(page).locator('.mob-attach-meta')).toHaveText('已取消上传');
+
+  // 键盘：Esc 关闭面板，焦点回到「添加附件」。
+  await page.keyboard.press('Escape');
+  await expect(sheet(page)).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+});

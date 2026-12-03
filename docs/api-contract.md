@@ -385,6 +385,10 @@ outbox 默认关闭；`LAGENT_WORK_OUTBOX=1` 时启用，工单启动先入队�
 - `POST /api/work/conversations/:id/messages`、`POST /api/work/chats/:id/messages` 与 `POST /api/work/command` 接受 `attachments:[id]`。服务端只向执行上下文注入名称、类型、路径与文本前 200 行，不注入二进制；附件项目必须与消息项目一致，否则忽略。
 - 手机端使用同一实现，路由挂在 `/api/mobile/attachments`（同样支持上传、列表、Range 内容、预览、删除），必须先通过设备 token 鉴权；手机消息 `POST /api/mobile/conversations/:id/messages` 接受 `attachments:[id]`，附件不属于该会话工作文件夹时返回 400，不静默丢弃。
 
+### 遥测（/api/work/telemetry）
+
+- `GET /api/work/telemetry` → `{startedAt,uptimeMs,commands,attachments,previews}`。只返回进程内聚合计数：命令按 `ok:kind` / `fail:kind:CODE`，附件按 `upload|remove|preview|content` 与成败，预览按成败；未知类型与错误码归一化为 `other` / `UNKNOWN`。不返回用户、项目、任务、附件 id、文件名、路径或提示词，重启清零，不持久化。
+
 ### 安全边界
 
 - `server/work/command-risk.js` 对模型执行器的 shell 命令分级：`read|write|danger|blocked`。`blocked`（删根、格式化、下载后直接执行、编码 PowerShell 等）永不执行；`danger`（递归删除、`git reset --hard`、强制推送、提权等）即使带确认也必须先获用户批准。

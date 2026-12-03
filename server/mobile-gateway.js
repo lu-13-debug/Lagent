@@ -1029,7 +1029,7 @@ export function registerMobilePushRoutes(app, gateway, { ownerId, push } = {}) {
   });
 }
 
-export function registerMobileWorkRoutes(app, gateway, { engine, executors, ownerId, onConnect, runEvents = null, approvals = null, decideApproval = null, toolRegistry = null, attachments = null } = {}) {
+export function registerMobileWorkRoutes(app, gateway, { engine, executors, ownerId, onConnect, runEvents = null, approvals = null, decideApproval = null, toolRegistry = null, attachments = null, telemetry = null } = {}) {
   if (!gateway || !engine) throw new TypeError('移动 Work 路由需要 gateway 与 engine');
   const auth = req => {
     if (req.mobileAuthenticated === true && req.mobileDevice) {
@@ -1044,7 +1044,7 @@ export function registerMobileWorkRoutes(app, gateway, { engine, executors, owne
       try { auth(req); next(); }
       catch (error) { res.status(error?.status || 401).json({ error: error?.message || '设备认证失败', code: error?.code }); }
     });
-    registerAttachmentApi(app, { attachments, prefix: '/api/mobile/attachments' });
+    registerAttachmentApi(app, { attachments, telemetry, prefix: '/api/mobile/attachments' });
   }
   const attachmentIdsOf = value => {
     if (value === undefined) return [];

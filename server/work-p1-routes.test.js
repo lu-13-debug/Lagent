@@ -139,3 +139,14 @@ test('P1 路由：例行任务列表与参数校验', async t => {
   assert.ok(list.kinds.includes('daily-brief'));
   await assert.rejects(() => invoke(f.app, '/api/work/hooks/:token', { method: 'POST', params: { token: 'wrong' }, body: {} }), { status: 401 });
 });
+
+test('工作遥测：端点只返回聚合计数', async t => {
+  const f = fixture(t);
+  const snapshot = await invoke(f.app, '/api/work/telemetry');
+  assert.match(snapshot.startedAt, /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(typeof snapshot.uptimeMs, 'number');
+  assert.deepEqual(snapshot.commands, {});
+  assert.deepEqual(snapshot.attachments, {});
+  assert.deepEqual(snapshot.previews, {});
+  assert.doesNotMatch(JSON.stringify(snapshot), /ownerId|projectId|taskId|userId/);
+});

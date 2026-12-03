@@ -102,8 +102,10 @@ test('文件树与坞内预览：类型矩阵、宽度联动、远程离线与�
   await page.screenshot({ path: testInfo.outputPath('rail-preview-tree.png') });
 
   // Markdown：坞内预览，右坞 480，对话 ≥ 520；返回恢复 300，目录仍展开。
+  const previewStarted = Date.now();
   await rail.getByRole('treeitem', { name: /README\.md/ }).click();
   await expect(rail.getByRole('heading', { name: '项目说明' })).toBeVisible();
+  expect(Date.now() - previewStarted).toBeLessThan(300);
   await page.screenshot({ path: testInfo.outputPath('rail-preview-markdown.png') });
   await expect.poll(() => widthOf(page)).toBe(480);
   const mainWidth = (await page.locator('.sa-main').boundingBox())?.width || 0;

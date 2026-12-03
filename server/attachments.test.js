@@ -9,6 +9,7 @@ import JSZip from 'jszip';
 import sharp from 'sharp';
 import { createAttachmentService, sanitizeAttachmentName, sanitizeTaskId } from './work/attachments.js';
 import { registerAttachmentRoutes } from './work/attachment-routes.js';
+import { createWorkTelemetry } from './work/telemetry.js';
 
 function fixture(t, { limits, projectPath } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'lagent-attachments-'));
@@ -203,9 +204,10 @@ test('Agent 上下文只带名称、类型、路径与文本预览，可执行�
 test('上传/列表/Range/预览/删除路由走真实 HTTP', async t => {
   const { attachments } = fixture(t);
   const events = [];
+  const telemetry = createWorkTelemetry();
   const app = express();
   app.use(express.json());
-  registerAttachmentRoutes(app, { attachments, publish: event => events.push(event.type) });
+  registerAttachmentRoutes(app, { attachments, publish: event => events.push(event.type), telemetry });
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => server.close());
@@ -254,6 +256,15 @@ test('上传/列表/Range/预览/删除路由走真实 HTTP', async t => {
   assert.equal(removed.status, 200);
   assert.deepEqual(events, ['attachment.added', 'attachment.removed']);
   assert.equal((await fetch(`${base}/api/work/attachments/${attachment.id}/content`)).status, 404);
+
+  // 聚合遥测：只记动作与结果，不出现附件 id / 名称。
+  const snapshot = telemetry.snapshot();
+  assert.equal(snapshot.attachments['upload:ok'], 1);
+  assert.equal(snapshot.attachments['content:ok'], 1);
+  assert.equal(snapshot.attachments['preview:ok'], 1);
+  assert.equal(snapshot.attachments['remove:ok'], 1);
+  assert.equal(snapshot.attachments['content:fail:ATTACHMENT_NOT_FOUND'], 1);
+  assert.equal(JSON.stringify(snapshot).includes(attachment.id), false);
 });
 
 test('HTML 附件只作为下载，不以内联页面返回', async t => {

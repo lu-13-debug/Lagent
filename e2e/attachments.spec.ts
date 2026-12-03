@@ -184,7 +184,7 @@ test('附件：三个文件在 1 秒内出现 chip 并完成上传', async ({ pa
 
 test('附件：开关关闭时不显示入口，拖拽不接管', async ({ page }) => {
   const state = await stage(page);
-  await page.goto('/');
+  await page.goto('/?ui.attachments=0');
   await expect(input(page)).toBeVisible();
   await expect(page.getByRole('button', { name: '添加附件' })).toHaveCount(0);
 

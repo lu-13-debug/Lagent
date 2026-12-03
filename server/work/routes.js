@@ -34,6 +34,7 @@ import { createMcpBridge, loadMcpServers, normalizeMcpServers } from './mcp-clie
 import { createCommandRegistry, readProjectCommands, skillPermissionError } from './command-registry.js';
 import { createAttachmentService } from './attachments.js';
 import { registerAttachmentRoutes } from './attachment-routes.js';
+import { createWorkTelemetry } from './telemetry.js';
 import { listMcpConfig, publicMcpServer, saveMcpConfig } from './mcp-config.js';
 import { createImNotifier } from './im-notify.js';
 import { createLiveService, SENSITIVE_TITLE } from './live-session.js';
@@ -264,7 +265,9 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   const engine=createWorkEngine(store,executor,publish,{planner,windowBridge,workspace,brain,runEvents,approvals,checkpoints,worktrees,nodeHub:()=>app.locals.nodeHub,outboxEnabled:process.env.LAGENT_WORK_OUTBOX==='1',home,ownerId,marketDir,marketRemoteUrl});
   // 附件落在项目 .lagent/attachments 下；非项目或远端项目落到 data 目录，agent 只拿名称与提取文本。
   const attachments=createAttachmentService({dataDir:path.dirname(store.dbPath),projectOf:id=>{try{return engine.getProject(id);}catch{return null;}}});
-  registerAttachmentRoutes(app,{attachments,publish});
+  // 聚合遥测只统计次数与失败码，不落用户、项目、任务或附件标识。
+  const telemetry=createWorkTelemetry();
+  registerAttachmentRoutes(app,{attachments,publish,telemetry});
   // 发送前把附件 id 换成安全上下文：名称、类型、大小、路径与文本预览；二进制不进提示词。
   const resolveAttachments=async(body,projectId)=>{
     const ids=Array.isArray(body?.attachments)?body.attachments.filter(id=>typeof id==='string'&&id.trim()):[];
@@ -343,7 +346,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     if(denied)throw commandError(denied.message,denied.status,denied.code);
   };
   // 把 /技能名 或 /连接提示 解析成执行上下文；失败时保留原消息，不吞掉用户输入。
-  async function prepareCommand(body,{projectId='',permission='workspace',executorCount=1}={}){
+  async function resolveCommand(body,{projectId='',permission='workspace',executorCount=1}={}){
     const meta=body?.command;
     if(!meta||typeof meta!=='object')return {};
     if(!['skill','mcp'].includes(meta.kind))throw commandError('不支持的命令类型',400,'COMMAND_KIND_INVALID');
@@ -381,6 +384,19 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
       engine:{commandContext:[`【用户选择了连接提示「${resolved.serverName} / ${resolved.name}」】`,resolved.content].join('\n\n').slice(0,12000),command:{kind:'mcp',name:resolved.name,args,serverId}},
       event:{kind:'mcp',name:resolved.name,args,serverId}
     };
+  }
+  // 命令解析成功/失败只记类型与错误码，不记名称或参数。
+  async function prepareCommand(body,options){
+    if(!body?.command){telemetry.command('plain',true);return {};}
+    const kind=typeof body.command?.kind==='string'?body.command.kind:'other';
+    try{
+      const prepared=await resolveCommand(body,options);
+      telemetry.command(kind,true);
+      return prepared;
+    }catch(error){
+      telemetry.command(kind,false,error?.code);
+      throw error;
+    }
   }
   const publishCommandEvent=(event,{ticketId,conversationId,turnId}={})=>{
     if(!event)return;
@@ -523,7 +539,10 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   // 项目文件：列表与搜索只读元数据；预览按格式返回文本/表格/幻灯片，原始文件走 file 接口。
   app.get('/api/work/projects/:id/files',async(req,res)=>res.json(await engine.projectFiles(req.params.id,req.query?.path)));
   app.get('/api/work/projects/:id/files/search',async(req,res)=>res.json(await engine.searchProjectFiles(req.params.id,req.query?.q)));
-  app.get('/api/work/projects/:id/file/preview',async(req,res)=>res.json(await engine.projectFilePreview(req.params.id,req.query?.path)));
+  app.get('/api/work/projects/:id/file/preview',async(req,res)=>{
+    try{const preview=await engine.projectFilePreview(req.params.id,req.query?.path);telemetry.preview(true);res.json(preview);}
+    catch(error){telemetry.preview(false,error?.code);throw error;}
+  });
   app.get('/api/work/projects/:id/file',(req,res)=>{
     const file=engine.projectFileSource(req.params.id,req.query?.path);
     const download=req.query?.download==='1';
@@ -906,6 +925,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
       res.json({groups:commandRegistry.groups(projectId),recent:[],mcpPending:mcp.pending,...(mcp.error?{mcpError:mcp.error}:{})});
     }catch(error){apiError(res,error,'读取命令面板失败');}
   });
+  app.get('/api/work/telemetry',(_req,res)=>res.json(telemetry.snapshot()));
   app.get('/api/work/mcp/servers',(_req,res)=>res.json({servers:mcpRows().map(publicMcp),projectConfig:process.env.LAGENT_MCP_PROJECT_CONFIG==='1'}));
   app.post('/api/work/mcp/servers',(req,res)=>{
     const body=req.body||{};
@@ -1320,7 +1340,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
       res.json(result);
     });
   }
-  if(mobileGateway)registerMobileWorkRoutes(app,mobileGateway,{engine,executors:executor,ownerId:mobileOwnerId,onConnect:onMobileEventConnect,runEvents:sseV2?runEvents:null,approvals,decideApproval,toolRegistry,attachments});
+  if(mobileGateway)registerMobileWorkRoutes(app,mobileGateway,{engine,executors:executor,ownerId:mobileOwnerId,onConnect:onMobileEventConnect,runEvents:sseV2?runEvents:null,approvals,decideApproval,toolRegistry,attachments,telemetry});
   if(mobileGateway)registerMobilePushRoutes(app,mobileGateway,{ownerId:mobileOwnerId,push:webPush});
   if(mobileGateway){
     const mcpTokens=createMcpTokenService({store,engine,onIssue:mcpTokenIndex?.onIssue,onRevoke:mcpTokenIndex?.onRevoke});

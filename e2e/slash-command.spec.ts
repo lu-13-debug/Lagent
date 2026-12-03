@@ -216,7 +216,7 @@ test('内置命令：/new 清空输入并回到新任务', async ({ page }) => {
 
 test('开关关闭：不出菜单，/ 按普通字符发送', async ({ page }) => {
   const state = await stage(page, { flag: false });
-  await page.goto('/');
+  await page.goto('/?ui.slashCommands=0');
   await expect(input(page)).toBeVisible();
   await input(page).fill('/new');
   await page.keyboard.press('Enter');
