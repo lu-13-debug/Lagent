@@ -4,8 +4,7 @@ export const RAIL_TAB_LABELS: Record<RailTab, string> = {
   inbox: '需要你',
   files: '文件',
   changes: '改动',
-  tasks: '任务',
-  sidechat: '追问'
+  tasks: '任务'
 };
 
 type Props = {

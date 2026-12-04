@@ -5,7 +5,8 @@ export const RAIL_WIDTH_WIDE = 480;
 export const RAIL_WIDTH_MAX = 720;
 export const CHAT_MIN_WIDTH = 520;
 
-export const RAIL_TABS = ['inbox', 'files', 'changes', 'tasks', 'sidechat'] as const;
+// 追问侧线程排在 2.1；先不放入口，避免死 tab。
+export const RAIL_TABS = ['inbox', 'files', 'changes', 'tasks'] as const;
 export type RailTab = (typeof RAIL_TABS)[number];
 
 export interface RailState {

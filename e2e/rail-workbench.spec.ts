@@ -48,7 +48,7 @@ async function dragRail(page: Page, deltaX: number) {
   await page.mouse.up();
 }
 
-test('右坞工作台：五个 tab、宽度联动与按任务记忆', async ({ page }) => {
+test('右坞工作台：四个 tab、宽度联动与按任务记忆', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 960 });
   await stage(page);
   const pageErrors: string[] = [];
@@ -58,20 +58,22 @@ test('右坞工作台：五个 tab、宽度联动与按任务记忆', async ({ p
   const rail = page.locator('.sa-workbench');
   await expect(rail).toBeVisible();
 
-  // 五个 tab 按固定顺序出现，需要你带角标。
+  // 四个 tab 按固定顺序出现，需要你带角标。
   const tabs = rail.getByRole('tab');
-  await expect(tabs).toHaveCount(5);
+  await expect(tabs).toHaveCount(4);
   await expect(tabs.nth(0)).toHaveAccessibleName(/需要你/);
   await expect(tabs.nth(1)).toHaveAccessibleName(/文件/);
   await expect(tabs.nth(2)).toHaveAccessibleName(/改动/);
   await expect(tabs.nth(3)).toHaveAccessibleName(/任务/);
-  await expect(tabs.nth(4)).toHaveAccessibleName(/追问/);
   await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.sa-workbench .sa-tab-count').first()).toHaveText('1');
-  // 有角标时五个 tab 仍要在坞内排成一行，追问不能被挤出可视区。
+  // 300px 下四个 tab 全部可见，tablist 不横向裁切。
   const railBox = await rail.boundingBox();
-  const lastTabBox = await tabs.nth(4).boundingBox();
-  expect(lastTabBox!.x + lastTabBox!.width).toBeLessThanOrEqual(railBox!.x + railBox!.width + 0.5);
+  for (const tab of await tabs.all()) {
+    const box = await tab.boundingBox();
+    expect(box!.width).toBeGreaterThan(20);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(railBox!.x + railBox!.width + 0.5);
+  }
   expect(await rail.locator('.sa-rail-tabs').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
 
   // 切换 tab 只动右坞：主区文本与滚动位置保持不变。

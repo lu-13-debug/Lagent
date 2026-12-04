@@ -108,6 +108,39 @@ test('多 Agent 对话可以给协作 Agent 分配模型，Lagent 仍是主控',
   expect(collab.models).toEqual({ 'claude-code': 'claude-opus-5' });
 });
 
+test('继续多 Agent 会话时，模型、思考强度与权限随消息发送', async ({ page }) => {
+  const sent: any[] = [];
+  const conversation = {
+    id: 'conv-multi', title: '继续检查', goal: '继续检查', host: 'lagent', projectId: null,
+    participants: ['model', 'claude-code'], ticketIds: [], turnCount: 1, lastPrompt: '检查仓库',
+    lastMode: 'auto', status: 'completed',
+    createdAt: '2026-11-12T00:00:00.000Z', updatedAt: '2026-11-12T00:00:01.000Z',
+    turns: [{
+      id: 'turn-1', index: 0, prompt: '检查仓库', mode: 'auto', agentIds: ['model'], runs: [],
+      createdAt: '2026-11-12T00:00:00.000Z'
+    }]
+  };
+  await page.route('**/api/work/conversations/conv-multi', route => route.fulfill({ json: { conversation, tickets: [] } }));
+  await page.route('**/api/work/conversations/conv-multi/messages', async route => {
+    sent.push(route.request().postDataJSON());
+    await route.fulfill({ json: { conversation, turn: { id: 'turn-2' }, tickets: [] } });
+  });
+
+  await page.goto('/?conv=conv-multi');
+  await expect(page.getByLabel('这个对话使用的模型')).toBeVisible();
+  await page.getByLabel('这个对话使用的模型').selectOption('p1');
+  await page.getByLabel('这个对话的思考强度').selectOption('high');
+  await page.getByLabel('这次对话的工作权限').selectOption('read');
+
+  await page.getByRole('button', { name: '多 Agent', exact: true }).click();
+  await page.locator('.sa-agent-pick', { hasText: 'Claude Code' }).first().click();
+  await page.locator('.sa-composer textarea').fill('继续检查');
+  await page.getByRole('button', { name: '拆解并派发' }).click();
+
+  await expect.poll(() => sent[0]?.agentIds).toEqual(['model', 'claude-code']);
+  expect(sent[0].settings).toEqual({ profileId: 'p1', effort: 'high', permission: 'read' });
+});
+
 test('Lagent 未配置模型时禁用发送并给出去设置入口', async ({ page }) => {
   await page.route('**/api/work/bootstrap', route => route.fulfill({ json: {
     ...bootstrap,

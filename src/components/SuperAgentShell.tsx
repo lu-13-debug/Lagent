@@ -2806,10 +2806,10 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           </div>
         </section>}
       </div>}
-    </div> : chatPage !== 'chat' ? <section className={`sa-chat-panel sa-chat-panel-${chatPage}`} aria-label={chatPage === 'run' ? '当前运行' : chatPage === 'timeline' ? '时间线' : '本轮改动'}>
+    </div> : chatPage !== 'chat' ? <section className={`sa-chat-panel sa-chat-panel-${chatPage}`} aria-label={chatPage === 'run' ? '运行' : chatPage === 'timeline' ? '时间线' : '本轮改动'}>
       <header className="sa-chat-panel-head">
         <p className="sa-eyebrow">工作详情</p>
-        <h2>{chatPage === 'run' ? '当前运行' : chatPage === 'timeline' ? '时间线' : '本轮改动'}</h2>
+        <h2>{chatPage === 'run' ? '运行' : chatPage === 'timeline' ? '时间线' : '本轮改动'}</h2>
         <p>{chatPage === 'run'
           ? `${tickets.filter(ticket => ticket.status === 'working').length} 个任务正在执行；下面是这次会话最近的工作。`
           : chatPage === 'timeline'
@@ -3500,11 +3500,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           <Status status={railRowStatus(row.id)} />
         </div>)
       : <p className="sa-inspector-empty">还没有工作。在对话里描述一个目标开始。</p>}
-    <button type="button" className="sa-rail-jump" onClick={() => setChatPage('run')}>在主区查看当前运行<ChevronRight size={12} /></button>
-  </div>;
-  const railSideChat = <div className="sa-rail-list">
-    <p className="sa-inspector-empty">追问是继承当前任务上下文的侧线程，需要会话分叉能力，排在后续里程碑；现在可以在主对话继续提问。</p>
-    <button type="button" className="sa-rail-jump" onClick={() => { setChatPage('chat'); window.setTimeout(() => document.getElementById('sa-command')?.focus(), 0); }}>回到主对话继续提问<ChevronRight size={12} /></button>
+    <button type="button" className="sa-rail-jump" onClick={() => setChatPage('run')}>在主区查看运行<ChevronRight size={12} /></button>
   </div>;
 
   const page = view === 'reports' || view === 'runs' ? runsPage : view === 'command' ? conversationPage : view === 'project' ? <ProjectsPanel mode="project" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} onBackToProjects={() => setView('projects')} allowedExecutors={projectAllowedExecutors} /> : view === 'projects' ? <ProjectsPanel mode="manage" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} requestImport={importTick} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} allowedExecutors={projectAllowedExecutors} /> : view === 'agents' ? agentsPage : view === 'tools' ? toolsPage : view === 'skills' ? <SkillsPanel projects={projects || work?.projects || []} notify={notify} /> : view === 'memory' ? <section className="sa-page"><header className="sa-page-head"><div><p className="sa-eyebrow">长期上下文</p><h1>记忆</h1><p>你确认过的偏好、术语和决定。</p></div></header><MemoryPanel /></section> : settingsPage;
@@ -3684,7 +3680,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           onOpen={() => setInspectorOpen(true)}
           onClose={() => setInspectorOpen(false)}
           counts={{ inbox: attentionRows.length, files: artifactFiles.length, changes: artifactFiles.length, tasks: railTaskCount }}
-          slots={{ inbox: railInbox, files: railArtifacts, changes: railChanges, tasks: railTasks, sidechat: railSideChat }}
+          slots={{ inbox: railInbox, files: railArtifacts, changes: railChanges, tasks: railTasks }}
           projectId={artifactProjectId}
           artifacts={artifactFiles}
           footer={<><span>{runtime.mode === 'cloud' ? '云端运行时' : '本地运行时'}</span><span>{tickets.length} 个工单</span></>}
