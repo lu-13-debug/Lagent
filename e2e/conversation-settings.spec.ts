@@ -65,8 +65,8 @@ test('内置 Agent 对话可以选择模型、思考强度和工作权限', asyn
 
   await page.goto('/');
   await expect(page.locator('.sa-shell')).toBeVisible();
-  // Lagent 是固定主控，默认就在名单里；不需要再点选。
-  await expect(page.locator('.sa-pick-fixed')).toHaveAttribute('aria-pressed', 'true');
+  // Lagent 是固定主控：单 Agent 模式由它执行，不需要再点选。
+  await expect(page.getByRole('button', { name: '单 Agent', exact: true })).toHaveAttribute('aria-pressed', 'true');
 
   await expect(page.getByLabel('这个对话使用的模型')).toBeVisible();
   await expect(page.getByLabel('这个对话的思考强度')).toBeVisible();
@@ -84,31 +84,28 @@ test('内置 Agent 对话可以选择模型、思考强度和工作权限', asyn
   expect(body.settings).toEqual({ profileId: 'p1', effort: 'high', permission: 'read' });
 });
 
-test('CLI 对话也可以选择模型、思考强度和工作权限', async ({ page }) => {
-  const commands: any[] = [];
-  await mockConversationSend(page, commands, 'claude-code');
+test('多 Agent 对话可以给协作 Agent 分配模型，Lagent 仍是主控', async ({ page }) => {
+  let collab: any = null;
+  await page.route('**/api/work/collaborate', route => {
+    collab = route.request().postDataJSON();
+    return route.fulfill({ status: 201, json: { plan: { id: 'plan-1', steps: [] }, steps: [], mainChatId: null, conversationId: 'conv-settings' } });
+  });
 
   await page.goto('/');
   await expect(page.locator('.sa-shell')).toBeVisible();
-  await page.locator('.sa-pick', { hasText: 'Claude Code' }).first().click();
+  await page.getByRole('button', { name: '多 Agent', exact: true }).click();
+  await page.locator('.sa-agent-pick', { hasText: 'Claude Code' }).first().click();
 
-  await expect(page.getByLabel('Claude Code 使用的模型')).toBeVisible();
-  await expect(page.getByLabel('Claude Code 的思考强度')).toBeVisible();
-  await expect(page.getByLabel('这次对话的工作权限')).toBeVisible();
-  await page.getByLabel('Claude Code 使用的模型').selectOption('claude-opus-5');
-  await page.getByLabel('Claude Code 的思考强度').selectOption('high');
-  await page.getByLabel('这次对话的工作权限').selectOption('workspace');
+  await expect(page.getByRole('combobox', { name: 'Lagent 使用的模型' })).toBeVisible();
+  await page.getByText('分配模型', { exact: true }).click();
+  await page.getByLabel('Claude Code 使用的模型').fill('claude-opus-5');
+  await page.getByText('分配模型', { exact: true }).click();
 
   await page.locator('.sa-composer textarea').fill('修一个 bug');
-  await page.getByRole('button', { name: '发送' }).click();
-  await expect.poll(() => commands.length).toBeGreaterThan(0);
+  await page.getByRole('button', { name: '拆解并派发' }).click();
 
-  const body = commands[0];
-  // Lagent 固定主控：外部 CLI 只能作为协作 Agent，一起进入同一回合。
-  expect(body.agentIds).toEqual(['model', 'claude-code']);
-  expect(body.executorInputs).toEqual({ model: { prompt: '修一个 bug' }, 'claude-code': { prompt: '修一个 bug' } });
-  expect(body.settings).toMatchObject({ model: 'claude-opus-5', permission: 'workspace' });
-  expect(body.settings.profileId).toBeDefined();
+  await expect.poll(() => collab?.agentIds).toEqual(['model', 'claude-code']);
+  expect(collab.models).toEqual({ 'claude-code': 'claude-opus-5' });
 });
 
 test('Lagent 未配置模型时禁用发送并给出去设置入口', async ({ page }) => {
@@ -131,11 +128,12 @@ test('简单任务选了协作 Agent 时建议仅用 Lagent，一键清空协作
   await mockConversationSend(page, commands, 'model');
 
   await page.goto('/');
-  await page.locator('.sa-pick', { hasText: 'Claude Code' }).first().click();
+  await page.getByRole('button', { name: '多 Agent', exact: true }).click();
+  await page.locator('.sa-agent-pick', { hasText: 'Claude Code' }).first().click();
   await page.locator('.sa-composer textarea').fill('解释一下这个报错是什么原因');
   await expect(page.locator('.sa-lagent-suggestion')).toContainText('可以只用 Lagent');
   await page.getByRole('button', { name: '仅用 Lagent' }).click();
-  await expect(page.locator('.sa-pick', { hasText: 'Claude Code' }).first()).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByRole('button', { name: '单 Agent', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.sa-lagent-suggestion')).toHaveCount(0);
 
   await page.getByRole('button', { name: '发送' }).click();

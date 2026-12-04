@@ -74,8 +74,8 @@ test('Super-agent 指挥台：导航、派活模式、审批与移动端', async
   await page.getByRole('button', { name: /Claude Code/ }).first().click();
   await page.locator('.sa-composer textarea').fill('检查 GitHub 仓库状态');
   await page.getByRole('button', { name: '拆解并派发' }).click();
-  // 多 Agent 走团队协作入口；Lagent 由服务端强制加入，不由前端伪装。
-  await expect.poll(() => collabBody?.agentIds).toEqual(['claude-code']);
+  // 多 Agent 走团队协作入口；Lagent 作为固定主控始终在名单里。
+  await expect.poll(() => collabBody?.agentIds).toEqual(['model', 'claude-code']);
   await expect.poll(() => collabBody?.goal).toBe('检查 GitHub 仓库状态');
 
   // 2.0 主导航：工作台 / 项目 / 运行 / 产物 / Agents；设置固定在左下。
@@ -84,7 +84,8 @@ test('Super-agent 指挥台：导航、派活模式、审批与移动端', async
   await page.getByRole('tab', { name: '工具', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'GitHub', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '设置', exact: true }).click();
-  await expect(page.getByText('手机指挥')).toBeVisible();
+  await page.getByRole('button', { name: '通知与移动', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '手机指挥', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '生成配对码' }).click();
   await expect(page.locator('.sa-mobile-code strong')).toHaveText(/^\d{6}$/);
 

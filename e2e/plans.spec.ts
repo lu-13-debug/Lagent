@@ -16,7 +16,7 @@ const plan = {
 };
 const bootstrap = {
   capabilities: { work: true }, tickets: [step0, step1], attention: [], datasets: [], tools: [],
-  agents: [{ id: 'codex', name: 'Codex CLI', kind: 'codex', status: 'available', capabilities: ['readonly'] }],
+  agents: [{ id: 'codex', name: 'Codex CLI', kind: 'codex', status: 'available', capabilities: ['readonly', 'project-write'] }],
   policy: { mode: 'personal', allowedExecutors: ['codex'] },
   plans: [{ id: plan.id, goal: plan.goal, status: plan.status, currentStep: 0, totalSteps: 2, updatedAt: plan.updatedAt }],
 };

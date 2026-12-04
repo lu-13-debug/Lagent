@@ -77,11 +77,11 @@ test('旧项目对话打开后物化成统一会话线程，可继续发消息',
   await expect(page.getByRole('heading', { name: '主对话' })).toBeVisible();
   // 与普通会话同一套线程：用户气泡 + 思考/编排面板，而不是只列工单的旧壳。
   await expect(page.locator('.sa-bubble-user')).toHaveText('修复登录接口');
-  await expect(page.locator('.sa-conv-turn')).toBeVisible();
+  await expect(page.getByRole('tablist', { name: '切换 Agent 的思考过程' })).toBeVisible();
   await expect(page.getByRole('button', { name: '单 Agent', exact: true })).toBeVisible();
 
   await page.locator('.sa-composer textarea').fill('再补一个回归测试');
-  await page.getByRole('button', { name: '发送' }).click();
+  await page.getByRole('button', { name: '拆解并派发' }).click();
   await expect.poll(() => sentBodies[0]?.text).toBe('再补一个回归测试');
   expect(sentBodies[0]?.agentIds).toContain('model');
 
@@ -137,7 +137,7 @@ test('工作文件夹的 + 直接建 Lagent 会话，不再弹 Agent 选择框',
   await expect.poll(() => created?.executorId).toBe('model');
   await expect(page.locator('[role="dialog"]')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'lagent · Lagent' })).toBeVisible();
-  await expect(page.locator('.sa-composer .sa-agent-pick').filter({ hasText: 'Lagent' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: '单 Agent', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('默认执行器策略下，+ 仍由 Lagent 建会话', async ({ page }) => {
@@ -178,6 +178,8 @@ test('协作 Agent 可增删，Lagent 始终是固定主控', async ({ page }) =
 
   await page.goto('/?view=chat&chat=c1');
   await expect(page.getByRole('heading', { name: '主对话' })).toBeVisible();
+  // 单 Agent 模式默认只有 Lagent；增加协作 Agent 需要显式切到多 Agent。
+  await page.getByRole('button', { name: '多 Agent', exact: true }).click();
   const lagentChip = page.locator('.sa-composer .sa-agent-pick').filter({ hasText: 'Lagent' });
   await expect(lagentChip).toHaveAttribute('aria-pressed', 'true');
 
@@ -186,7 +188,7 @@ test('协作 Agent 可增删，Lagent 始终是固定主控', async ({ page }) =
   await expect(lagentChip).toHaveAttribute('aria-pressed', 'true');
 
   await page.locator('.sa-composer textarea').fill('用 Codex 跑一遍回归测试');
-  await page.getByRole('button', { name: '发送' }).click();
+  await page.getByRole('button', { name: '拆解并派发' }).click();
   await expect.poll(() => sentBodies[0]?.agentIds).toEqual(['model', 'codex']);
   await expect.poll(() => sentBodies[0]?.text).toBe('用 Codex 跑一遍回归测试');
 
