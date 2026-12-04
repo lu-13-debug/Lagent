@@ -100,17 +100,13 @@ export function useMobileAttachments({ token, projectId, onToast }: {
         key: `${taskId.current}:${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         file, name: file.name, size: file.size, mime: file.type || 'application/octet-stream',
         source, status: 'queued', progress: 0, projectId, taskId: taskId.current,
-        ...(file.type.startsWith('image/') ? { previewUrl: URL.createObjectURL(file) } : {})
+        ...(file.type.startsWith('image/') && !/\.hei[cf]$/i.test(file.name) && !/hei[cf]/i.test(file.type) ? { previewUrl: URL.createObjectURL(file) } : {})
       });
     }
     if (!drafts.length) return;
     setItems(previous => [...previous, ...drafts]);
     for (const draft of drafts) start(draft);
   }, [onToast, projectId, start]);
-
-  const cancel = useCallback((key: string) => {
-    uploads.current[key]?.abort();
-  }, []);
 
   const retry = useCallback((key: string, confirmExecutable = false) => {
     const draft = itemsRef.current.find(item => item.key === key);
@@ -132,6 +128,9 @@ export function useMobileAttachments({ token, projectId, onToast }: {
       }).catch(() => undefined);
     }
   }, [token]);
+
+  // 取消即移除：中止请求、释放预览并删掉本地条目，失败仍可重试。
+  const cancel = useCallback((key: string) => remove(key), [remove]);
 
   const move = useCallback((key: string, delta: number) => {
     setItems(previous => moveAttachment(previous, key, delta));

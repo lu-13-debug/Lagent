@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import http from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -11,7 +12,7 @@ import { createAttachmentService, sanitizeAttachmentName, sanitizeTaskId } from 
 import { registerAttachmentRoutes } from './work/attachment-routes.js';
 import { createWorkTelemetry } from './work/telemetry.js';
 
-function fixture(t, { limits, projectPath } = {}) {
+function fixture(t, { limits, projectPath, prepare } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'lagent-attachments-'));
   const project = { id: 'p1', name: '演示项目', path: projectPath || path.join(root, 'project'), remote: false };
   mkdirSync(project.path, { recursive: true });
@@ -22,7 +23,8 @@ function fixture(t, { limits, projectPath } = {}) {
     dataDir: path.join(root, 'data'),
     projectOf: id => projects[id] || null,
     now: () => '2026-12-04T00:00:00.000Z',
-    limits
+    limits,
+    ...(prepare ? { prepare } : {})
   });
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return { root, project, other, attachments };
@@ -291,4 +293,65 @@ test('HTML 附件只作为下载，不以内联页面返回', async t => {
   assert.match(content.headers.get('content-disposition'), /^attachment/);
   assert.match(content.headers.get('content-security-policy') || '', /sandbox/);
   assert.equal(content.headers.get('x-content-type-options'), 'nosniff');
+});
+
+test('上传取消：处理中被中止不留 blob、预览或索引记录', async t => {
+  let controller;
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z4z8AAAAASUVORK5CYII=', 'base64');
+  const { attachments, project } = fixture(t, {
+    prepare: async () => {
+      controller.abort();
+      await new Promise(resolve => setTimeout(resolve, 20));
+      return { width: 1, height: 1, mime: 'image/webp', preview: Buffer.from('preview'), thumbnail: Buffer.from('thumb') };
+    }
+  });
+  controller = new AbortController();
+  await assert.rejects(
+    attachments.add({ projectId: 'p1', taskId: 'cancel-1', name: '取消.png', mime: 'image/png', buffer: png, signal: controller.signal }),
+    error => error.code === 'ATTACHMENT_ABORTED'
+  );
+  assert.equal((await attachments.list({ projectId: 'p1', taskId: 'cancel-1' })).length, 0);
+  const dir = path.join(project.path, '.lagent', 'attachments', 'cancel-1');
+  assert.equal(existsSync(dir) ? readdirSync(dir).length : 0, 0);
+});
+
+test('上传取消：已中止的信号在写入前直接拒绝', async t => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z4z8AAAAASUVORK5CYII=', 'base64');
+  const { attachments } = fixture(t);
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    attachments.add({ projectId: 'p1', taskId: 'cancel-2', name: '取消.png', mime: 'image/png', buffer: png, signal: controller.signal }),
+    error => error.code === 'ATTACHMENT_ABORTED'
+  );
+  assert.equal((await attachments.list({ projectId: 'p1', taskId: 'cancel-2' })).length, 0);
+});
+
+test('上传中途断开连接：服务端不崩溃，也不留下附件', async t => {
+  const { attachments, project } = fixture(t);
+  const app = express();
+  registerAttachmentRoutes(app, { attachments });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => server.close());
+  const port = server.address().port;
+  await new Promise(resolve => {
+    const req = http.request({
+      host: '127.0.0.1', port, path: '/api/work/attachments', method: 'POST',
+      headers: {
+        'content-type': 'application/octet-stream',
+        'content-length': String(1024 * 1024),
+        'x-attachment-task': 'abort-1',
+        'x-attachment-project': 'p1',
+        'x-attachment-name': encodeURIComponent('半成品.txt')
+      }
+    });
+    req.on('error', () => resolve());
+    req.write(Buffer.alloc(1024, 1));
+    setTimeout(() => { req.destroy(); resolve(); }, 50);
+  });
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.equal((await attachments.list({ projectId: 'p1', taskId: 'abort-1' })).length, 0);
+  const dir = path.join(project.path, '.lagent', 'attachments', 'abort-1');
+  assert.equal(existsSync(dir) ? readdirSync(dir).length : 0, 0);
 });

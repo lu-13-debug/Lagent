@@ -592,11 +592,11 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     }).then(attachment => {
       if (attachmentUploads.current[entry.key] !== controller) return;
       delete attachmentUploads.current[entry.key];
-      patchComposerFile(entry.key, { status: 'ready', progress: 100, id: attachment.id, kind: attachment.kind, executable: attachment.executable });
+      patchComposerFile(entry.key, { status: 'ready', progress: 100, id: attachment.id, kind: attachment.kind, executable: attachment.executable, previewable: Boolean(attachment.previewPath) });
     }).catch((cause: Error & { code?: string }) => {
       if (attachmentUploads.current[entry.key] !== controller) return;
       delete attachmentUploads.current[entry.key];
-      patchComposerFile(entry.key, { status: 'failed', error: cause.message, errorCode: cause.code, needsConfirm: cause.code === 'ATTACHMENT_EXECUTABLE_CONFIRM' });
+      patchComposerFile(entry.key, { status: cause.code === 'ATTACHMENT_ABORTED' ? 'canceled' : 'failed', error: cause.message, errorCode: cause.code, needsConfirm: cause.code === 'ATTACHMENT_EXECUTABLE_CONFIRM' });
     });
   };
   const addAttachmentFiles = (files: File[], source: AttachmentSource) => {
@@ -2994,7 +2994,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           <button type="button" className="sa-link" onClick={() => setPlanOpen(true)}>手动编排多步计划</button>
         </div>}
         {slashOpen && <SlashMenu groups={slashGroups} activeIndex={slashActive} onPick={pickSlashItem} onHover={setSlashIndex} />}
-        {attachmentsEnabled && <ComposerAttachments items={draftFiles} disabled={sending} onRemove={removeComposerFile} onRetry={retryComposerFile} onConfirm={retryComposerFile} />}
+        {attachmentsEnabled && <ComposerAttachments items={draftFiles} disabled={sending} onRemove={removeComposerFile} onRetry={retryComposerFile} onConfirm={retryComposerFile} onCancel={removeComposerFile} />}
         <textarea id="sa-command" ref={commandInputRef} value={command} maxLength={3000} onChange={event => updateCommandInput(event.target.value, event.target.selectionStart)} onClick={event => { if (slashCommands) updateCommandInput(event.currentTarget.value, event.currentTarget.selectionStart); }} onKeyDown={onCommandKeyDown} onPaste={event => { if (!attachmentsEnabled) return; const files = Array.from(event.clipboardData.files || []); if (!files.length) return; event.preventDefault(); addAttachmentFiles(files, 'paste'); }} rows={2} aria-autocomplete={slashCommands ? 'list' : undefined} aria-expanded={slashOpen} aria-controls={slashOpen ? 'sa-slash-menu' : undefined} aria-activedescendant={slashOpen && slashActive >= 0 ? `sa-slash-opt-${slashActive}` : undefined} placeholder={projectChatId ? '回复这个项目对话，例如：先跑一遍测试，再修失败项' : activeConversationId ? '继续这个会话，或换一组 Agent 再问一轮…' : composeMode === 'multi' ? '描述目标，Lagent 会拆解、分派，并让协作 Agent 互相验收' : '描述目标，仅由 Lagent 完成，例如：检查仓库 CI 并修复失败项'} />
         {slashCommands && unknownCommand ? <p className="sa-slash-note" role="status">{unknownCommand}</p> : null}
         {!projectChatId && singleExecutor === 'terminal' && <div className="sa-executor-fields"><label className="sa-field"><span>程序</span><select value={terminalProgram} onChange={event => setTerminalProgram(event.target.value)}><option value="git">git</option><option value="npm">npm</option><option value="ls">ls</option><option value="pwd">pwd</option></select></label><label className="sa-field"><span>参数</span><input value={terminalArgs} onChange={event => setTerminalArgs(event.target.value)} placeholder="status --short" /></label></div>}

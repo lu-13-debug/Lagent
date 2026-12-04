@@ -135,16 +135,16 @@ test('手机附件：最多 9 个，超出时提示且不丢已有附件', async
   await expect(cells(page)).toHaveCount(9);
 });
 
-test('手机附件：上传中可取消，取消后可重试', async ({ page }) => {
+test('手机附件：上传中可取消，取消后 chip 消失', async ({ page }) => {
   await stage(page, { uploadDelayMs: 700 });
   await page.getByRole('button', { name: '添加附件' }).click();
   await sheet(page).locator('input[type="file"]').nth(2).setInputFiles({ name: '大文件.zip', mimeType: 'application/zip', buffer: Buffer.alloc(1024) });
   await expect(page.getByRole('button', { name: '取消上传 大文件.zip' })).toBeVisible();
   await expect(page.locator('.mob-attach-spin')).toBeVisible();
   await page.getByRole('button', { name: '取消上传 大文件.zip' }).click();
-  await expect(cells(page).locator('.mob-attach-meta')).toHaveText('已取消上传');
-  await page.getByRole('button', { name: '重试上传 大文件.zip' }).click();
-  await expect(cells(page).first()).toHaveClass(/is-ready/, { timeout: 5000 });
+  await expect(cells(page)).toHaveCount(0);
+  await page.waitForTimeout(900);
+  await expect(cells(page)).toHaveCount(0);
 });
 
 test('手机附件：20MB 图片有进度可取消，Esc 关闭面板并回到触发按钮', async ({ page }) => {
@@ -157,7 +157,7 @@ test('手机附件：20MB 图片有进度可取消，Esc 关闭面板并回到�
   await expect(page.getByRole('button', { name: '取消上传 二十兆.png' })).toBeVisible();
   await expect(cells(page).locator('.mob-attach-spin')).toBeVisible();
   await page.getByRole('button', { name: '取消上传 二十兆.png' }).click();
-  await expect(cells(page).locator('.mob-attach-meta')).toHaveText('已取消上传');
+  await expect(cells(page)).toHaveCount(0);
 
   // 键盘：Esc 关闭面板，焦点回到「添加附件」。
   await page.keyboard.press('Escape');

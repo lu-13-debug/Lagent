@@ -48,6 +48,7 @@ export function registerAttachmentApi(app, { attachments, prefix = '/api/work/at
   const raw = express.raw({ type: () => true, limit: ATTACHMENT_LIMITS.maxFileBytes + 8 * 1024 });
   const readBody = (req, res, next) => raw(req, res, error => {
     if (!error) return next();
+    if (res.destroyed || req.destroyed) return;
     const tooLarge = error.type === 'entity.too.large';
     res.status(tooLarge ? 413 : 400).json({
       error: tooLarge ? `单个文件不能超过 ${ATTACHMENT_LIMITS.maxFileBytes / 1024 / 1024} MB，未上传。` : '上传内容读取失败，请重试。',
@@ -56,6 +57,12 @@ export function registerAttachmentApi(app, { attachments, prefix = '/api/work/at
   });
 
   app.post(prefix, readBody, async (req, res) => {
+    // 客户端断开时中止处理：已写入的 blob/预览会被服务层清理，不留索引记录。
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    const onClose = () => { if (!res.writableEnded) controller.abort(); };
+    req.once('aborted', abort);
+    res.once('close', onClose);
     try {
       const header = name => {
         const value = typeof req.get === 'function' ? req.get(name) : undefined;
@@ -69,14 +76,22 @@ export function registerAttachmentApi(app, { attachments, prefix = '/api/work/at
         mime: header('x-attachment-mime'),
         source: ['drag', 'picker', 'paste', 'camera', 'album'].includes(header('x-attachment-source')) ? header('x-attachment-source') : 'picker',
         confirmExecutable: header('x-attachment-confirm') === '1',
-        buffer: Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0)
+        buffer: Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0),
+        signal: controller.signal
       });
       if (!result.deduped) publish({ type: 'attachment.added', payload: { attachment: result.attachment, taskId: result.attachment.taskId } });
       telemetry?.attachment('upload', true);
       res.status(201).json(result);
     } catch (error) {
-      telemetry?.attachment('upload', false, error?.code);
+      telemetry?.attachment('upload', false, controller.signal.aborted ? 'ATTACHMENT_ABORTED' : error?.code);
+      if (controller.signal.aborted) {
+        if (!res.headersSent && !res.destroyed) res.status(499).json({ error: '上传已取消。', code: 'ATTACHMENT_ABORTED' });
+        return;
+      }
       fail(res, error, '上传附件失败');
+    } finally {
+      req.off('aborted', abort);
+      res.off('close', onClose);
     }
   });
 
@@ -133,7 +148,8 @@ export function registerAttachmentApi(app, { attachments, prefix = '/api/work/at
       if (!target) { telemetry?.attachment('preview', false, 'ATTACHMENT_NOT_FOUND'); return res.status(404).json({ error: '这个附件已经不存在了。', code: 'ATTACHMENT_NOT_FOUND' }); }
       const thumb = String(req.query?.thumb || '') === '1';
       const preferred = thumb ? target.thumbFile : target.previewFile;
-      const fallback = target.kind === 'image' && !target.dangerous ? target.file : '';
+      // HEIC 没有可用预览时不让浏览器直接读原图（多数浏览器解不了），客户端显示元数据卡。
+      const fallback = target.kind === 'image' && !target.dangerous && target.mime !== 'image/heic' ? target.file : '';
       const file = preferred && await stat(preferred).then(info => info.isFile()).catch(() => false) ? preferred : fallback;
       if (!file) { telemetry?.attachment('preview', false, 'ATTACHMENT_NO_PREVIEW'); return res.status(415).json({ error: '这个文件没有可预览的缩略图。', code: 'ATTACHMENT_NO_PREVIEW' }); }
       const info = await stat(file);

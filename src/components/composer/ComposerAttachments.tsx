@@ -1,4 +1,4 @@
-import { AlertTriangle, FileArchive, FileText, Image as ImageIcon, Paperclip, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, Ban, FileArchive, FileText, Image as ImageIcon, Paperclip, RefreshCw, X } from 'lucide-react';
 import type { AttachmentSource } from '../../attachments';
 import { formatAttachmentSize } from '../../attachments';
 
@@ -9,7 +9,7 @@ export interface ComposerFile {
   size: number;
   mime: string;
   source: AttachmentSource;
-  status: 'uploading' | 'ready' | 'failed';
+  status: 'uploading' | 'ready' | 'failed' | 'canceled';
   progress: number;
   id?: string;
   kind?: string;
@@ -17,6 +17,7 @@ export interface ComposerFile {
   error?: string;
   errorCode?: string;
   needsConfirm?: boolean;
+  previewable?: boolean;
   projectId?: string;
 }
 
@@ -31,12 +32,13 @@ const KindIcon = ({ kind }: { kind?: string }) => {
 };
 
 /** 输入框上方的附件 chip：上传进度、失败重试、可执行文件二次确认与移除都在原位完成。 */
-export function ComposerAttachments({ items, disabled, onRemove, onRetry, onConfirm }: {
+export function ComposerAttachments({ items, disabled, onRemove, onRetry, onConfirm, onCancel }: {
   items: ComposerFile[];
   disabled?: boolean;
   onRemove: (item: ComposerFile) => void;
   onRetry: (item: ComposerFile) => void;
   onConfirm: (item: ComposerFile) => void;
+  onCancel: (item: ComposerFile) => void;
 }) {
   if (!items.length) return null;
   return <ul className="sa-attachments" aria-label="附件">
@@ -44,9 +46,10 @@ export function ComposerAttachments({ items, disabled, onRemove, onRetry, onConf
       const ready = item.status === 'ready';
       const meta = item.status === 'uploading' ? `上传中 ${item.progress}%`
         : item.status === 'failed' ? item.error || '上传失败'
+        : item.status === 'canceled' ? '已取消上传'
         : `${KIND_LABEL[item.kind || ''] || '文件'} · ${formatAttachmentSize(item.size)}${item.executable ? ' · 可执行文件（不会运行）' : ''}`;
       return <li key={item.key} className={`sa-attachment is-${item.status}${item.needsConfirm ? ' needs-confirm' : ''}`}>
-        {ready && item.kind === 'image' && item.id
+        {ready && item.kind === 'image' && item.id && item.previewable
           ? <img className="sa-attachment-thumb" src={`/api/work/attachments/${encodeURIComponent(item.id)}/preview?thumb=1`} alt="" loading="lazy" />
           : <span className="sa-attachment-icon" aria-hidden="true">{item.status === 'failed' ? <AlertTriangle size={15} /> : <KindIcon kind={item.kind} />}</span>}
         <span className="sa-attachment-body">
@@ -58,7 +61,9 @@ export function ComposerAttachments({ items, disabled, onRemove, onRetry, onConf
         {item.status === 'failed' && (item.needsConfirm
           ? <button type="button" className="sa-attachment-action" disabled={disabled} onClick={() => onConfirm(item)}>确认上传</button>
           : <button type="button" className="sa-attachment-action" disabled={disabled} aria-label={`重试上传 ${item.name}`} title="重试上传" onClick={() => onRetry(item)}><RefreshCw size={13} /></button>)}
-        <button type="button" className="sa-attachment-remove" disabled={disabled} aria-label={`移除 ${item.name}`} title="移除" onClick={() => onRemove(item)}><X size={13} /></button>
+        {item.status === 'uploading'
+          ? <button type="button" className="sa-attachment-remove" disabled={disabled} aria-label={`取消上传 ${item.name}`} title="取消上传" onClick={() => onCancel(item)}><Ban size={13} /></button>
+          : <button type="button" className="sa-attachment-remove" disabled={disabled} aria-label={`移除 ${item.name}`} title="移除" onClick={() => onRemove(item)}><X size={13} /></button>}
       </li>;
     })}
   </ul>;

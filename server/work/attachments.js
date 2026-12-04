@@ -153,7 +153,8 @@ export function createAttachmentService({
   dataDir,
   projectOf = () => null,
   now = () => new Date().toISOString(),
-  limits = {}
+  limits = {},
+  prepare = prepareImage
 } = {}) {
   if (!dataDir) throw new Error('附件服务需要 dataDir');
   const config = { ...ATTACHMENT_LIMITS, ...limits };
@@ -237,7 +238,7 @@ export function createAttachmentService({
     error: row.error || null
   });
 
-  async function add({ projectId = '', taskId, name, mime = '', buffer, source = 'picker', confirmExecutable = false }) {
+  async function add({ projectId = '', taskId, name, mime = '', buffer, source = 'picker', confirmExecutable = false, signal = null }) {
     if (!Buffer.isBuffer(buffer) || !buffer.length) throw attachmentError('文件是空的，没有可上传的内容。', 400, 'ATTACHMENT_EMPTY');
     const scope = sanitizeTaskId(taskId);
     const safeName = sanitizeAttachmentName(name);
@@ -288,31 +289,50 @@ export function createAttachmentService({
         if (taken.has(finalName)) throw attachmentError('同名文件太多，请换一个名字再上传。', 409, 'ATTACHMENT_NAME_CONFLICT');
       }
 
+      const aborted = () => Boolean(signal?.aborted);
+      const cancelled = () => attachmentError('上传已取消。', 499, 'ATTACHMENT_ABORTED');
+      if (aborted()) throw cancelled();
       await mkdir(storage.dir, { recursive: true });
       if (storage.projectPath) await ensureGitExclude(storage.projectPath);
       const blobName = ext ? `${sha256}.${ext}` : sha256;
       const blobPath = path.join(storage.dir, blobName);
-      await writeFile(blobPath, buffer, { mode: 0o600, flag: 'wx' }).catch(error => { if (error?.code !== 'EEXIST') throw error; });
+      let createdBlob = false;
+      await writeFile(blobPath, buffer, { mode: 0o600, flag: 'wx' })
+        .then(() => { createdBlob = true; })
+        .catch(error => { if (error?.code !== 'EEXIST') throw error; });
+      const discard = async extra => {
+        // 只清理本次请求新建的 blob；被其它附件共享的文件不能动。
+        if (createdBlob) await rm(blobPath, { force: true }).catch(() => {});
+        for (const file of extra) await rm(file, { force: true }).catch(() => {});
+      };
 
       let width = 0;
       let height = 0;
       let previewPath = '';
       let thumbPath = '';
+      const created = [];
       if (kind === 'image' && ext !== 'svg') {
-        const processed = await prepareImage(buffer);
+        const processed = await prepare(buffer);
+        if (aborted()) { await discard([]); throw cancelled(); }
         width = processed.width || 0;
         height = processed.height || 0;
         if (processed.preview && processed.thumbnail) {
           const names = imagePreviewNames(sha256);
-          await writeFile(path.join(storage.dir, names.preview), processed.preview, { mode: 0o600 }).catch(() => {});
-          await writeFile(path.join(storage.dir, names.thumb), processed.thumbnail, { mode: 0o600 }).catch(() => {});
+          const previewFile = path.join(storage.dir, names.preview);
+          const thumbFile = path.join(storage.dir, names.thumb);
+          await writeFile(previewFile, processed.preview, { mode: 0o600 }).catch(() => {});
+          await writeFile(thumbFile, processed.thumbnail, { mode: 0o600 }).catch(() => {});
+          created.push(previewFile, thumbFile);
+          if (aborted()) { await discard(created); throw cancelled(); }
           previewPath = storage.label(names.preview);
           thumbPath = storage.label(names.thumb);
         }
       }
+      if (aborted()) { await discard(created); throw cancelled(); }
 
       const textPreview = ['text', 'sheet'].includes(kind) && !EXECUTABLE_EXT.has(ext) ? textPreviewOf(buffer, config) : '';
       const entries = kind === 'archive' && ext === 'zip' ? await zipEntries(buffer) : [];
+      if (aborted()) { await discard(created); throw cancelled(); }
       const stamp = now();
       const row = {
         id: `att_${randomUUID().replace(/-/g, '').slice(0, 20)}`,
