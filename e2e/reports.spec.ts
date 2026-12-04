@@ -36,12 +36,12 @@ test('报告页展示真实结论与产物，并可导出 Markdown', async ({ pa
   await page.route('**/api/work/reports/r1/markdown', route => route.fulfill({ contentType: 'text/markdown', body: '# 完成报告\n\n鉴权结论：没有越权路径。\n' }));
 
   await page.goto('/');
-  await page.getByRole('button', { name: '报告', exact: true }).first().click();
+  await page.getByRole('button', { name: '产物', exact: true }).first().click();
 
-  await expect(page.getByRole('heading', { name: '报告', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '产物', exact: true, level: 1 })).toBeVisible();
   await expect(page.locator('.sa-report-body')).toHaveText('鉴权结论：没有越权路径。');
   await expect(page.locator('.sa-report-artifacts')).toContainText('改了 2 个文件');
-  // 报告页不再是会话列表的别名：没有对话标题那一行。
+  // 产物页不再是会话列表的别名：没有对话标题那一行。
   await expect(page.locator('.sa-report-preview')).toContainText('检查会话固定');
   expect(listQuery).toContain('group=conversation');
 
@@ -81,10 +81,10 @@ test('执行工单并入报告页，可按状态筛选并打开详情', async ({
   await page.route('**/api/work/reports?*', route => route.fulfill({ json: { group: 'conversation', total: 0, reportTotal: 0, cursor: null, items: [] } }));
   await page.route('**/api/work/tickets/t1', route => route.fulfill({ json: { ticket: attentionTicket, assignments: [], reports: [] } }));
 
-  // 旧地址 /?view=tickets 继续可用，落到报告页的执行工单标签。
+  // 旧地址 /?view=tickets 继续可用，落到产物页的执行工单标签。
   await page.goto('/?view=tickets');
 
-  await expect(page.getByRole('heading', { name: '报告', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '产物', exact: true, level: 1 })).toBeVisible();
   const tab = page.getByRole('tab', { name: /执行工单/ });
   await expect(tab).toHaveAttribute('aria-selected', 'true');
   await expect(tab).toContainText('1');
@@ -97,6 +97,6 @@ test('执行工单并入报告页，可按状态筛选并打开详情', async ({
 
   await page.locator('.sa-recent-item').first().click();
   await expect(page.locator('.sa-topbar')).toContainText('检查会话固定');
-  await page.getByRole('tab', { name: '当前运行', exact: true }).click();
+  await page.getByRole('tab', { name: '运行', exact: true }).click();
   await expect(page.locator('.sa-card2-name')).toHaveText('检查会话固定');
 });

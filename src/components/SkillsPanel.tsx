@@ -28,7 +28,7 @@ const pluginName = (plugin: Record<string, unknown>) => String(plugin.name || pl
 const pluginMarketplace = (plugin: Record<string, unknown>) => String(plugin.marketplaceName || (String(plugin.pluginId || '').split('@')[1] || ''));
 const pluginDescription = (plugin: Record<string, unknown>) => String(plugin.descriptionZh || plugin.description || '');
 
-export function SkillsPanel({ projects, notify }: { projects: WorkProject[]; notify: Notify }) {
+export function SkillsPanel({ projects, notify, embedded = false }: { projects: WorkProject[]; notify: Notify; embedded?: boolean }) {
   const [tab, setTab] = useState<Tab>('installed');
   const [skills, setSkills] = useState<WorkSkill[]>([]);
   const [catalog, setCatalog] = useState<WorkSkillCatalogEntry[]>([]);
@@ -96,8 +96,8 @@ export function SkillsPanel({ projects, notify }: { projects: WorkProject[]; not
   useEffect(() => { void loadSkills(); void loadPlugins(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
   useEffect(() => { if (tab === 'market' || tab === 'commands') void loadMarket(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [tab]);
 
-  return <section className="sa-page">
-    <header className="sa-page-head"><div><p className="sa-eyebrow">能力扩展</p><h1>技能与插件</h1><p>技能装进工作区，插件来自 Lagent 市场；装好后供内置 Agent 与 CLI 使用。</p></div></header>
+  return <section className={embedded ? 'sa-ops-embedded' : 'sa-page'}>
+    {!embedded && <header className="sa-page-head"><div><p className="sa-eyebrow">能力扩展</p><h1>技能与插件</h1><p>技能装进工作区，插件来自 Lagent 市场；装好后供内置 Agent 与 CLI 使用。</p></div></header>}
     <div className="sa-ops-tabs" role="tablist">{TABS.map(item => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={tab === item.id ? 'is-on' : ''} onClick={() => setTab(item.id)}><item.icon size={14} />{item.label}</button>)}</div>
     {tab === 'installed' && <AsyncRegion loading={skillsLoading} error={skillsError} empty={!skills.length} loadingText="正在读取已安装技能…" emptyText="还没有安装技能。去「发现」里选一个，或贴一个 GitHub 仓库地址。" onRetry={() => void loadSkills()}>
       <InstalledSkills skills={skills} notify={notify} busy={busy} setBusy={setBusy} reload={loadSkills} />

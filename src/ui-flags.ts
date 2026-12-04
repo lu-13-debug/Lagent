@@ -2,10 +2,10 @@ import { useSyncExternalStore } from 'react';
 
 // 前端灰度开关：默认打开；回退时可单独关闭，行为回到 1.4.9。
 // 支持 URL 覆盖（?ui.railWorkbench=0）与显示设置里的开关，便于回滚和 e2e。
-export type UiFlag = 'railWorkbench' | 'slashCommands' | 'attachments';
+export type UiFlag = 'shellV2' | 'railWorkbench' | 'slashCommands' | 'attachments';
 
 const STORAGE_KEY = 'lagent.ui-flags.v1';
-const DEFAULTS: Record<UiFlag, boolean> = { railWorkbench: true, slashCommands: true, attachments: true };
+const DEFAULTS: Record<UiFlag, boolean> = { shellV2: true, railWorkbench: true, slashCommands: true, attachments: true };
 const FLAGS = Object.keys(DEFAULTS) as UiFlag[];
 const listeners = new Set<() => void>();
 let snapshot: Record<UiFlag, boolean> | null = null;

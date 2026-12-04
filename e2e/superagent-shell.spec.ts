@@ -58,7 +58,7 @@ test('Super-agent 指挥台：导航、派活模式、审批与移动端', async
   await expect(page.getByRole('tab', { name: /需要你/ })).toBeVisible();
   await page.getByRole('button', { name: '确认继续' }).first().click();
 
-  // 指挥台：新建对话回到落地页。
+  // 工作台：新建对话回到落地页。
   await page.getByRole('button', { name: '新对话' }).click();
   await expect(page.getByRole('heading', { name: '今天想让我做什么？' })).toBeVisible();
   await page.getByRole('button', { name: '搜索与命令' }).click();
@@ -78,15 +78,12 @@ test('Super-agent 指挥台：导航、派活模式、审批与移动端', async
   await expect.poll(() => collabBody?.agentIds).toEqual(['claude-code']);
   await expect.poll(() => collabBody?.goal).toBe('检查 GitHub 仓库状态');
 
-  // 主导航收成 指挥台 / 项目 / 报告（工单已并入报告页），其余页面进「更多」。
-  await page.getByRole('button', { name: '更多', exact: true }).click();
-  await page.getByRole('menuitem', { name: '团队', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '团队', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '更多', exact: true }).click();
-  await page.getByRole('menuitem', { name: '工具', exact: true }).click();
+  // 2.0 主导航：工作台 / 项目 / 运行 / 产物 / Agents；设置固定在左下。
+  await page.getByRole('button', { name: 'Agents', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: '工具', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'GitHub', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '更多', exact: true }).click();
-  await page.getByRole('menuitem', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '设置', exact: true }).click();
   await expect(page.getByText('手机指挥')).toBeVisible();
   await page.getByRole('button', { name: '生成配对码' }).click();
   await expect(page.locator('.sa-mobile-code strong')).toHaveText(/^\d{6}$/);
@@ -96,7 +93,7 @@ test('Super-agent 指挥台：导航、派活模式、审批与移动端', async
   await page.getByRole('button', { name: '打开导航' }).click();
   await expect(page.locator('.sa-sidebar')).toBeVisible();
   await expect(page.locator('.sa-sidebar')).toHaveCSS('width', '340px');
-  const navBox = await page.getByRole('button', { name: '指挥台' }).boundingBox();
+  const navBox = await page.getByRole('button', { name: '工作台' }).boundingBox();
   expect(navBox?.height || 0).toBeGreaterThanOrEqual(44);
 });
 
@@ -136,8 +133,7 @@ test('运行页：列表、步骤详情与暂停续跑', async ({ page }) => {
   } }));
 
   await page.goto('/');
-  await page.getByRole('button', { name: '更多', exact: true }).click();
-  await page.getByRole('menuitem', { name: '运行', exact: true }).click();
+  await page.getByRole('button', { name: '运行', exact: true }).click();
   await expect(page.getByRole('heading', { name: '运行' })).toBeVisible();
   await expect(page.getByText('修复登录页样式')).toBeVisible();
   await expect(page.getByText('1/2 步')).toBeVisible();

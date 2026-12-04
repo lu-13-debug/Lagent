@@ -62,6 +62,6 @@ test('项目简报能展示并保存未解问题、下一步与验收命令', as
   await expect(page.getByText('现在做到哪')).toBeVisible();
   await expect(page.getByText('产物文件')).toBeVisible();
 
-  await page.getByRole('button', { name: /产物/ }).click();
+  await page.locator('#sa-main').getByRole('button', { name: '产物', exact: true }).click();
   await expect(page.getByText('src/App.tsx')).toBeVisible();
 });

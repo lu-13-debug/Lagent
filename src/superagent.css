@@ -9361,3 +9361,138 @@ body.sa-rail-resizing * {
     max-width: 100vw;
   }
 }
+
+/* ==========================================================================
+   22. 2.0 全局外壳（ui.shellV2）
+   只收敛导航、任务页与右坞共用的间距 / 字号 / 圆角 / 状态色，不换肤。
+   ========================================================================== */
+.sa-shell.sa-shell-v2 {
+  --sa-sidebar: 224px;
+  --sa-side-edge: 56px;
+}
+
+.sa-shell.sa-shell-v2.sa-rail-collapsed {
+  --sa-sidebar: 56px;
+}
+
+.sa-shell-v2 .sa-edge .sa-nav {
+  flex: 1;
+}
+
+.sa-shell-v2 .sa-nav-item {
+  min-height: 36px;
+  border-radius: var(--sa-r-sm);
+  font-size: var(--sa-fs-sm);
+}
+
+.sa-shell-v2 .sa-nav-settings {
+  margin-top: auto;
+}
+
+.sa-shell-v2 .sa-chat-pages button,
+.sa-shell-v2 .sa-ops-tabs button,
+.sa-shell-v2 .sa-rail-tabs button {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: var(--sa-r-sm);
+  font-size: var(--sa-fs-sm);
+}
+
+.sa-shell-v2 .sa-landing-v2 {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: min(760px, 100%);
+  margin: 0 auto;
+  max-width: 100%;
+}
+
+.sa-landing-v2 .sa-board-head h1 {
+  font-size: clamp(22px, 2.4vw, 30px);
+}
+
+.sa-landing-templates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sa-landing-templates .sa-starter {
+  flex: 0 0 auto;
+  width: auto;
+  padding: 8px 12px;
+  border: 1px solid var(--sa-line);
+  border-radius: var(--sa-r-full);
+  background: var(--sa-surface);
+}
+
+.sa-landing-templates .sa-starter:hover {
+  border-color: var(--sa-line-strong);
+  background: var(--sa-surface-2);
+}
+
+.sa-landing-needs,
+.sa-landing-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sa-landing-v2 .sa-recent-list {
+  width: 100%;
+}
+
+.sa-ops-embedded {
+  display: block;
+}
+
+.sa-memory-embedded .sa-page-head h2 {
+  margin: 4px 0 2px;
+  font-size: var(--sa-fs-xl);
+}
+
+@media (max-width: 760px) {
+  .sa-landing-templates .sa-starter {
+    flex: 1 1 auto;
+  }
+}
+
+/* 2.0 外壳在 1024px 以下把左栏变成抽屉；旧外壳仍按原来的 980px 断点。 */
+@media (max-width: 1023px) {
+  .sa-shell.sa-shell-v2,
+  .sa-shell.sa-shell-v2.sa-inspector-open,
+  .sa-shell.sa-shell-v2:not(.sa-inspector-open),
+  .sa-shell.sa-shell-v2.sa-rail-collapsed,
+  .sa-shell.sa-shell-v2.sa-rail-collapsed:not(.sa-inspector-open) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) 26px;
+    grid-template-areas:
+      "main"
+      "status";
+  }
+
+  .sa-shell-v2 .sa-sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(88vw, 340px);
+    flex-basis: min(88vw, 340px);
+    transform: translateX(-100%);
+    transition: transform var(--sa-base);
+    box-shadow: var(--sa-shadow-lg);
+    grid-template-columns: var(--sa-side-edge) minmax(0, 1fr);
+  }
+
+  .sa-shell-v2 .sa-sidebar.sa-nav-open {
+    transform: none;
+  }
+
+  .sa-shell-v2 .sa-main {
+    grid-area: main;
+  }
+
+  .sa-shell-v2 .sa-side-panel .sa-nav-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { Activity, AlertTriangle, AppWindow, ArrowLeft, Bell, Bot, Brain, Check, ChevronRight, Clock, Database, FileText, FolderGit2, GitBranch, Globe, Info, ListChecks, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Paperclip, Pin, Plus, Puzzle, RefreshCw, Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, Square, SunMoon, Terminal, Trash2, Users, Wrench, X } from 'lucide-react';
+import { Activity, AlertTriangle, AppWindow, ArrowLeft, Bell, Bot, Brain, Bug, Check, ChevronRight, Clock, Compass, Database, FileText, FlaskConical, FolderGit2, GitBranch, GitPullRequest, Globe, Info, ListChecks, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Paperclip, Pin, Plus, Presentation, Puzzle, RefreshCw, Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, Square, SunMoon, Terminal, Trash2, Users, Wrench, X } from 'lucide-react';
 import { api } from '../api';
 import { useAppearance } from '../appearance-context';
 import type { Settings, User } from '../types';
@@ -43,20 +43,37 @@ import { baseExecutorId, EXECUTOR_LABELS as executorNames } from '../executor-la
 import '../superagent.css';
 
 type ShellView = 'command' | 'project' | 'projects' | 'agents' | 'runs' | 'reports' | 'tools' | 'skills' | 'memory' | 'settings';
-// 主导航最多四个：指挥台（会话）、项目、运行、设置；其余能力收进「更多」的两层菜单。
-const primaryNav: { id: ShellView; label: string; icon: typeof Terminal }[] = [
+type ShellNavItem = { id: ShellView; label: string; icon: typeof Terminal };
+// 1.4.9 导航：指挥台 / 项目 / 运行 / 设置，其余收进「更多」。ui.shellV2=0 时回退到这一组。
+const legacyPrimaryNav: ShellNavItem[] = [
   { id: 'command', label: '指挥台', icon: MessageSquare },
   { id: 'projects', label: '项目', icon: FolderGit2 },
   { id: 'runs', label: '运行', icon: Activity },
   { id: 'settings', label: '设置', icon: Settings2 },
 ];
-const moreNav: { id: ShellView; label: string; icon: typeof Terminal; group: string }[] = [
+const legacyMoreNav: (ShellNavItem & { group: string })[] = [
   { id: 'agents', label: '团队', icon: Users, group: '执行' },
   { id: 'reports', label: '报告', icon: FileText, group: '执行' },
   { id: 'tools', label: '工具', icon: Wrench, group: '能力' },
   { id: 'skills', label: '技能与插件', icon: Puzzle, group: '能力' },
   { id: 'memory', label: '记忆', icon: Brain, group: '能力' },
 ];
+// 2.0 导航：只放工作对象。设置固定在左下；工具/技能/记忆收进 Agents 的二级 tab。
+const v2PrimaryNav: ShellNavItem[] = [
+  { id: 'command', label: '工作台', icon: MessageSquare },
+  { id: 'projects', label: '项目', icon: FolderGit2 },
+  { id: 'runs', label: '运行', icon: Activity },
+  { id: 'reports', label: '产物', icon: FileText },
+  { id: 'agents', label: 'Agents', icon: Users },
+];
+const settingsNavItem: ShellNavItem = { id: 'settings', label: '设置', icon: Settings2 };
+// 不占一级、但仍要能被 Ctrl+K 搜到并直达 Agents 二级 tab 的页面。
+const capabilityNav: ShellNavItem[] = [
+  { id: 'tools', label: '工具', icon: Wrench },
+  { id: 'skills', label: '技能与插件', icon: Puzzle },
+  { id: 'memory', label: '记忆', icon: Brain },
+];
+type AgentTab = 'agents' | 'tools' | 'skills' | 'memory';
 const statusNames: Record<string, string> = {
   ...STATUS_LABELS,
   connected: '可用', available: '可用', needs_setup: '未就绪', needs_auth: '需授权',
@@ -307,6 +324,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   onSettingsSaved: (settings: Settings) => void; notify: (text: string, error?: boolean) => void;
 }) {
   const appearance = useAppearance();
+  const shellV2 = useUiFlag('shellV2');
   const railWorkbench = useUiFlag('railWorkbench');
   const slashCommands = useUiFlag('slashCommands');
   // 主壳自己渲染提示条，不依赖外层容器。
@@ -320,9 +338,15 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     if (raw === 'chat') return 'command';
     // 旧的「工单」页已并入报告页的执行标签，老链接继续可用。
     if (raw === 'tickets') return 'reports';
+    // shellV2 不再给工具/技能/记忆一级入口，旧链接落到 Agents 的对应 tab。
+    if (shellV2 && ['tools', 'skills', 'memory'].includes(raw || '')) return 'agents';
     const known: ShellView[] = ['command', 'project', 'projects', 'agents', 'runs', 'reports', 'tools', 'skills', 'memory', 'settings'];
     if (known.includes(raw as ShellView)) return raw as ShellView;
     return params.get('project') ? 'projects' : 'command';
+  });
+  const [agentTab, setAgentTab] = useState<AgentTab>(() => {
+    const raw = new URLSearchParams(window.location.search).get('view');
+    return raw === 'tools' || raw === 'skills' || raw === 'memory' ? raw : 'agents';
   });
   const [reportTab, setReportTab] = useState<'reports' | 'tickets'>(() => new URLSearchParams(window.location.search).get('view') === 'tickets' ? 'tickets' : 'reports');
   useEffect(() => {
@@ -558,6 +582,9 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     ? slashProjectId || ''
     : activeConversationId ? activeConversation?.projectId || ''
     : folderState.projects.some(item => item.id === newFolder) ? newFolder : '';
+  // 任务页左栏：只列当前项目的任务；首页仍显示最近对话。
+  const sidebarProject = shellV2 && view === 'command' && composerProjectId ? folderState.projects.find(item => item.id === composerProjectId) || null : null;
+  const sidebarTasks = sidebarProject ? sidebarProject.chats.filter(entry => !entry.parentChatId).slice(0, 8) : [];
   const [composerFiles, setComposerFiles] = useState<Record<string, ComposerFile[]>>({});
   const [fileDropActive, setFileDropActive] = useState(false);
   const attachmentTaskIds = useRef<Record<string, string>>({});
@@ -1011,7 +1038,11 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     catch (cause) { notify((cause as Error).message, true); }
     finally { setProvidersLoading(false); }
   };
-  useEffect(() => { if (view === 'agents') { void loadWindows(); void loadProviders(); api.workAgentRoster().then(result => setRoster(result.agents)).catch(() => {}); api.workTeamTemplates().then(result => setTeamTemplates(result.templates)).catch(() => {}); } }, [view]);
+  // 2.0 把工具/技能/记忆收进 Agents 的二级 tab，只有「执行者」需要探测本机 Agent。
+  useEffect(() => {
+    if (view !== 'agents' || (shellV2 && agentTab !== 'agents')) return;
+    void loadWindows(); void loadProviders(); api.workAgentRoster().then(result => setRoster(result.agents)).catch(() => {}); api.workTeamTemplates().then(result => setTeamTemplates(result.templates)).catch(() => {});
+  }, [view, agentTab, shellV2]);
   useEffect(() => {
     let live = true;
     api.workProjects()
@@ -1291,10 +1322,15 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const [githubRepo, setGithubRepo] = useState('');
   const [githubNumber, setGithubNumber] = useState('');
   const [githubPath, setGithubPath] = useState('');
+  const navPrimary = shellV2 ? v2PrimaryNav : legacyPrimaryNav;
+  // 页面名只从这里取：导航、面包屑、Ctrl+K 共用同一份 label。
+  const navAll = shellV2 ? [...v2PrimaryNav, settingsNavItem, ...capabilityNav] : [...legacyPrimaryNav, ...legacyMoreNav];
+  const navLabel = (id: ShellView) => navAll.find(item => item.id === id)?.label || (id === 'project' ? '工作文件夹' : '新对话');
   const current = useMemo(() => {
     if (view === 'projects' || view === 'project') return folderState.projects.find(item => item.id === folderState.projectId)?.name || '工作文件夹';
-    return [...primaryNav, ...moreNav].find(item => item.id === view)?.label || '新对话';
-  }, [view, folderState]);
+    return navLabel(view);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, folderState, shellV2]);
   const openFolder = (projectId: string) => { setView('project'); setProjectFocus(projectId); setChatFocus(null); setActiveConversationId(null); setActiveConversation(null); setNavOpen(false); };
   const handleFolderState = useCallback((next: { projects: WorkProject[]; projectId: string | null; chatId: string | null }) => {
     setFolderState(previous => {
@@ -1683,7 +1719,12 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const rows: PaletteItem[] = [];
     const close = () => { setPaletteOpen(false); setPaletteQuery(''); setPaletteIndex(0); };
-    for (const item of [...primaryNav, ...moreNav]) rows.push({ id: `page:${item.id}`, label: item.label, hint: '页面', icon: item.icon, run: () => { setView(item.id); setNavOpen(false); close(); } });
+    for (const item of navAll) rows.push({ id: `page:${item.id}`, label: item.label, hint: '页面', icon: item.icon, run: () => {
+      // 旧能力页在 shellV2 下不再占一级，搜到后打开 Agents 的对应 tab。
+      if (shellV2 && (item.id === 'tools' || item.id === 'skills' || item.id === 'memory')) { setAgentTab(item.id); setView('agents'); }
+      else setView(item.id);
+      setNavOpen(false); close();
+    } });
     rows.push({ id: 'action:new', label: '新对话', hint: '动作', icon: Plus, run: () => { newChat(); close(); } });
     rows.push({ id: 'action:import', label: '添加本地文件夹', hint: '动作', icon: FolderGit2, run: () => { setView('projects'); setProjectFocus(null); setChatFocus(null); setImportTick(tick => tick + 1); setNavOpen(false); close(); } });
     for (const project of folderState.projects) {
@@ -1701,7 +1742,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     }
     return rows;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [folderState.projects, conversationTickets, conversations]);
+  }, [folderState.projects, conversationTickets, conversations, shellV2]);
   const paletteMatches = useMemo(() => {
     const query = paletteQuery.trim().toLowerCase();
     if (!query) return paletteItems.slice(0, 40);
@@ -2652,11 +2693,45 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   };
   const conversationRows = activeConversation ? activeConversation.turns.flatMap(buildConversationRows) : [];
 
+  // 2.0 首页：输入框在上方 composer，这里只放模板、需要你与最近任务；没有数据就整块不渲染。
+  const landingTemplates = [
+    { icon: Bug, label: '修 Bug', prompt: '帮我定位并修复这个 Bug：' },
+    { icon: FlaskConical, label: '写测试', prompt: '为下面这段代码补测试：' },
+    { icon: Presentation, label: '做 PPT', prompt: '帮我把这个主题做成 PPT：' },
+    { icon: Compass, label: '调研', prompt: '帮我调研这个主题并给出结论：' },
+    { icon: GitPullRequest, label: '代码评审', prompt: '帮我评审这轮改动：' },
+  ];
+  const recentTickets = [...tickets].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, 5);
+  const landingBoardV2 = <div className="sa-board-main sa-landing-v2">
+    <header className="sa-board-head"><p className="sa-board-kicker">{boardDate}</p><h1>今天想让我做什么？</h1></header>
+    <section className="sa-landing-templates" aria-label="模板">
+      {landingTemplates.map(item => <button type="button" key={item.label} className="sa-starter" onClick={() => setCommand(item.prompt)}>
+        <span className="sa-starter-icon"><item.icon size={14} /></span>
+        <span className="sa-starter-text"><strong>{item.label}</strong></span>
+      </button>)}
+    </section>
+    {attentionRows.length > 0 && <section className="sa-landing-needs" aria-label="需要你">
+      <div className="sa-side-title"><span>需要你</span></div>
+      {attentionRows.slice(0, 2).map(boardAttentionCard)}
+    </section>}
+    {recentTickets.length > 0 && <section className="sa-landing-recent" aria-label="最近任务">
+      <div className="sa-side-title"><span>最近任务</span></div>
+      <div className="sa-recent-list">
+        {recentTickets.map(ticket => <button type="button" key={ticket.id} className="sa-recent-item" onClick={() => void open(ticket.id)}>
+          <span className="sa-recent-dot" data-status={ticket.status} />
+          <span className="sa-recent-title">{ticket.title}</span>
+          <Status status={ticket.status} />
+          <span className="sa-recent-time">{shortTime(ticket.updatedAt)}</span>
+        </button>)}
+      </div>
+    </section>}
+  </div>;
+
   const conversationPage = <div className={`sa-workspace ${isLanding ? 'sa-workspace-landing' : ''}`}>
     {!isLanding && <div className="sa-chat-pages" role="tablist" aria-label="会话页面">
       {([
         { id: 'chat', label: '对话', count: 0 },
-        { id: 'run', label: '当前运行', count: tickets.filter(ticket => ticket.status === 'working').length },
+        { id: 'run', label: '运行', count: tickets.filter(ticket => ticket.status === 'working').length },
         { id: 'timeline', label: '时间线', count: threadTimeline.length },
         { id: 'changes', label: '本轮改动', count: checkpoints.length },
       ] as const).map(tab => <button key={tab.id} type="button" role="tab" aria-selected={chatPage === tab.id} className={chatPage === tab.id ? 'active' : ''} onClick={() => setChatPage(tab.id)}>
@@ -2664,7 +2739,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       </button>)}
     </div>}
     {isLanding ? <div className="sa-landing sa-board" ref={landingRef}>
-      <div className="sa-board-main">
+      {shellV2 ? landingBoardV2 : <div className="sa-board-main">
         <header className="sa-board-head">
           <p className="sa-board-kicker">{boardDate} · 今日</p>
           <h1>今天想让我做什么？</h1>
@@ -2719,7 +2794,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
             </button>)}
           </div>
         </section>}
-      </div>
+      </div>}
     </div> : chatPage !== 'chat' ? <section className={`sa-chat-panel sa-chat-panel-${chatPage}`} aria-label={chatPage === 'run' ? '当前运行' : chatPage === 'timeline' ? '时间线' : '本轮改动'}>
       <header className="sa-chat-panel-head">
         <p className="sa-eyebrow">工作详情</p>
@@ -3104,8 +3179,9 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         </>}
     </div>
   </article>;
-  const agentsPage = <section className="sa-page"><header className="sa-page-head"><div><p className="sa-eyebrow">执行者</p><h1>团队</h1><p>本机 Agent 与开关。</p></div>
-    <button type="button" className="sa-button" disabled={providersLoading} onClick={() => void loadProviders(true)}>{providersLoading ? '探测中…' : '重新探测'}</button></header>
+  const agentsHeader = <header className="sa-page-head"><div><p className="sa-eyebrow">执行者</p><h1>{navLabel('agents')}</h1><p>{shellV2 ? '本机 Agent、工具、技能与记忆。' : '本机 Agent 与开关。'}</p></div>
+    <button type="button" className="sa-button" disabled={providersLoading} onClick={() => void loadProviders(true)}>{providersLoading ? '探测中…' : '重新探测'}</button></header>;
+  const agentsRoster = <>
     {agentRoster.length > 0 && <section className="sa-roster">
       <div className="sa-agent-group"><h2>Agent 档案</h2><span>能被派进对话、自己完成目标的同事；成功率、用量与擅长任务来自历史工单</span></div>
       <div className="sa-roster-grid">{agentRoster.map(rosterCard)}</div>
@@ -3155,16 +3231,27 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         {windowOutputs[window.id] && <pre className="sa-window-output">{windowOutputs[window.id].slice(-2000)}</pre>}
       </li>)}</ul> : <div className="sa-empty-card"><h2>没有检测到可操作的 Agent 窗口</h2><p>请先打开 Codex、Claude Code、DeepSeek Harness 或终端窗口，然后刷新。</p></div>}
     </section>
-  </section>;
+  </>;
 
-  const toolsPage = <section className="sa-page"><header className="sa-page-head"><div><p className="sa-eyebrow">本机能力</p><h1>工具</h1><p>工具由 Agent 调用；在「设置 → 执行器策略」里启停。</p></div></header><div className="sa-card-grid">{tools.map(tool => {
+  const toolsGrid = <><div className="sa-card-grid">{tools.map(tool => {
     const enabled = (policy?.allowedExecutors || []).includes(tool.id);
     return <article className="sa-card" key={tool.id}><div className="sa-card-icon">{toolIcon(tool.id)}</div><div className="sa-card-title"><h2>{tool.name}</h2><Status status={tool.status} /></div><p className="sa-mono">{tool.id === 'terminal' ? '命令执行' : tool.id === 'browser' ? '网页读取' : tool.id === 'github' ? '仓库检索' : '受控工具'}</p><div className="sa-tags">{tool.permissions.map(item => <span key={item}>{item}</span>)}</div>
       {tool.id === 'github' && tool.status === 'needs_setup' && <p className="sa-inline-note">需要配置 GITHUB_TOKEN 并允许外部执行器。</p>}
       {tool.id === 'browser' && tool.status === 'needs_setup' && <p className="sa-inline-note">正在安装或缺少 Chromium。</p>}
-      {tool.id === 'terminal' ? <span className="sa-tag-ok"><Check size={13} />内置可用</span> : <div className="sa-plan-actions-inline"><span className={`sa-tag ${enabled ? 'sa-tag-ok' : ''}`}>{enabled ? '已启用' : tool.status === 'needs_setup' ? '待配置' : '未启用'}</span><button className="sa-link" onClick={() => setView('settings')}>在策略中调整</button></div>}
+      {tool.id === 'terminal' ? <span className="sa-tag-ok"><Check size={13} />内置可用</span> : <div className="sa-plan-actions-inline"><span className={`sa-tag ${enabled ? 'sa-tag-ok' : ''}`}>{enabled ? '已启用' : tool.status === 'needs_setup' ? '待配置' : '未启用'}</span><button className="sa-link" onClick={() => { setSettingsSection('executors'); setView('settings'); }}>在策略中调整</button></div>}
     </article>;
-  })}{!tools.length && <p className="sa-empty">工具状态载入中。</p>}</div><ToolRegistryPanel notify={notify} /></section>;
+  })}{!tools.length && <p className="sa-empty">工具状态载入中。</p>}</div><ToolRegistryPanel notify={notify} /></>;
+  const toolsPage = <section className="sa-page"><header className="sa-page-head"><div><p className="sa-eyebrow">本机能力</p><h1>{navLabel('tools')}</h1><p>工具由 Agent 调用；在「设置 → 执行器策略」里启停。</p></div></header>{toolsGrid}</section>;
+  const agentTabs = <div className="sa-ops-tabs" role="tablist" aria-label="Agents 页面">
+    {([{ id: 'agents', label: '执行者' }, { id: 'tools', label: '工具' }, { id: 'skills', label: '技能' }, { id: 'memory', label: '记忆' }] as const).map(tab => <button key={tab.id} type="button" role="tab" aria-selected={agentTab === tab.id} className={agentTab === tab.id ? 'is-on' : ''} onClick={() => setAgentTab(tab.id)}>{tab.label}</button>)}
+  </div>;
+  const agentsBody = agentTab === 'tools' ? toolsGrid
+    : agentTab === 'skills' ? <SkillsPanel projects={projects || work?.projects || []} notify={notify} embedded />
+    : agentTab === 'memory' ? <section className="sa-memory-embedded"><header className="sa-page-head"><div><p className="sa-eyebrow">长期上下文</p><h2>{navLabel('memory')}</h2><p>你确认过的偏好、术语和决定。</p></div></header><MemoryPanel /></section>
+    : agentsRoster;
+  const agentsPage = shellV2
+    ? <section className="sa-page">{agentsHeader}{agentTabs}{agentsBody}</section>
+    : <section className="sa-page">{agentsHeader}{agentsRoster}</section>;
 
   const settingsSections = [
     { id: 'general', label: '常规', icon: Settings2, description: '外观、默认模型与工作区配置。' },
@@ -3256,11 +3343,11 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     <p className="sa-inline-note"><ShieldCheck size={13} />桌面版每 2 小时静默复查；浏览器版随页面更新。</p>
   </article>}</div></div></section>;
 
-  const activityTabs = <div className="sa-ops-tabs" role="tablist" aria-label="运行与报告">
+  const activityTabs = <div className="sa-ops-tabs" role="tablist" aria-label={shellV2 ? '运行与产物' : '运行与报告'}>
     <button type="button" role="tab" aria-selected={view !== 'reports'} className={view !== 'reports' ? 'is-on' : ''} onClick={() => setView('runs')}><Activity size={14} />运行</button>
-    <button type="button" role="tab" aria-selected={view === 'reports'} className={view === 'reports' ? 'is-on' : ''} onClick={() => setView('reports')}><FileText size={14} />报告</button>
+    <button type="button" role="tab" aria-selected={view === 'reports'} className={view === 'reports' ? 'is-on' : ''} onClick={() => setView('reports')}><FileText size={14} />{navLabel('reports')}</button>
   </div>;
-  const activityHead = <header className="sa-page-head"><div><p className="sa-eyebrow">执行与结论</p><h1>运行与报告</h1><p>实时状态、步骤、产物与会话结论。</p></div></header>;
+  const activityHead = <header className="sa-page-head"><div><p className="sa-eyebrow">{shellV2 ? '结果与记录' : '执行与结论'}</p><h1>{shellV2 ? (view === 'reports' ? navLabel('reports') : navLabel('runs')) : '运行与报告'}</h1><p>{shellV2 ? (view === 'reports' ? '任务产出的文件与报告。' : '实时状态、步骤与需要你处理的事。') : '实时状态、步骤、产物与会话结论。'}</p></div></header>;
   const runsPage = view === 'reports'
     ? <section className="sa-page">{activityHead}{activityTabs}<ReportCenter projects={projects || work?.projects || []} tickets={tickets} notify={notify} onOpenConversation={openConversation} onOpenTicket={viewTicket} onRefresh={() => void load()} tab={reportTab} onTabChange={setReportTab} embedded /></section>
     : <section className="sa-page">{activityHead}{activityTabs}
@@ -3408,32 +3495,38 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
 
   const page = view === 'reports' || view === 'runs' ? runsPage : view === 'command' ? conversationPage : view === 'project' ? <ProjectsPanel mode="project" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} onBackToProjects={() => setView('projects')} allowedExecutors={projectAllowedExecutors} /> : view === 'projects' ? <ProjectsPanel mode="manage" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} requestImport={importTick} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} allowedExecutors={projectAllowedExecutors} /> : view === 'agents' ? agentsPage : view === 'tools' ? toolsPage : view === 'skills' ? <SkillsPanel projects={projects || work?.projects || []} notify={notify} /> : view === 'memory' ? <section className="sa-page"><header className="sa-page-head"><div><p className="sa-eyebrow">长期上下文</p><h1>记忆</h1><p>你确认过的偏好、术语和决定。</p></div></header><MemoryPanel /></section> : settingsPage;
 
-  return <div className={`sa-shell ${railCollapsed ? 'sa-rail-collapsed' : ''} ${view === 'command' && inspectorOpen ? 'sa-inspector-open' : ''} ${view === 'command' && railWorkbench ? 'sa-rail-workbench' : ''} ${view === 'command' ? '' : 'sa-no-inspector'}`} style={sidebarWidth ? { '--sa-sidebar': `${sidebarWidth}px` } as React.CSSProperties : undefined}>
+  return <div className={`sa-shell ${shellV2 ? 'sa-shell-v2' : ''} ${railCollapsed ? 'sa-rail-collapsed' : ''} ${view === 'command' && inspectorOpen ? 'sa-inspector-open' : ''} ${view === 'command' && railWorkbench ? 'sa-rail-workbench' : ''} ${view === 'command' ? '' : 'sa-no-inspector'}`} style={sidebarWidth ? { '--sa-sidebar': `${sidebarWidth}px` } as React.CSSProperties : undefined}>
     <a className="skip-link" href="#sa-main">跳到主内容</a>
     {navOpen && <button className="sa-nav-shade" aria-label="关闭导航" onClick={() => setNavOpen(false)} />}
     <aside className={`sa-sidebar ${navOpen ? 'sa-nav-open' : ''}`}>
       <div className="sa-edge">
         <button className="sa-brand" aria-label="Lagent 首页" title="Lagent 首页" onClick={newChat}><Logo /></button>
         <nav className="sa-nav" aria-label="主导航">
-        {primaryNav.map(item => {
-          const active = item.id === 'projects' ? ['project', 'projects'].includes(view) : item.id === 'runs' ? ['runs', 'reports'].includes(view) : view === item.id;
-          return <button type="button" key={item.id} className={`sa-nav-item ${active ? 'active' : ''}`} aria-label={item.label} title={item.label} aria-current={active ? 'page' : undefined} onClick={() => { setView(item.id); if (item.id === 'reports') setReportTab('reports'); setNavOpen(false); setMoreOpen(false); }}>
-            <item.icon size={16} /><span>{item.label}</span>{item.id === 'command' && attentionRows.length ? <span className="sa-nav-count">{attentionRows.length}</span> : null}
+        {navPrimary.map(item => {
+          const active = item.id === 'projects' ? ['project', 'projects'].includes(view)
+            : item.id === 'runs' ? (shellV2 ? view === 'runs' : ['runs', 'reports'].includes(view))
+            : view === item.id;
+          const count = item.id === (shellV2 ? 'runs' : 'command') ? attentionRows.length : 0;
+          return <button type="button" key={item.id} className={`sa-nav-item ${active ? 'active' : ''}`} aria-label={item.label} title={item.label} aria-current={active ? 'page' : undefined} onClick={() => { setView(item.id); if (item.id === 'reports') setReportTab('reports'); if (item.id === 'agents') setAgentTab('agents'); setNavOpen(false); setMoreOpen(false); }}>
+            <item.icon size={16} /><span>{item.label}</span>{count ? <span className="sa-nav-count">{count}</span> : null}
           </button>;
         })}
-        <div className="sa-more">
-          <button type="button" className={`sa-nav-item ${moreNav.some(item => item.id === view && item.id !== 'reports') ? 'active' : ''}`} aria-label="更多" title="更多" aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen(value => !value)}>
+        {shellV2 && <button type="button" className={`sa-nav-item sa-nav-settings ${view === 'settings' ? 'active' : ''}`} aria-label="设置" title="设置" aria-current={view === 'settings' ? 'page' : undefined} onClick={() => { setView('settings'); setNavOpen(false); }}>
+          <Settings2 size={16} /><span>设置</span>
+        </button>}
+        {!shellV2 && <div className="sa-more">
+          <button type="button" className={`sa-nav-item ${legacyMoreNav.some(item => item.id === view && item.id !== 'reports') ? 'active' : ''}`} aria-label="更多" title="更多" aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen(value => !value)}>
             <MoreHorizontal size={16} /><span>更多</span>
           </button>
           {moreOpen && <div className="sa-more-menu" role="menu" aria-label="更多页面">
-            {[...new Set(moreNav.map(item => item.group))].map(group => <div key={group} className="sa-more-group" role="group" aria-label={group}>
+            {[...new Set(legacyMoreNav.map(item => item.group))].map(group => <div key={group} className="sa-more-group" role="group" aria-label={group}>
               <span className="sa-more-label" aria-hidden="true">{group}</span>
-              {moreNav.filter(item => item.group === group).map(item => <button type="button" key={item.id} role="menuitem" className={view === item.id ? 'active' : ''} onClick={() => { setView(item.id); setMoreOpen(false); setNavOpen(false); }}>
+              {legacyMoreNav.filter(item => item.group === group).map(item => <button type="button" key={item.id} role="menuitem" className={view === item.id ? 'active' : ''} onClick={() => { setView(item.id); setMoreOpen(false); setNavOpen(false); }}>
                 <item.icon size={14} /><span>{item.label}</span>
               </button>)}
             </div>)}
           </div>}
-        </div>
+        </div>}
         </nav>
         <div className="sa-edge-foot">
           <button type="button" className="sa-icon sa-rail-toggle" aria-label={railCollapsed ? '展开侧栏' : '收起侧栏'} title={railCollapsed ? '展开侧栏' : '收起侧栏'} aria-expanded={!railCollapsed} onClick={() => setRailCollapsed(value => !value)}>
@@ -3449,7 +3542,17 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         </div>
       <button className="sa-newchat" onClick={newChat}><span className="sa-newchat-label"><Plus size={16} />新对话</span></button>
       <div className="sa-side-scroll">
-      <section className="sa-conv-section" aria-label="最近的对话">
+      {sidebarProject ? (sidebarTasks.length > 0 && <section className="sa-conv-section" aria-label="当前项目的任务">
+        <div className="sa-side-title"><span>{sidebarProject.name} · 任务</span></div>
+        <div className="sa-conversations">
+          {sidebarTasks.map(entry => {
+            const active = (folderState.chatId || projectChatId) === entry.id;
+            return <button type="button" key={entry.id} className={`sa-conv ${active ? 'active' : ''}`} title={`${executorNames[entry.executorId] || entry.executorId} · ${entry.title}`} onClick={() => openFolderChat(sidebarProject.id, entry.id)}>
+              <span className="sa-conv-body"><span className="sa-conv-title">{entry.title}</span><span className="sa-conv-workspace">{executorNames[entry.executorId] || entry.executorId}</span></span>
+            </button>;
+          })}
+        </div>
+      </section>) : <section className="sa-conv-section" aria-label="最近的对话">
         <div className="sa-side-title"><span>最近的对话</span></div>
         {conversations.length ? <div className="sa-conversations">
           {conversations.slice(0, 8).map(item => {
@@ -3460,7 +3563,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
             </button>;
           })}
         </div> : <p className="sa-folder-empty">还没有对话。描述一个目标，Lagent 会在这里建第一条。</p>}
-      </section>
+      </section>}
       <section className={`sa-folders ${dropActive ? 'sa-drop-active' : ''}`} aria-label="工作文件夹"
         onDragOver={event => { if (Array.from(event.dataTransfer.types).includes('Files')) { event.preventDefault(); setDropActive(true); } }}
         onDragLeave={() => setDropActive(false)}

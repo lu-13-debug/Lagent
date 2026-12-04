@@ -14,8 +14,7 @@ test('模型列表可按名称或 ID 筛选并用键盘选择', async ({ page })
   await page.route('**/api/runtime', route => route.fulfill({ json: { mode: 'cloud', authRequired: true, serviceName: 'Lagent', version: '1.1.0', capabilities: { superagent: true, memory: true }, modelHosts: ['api.openai.com'] } }));
   await page.route('**/api/settings/models', route => route.fulfill({ json: { models: catalog, baseUrl: 'https://api.openai.com/v1', partial: false } }));
   await page.goto('/');
-  await page.getByRole('button', { name: '更多', exact: true }).click();
-  await page.getByRole('menuitem', { name: '设置' }).click();
+  await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '模型与 API', exact: true }).click();
   await page.getByLabel('API 地址', { exact: true }).fill('https://api.openai.com/v1');
   await page.getByLabel('API Key', { exact: true }).fill('test-only-key');

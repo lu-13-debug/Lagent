@@ -21,11 +21,11 @@ test('工具页把内置浏览器加入允许策略', async ({ page }) => {
   });
 
   await page.goto('/');
-  await page.getByRole('button', { name: '更多', exact: true }).click();
-  await page.getByRole('menuitem', { name: '工具', exact: true }).click();
-  const browser = page.locator('.sa-card').filter({ hasText: '受控浏览器' });
+  await page.getByRole('button', { name: 'Agents', exact: true }).click();
+  await page.getByRole('tab', { name: '工具', exact: true }).click();
+  const browser = page.locator('.sa-card:not(.sa-tool-registry)').filter({ hasText: '受控浏览器' });
   await expect(browser).toContainText('可用');
-  await expect(page.locator('.sa-card').filter({ hasText: 'GitHub' })).toContainText('需要配置');
+  await expect(page.locator('.sa-card:not(.sa-tool-registry)').filter({ hasText: 'GitHub' })).toContainText('需要配置');
   await browser.getByRole('button', { name: '在策略中调整' }).click();
   const policyCard = page.locator('.sa-policy-card');
   await policyCard.getByRole('checkbox', { name: '浏览器', exact: true }).check({ force: true });
