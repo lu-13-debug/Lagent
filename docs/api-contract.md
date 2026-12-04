@@ -387,7 +387,8 @@ outbox 默认关闭；`LAGENT_WORK_OUTBOX=1` 时启用，工单启动先入队�
 
 ### 遥测（/api/work/telemetry）
 
-- `GET /api/work/telemetry` → `{startedAt,uptimeMs,commands,attachments,previews}`。只返回进程内聚合计数：命令按 `ok:kind` / `fail:kind:CODE`，附件按 `upload|remove|preview|content` 与成败，预览按成败；未知类型与错误码归一化为 `other` / `UNKNOWN`。不返回用户、项目、任务、附件 id、文件名、路径或提示词，重启清零，不持久化。
+- `GET /api/work/telemetry` → `{startedAt,uptimeMs,commands,attachments,previews}`。返回历史文件与本次进程的聚合计数：命令按 `ok:kind` / `fail:kind:CODE`，附件按 `upload|remove|preview|content` 与成败，预览按成败；未知类型与错误码归一化为 `other` / `UNKNOWN`。不返回用户、项目、任务、附件 id、文件名、路径或提示词。
+- 事件追加写入应用数据目录 `telemetry/events-YYYY-MM.jsonl`，每行 `{ts,name,props}`，props 只含 `kind|action|ok|code`；单文件超过 20MB 滚动为 `events-YYYY-MM.N.jsonl`，重启后回放历史。`LAGENT_HEIC_PREVIEW=0` 关闭 HEIC 预览转码；超过 30MB 或超时降级为元数据卡，原图保留。
 
 ### 安全边界
 

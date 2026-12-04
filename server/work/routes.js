@@ -266,7 +266,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   // 附件落在项目 .lagent/attachments 下；非项目或远端项目落到 data 目录，agent 只拿名称与提取文本。
   const attachments=createAttachmentService({dataDir:path.dirname(store.dbPath),projectOf:id=>{try{return engine.getProject(id);}catch{return null;}}});
   // 聚合遥测只统计次数与失败码，不落用户、项目、任务或附件标识。
-  const telemetry=createWorkTelemetry();
+  const telemetry=createWorkTelemetry({dir:path.join(path.dirname(store.dbPath),'telemetry')});
   registerAttachmentRoutes(app,{attachments,publish,telemetry});
   // 发送前把附件 id 换成安全上下文：名称、类型、大小、路径与文本预览；二进制不进提示词。
   const resolveAttachments=async(body,projectId)=>{
