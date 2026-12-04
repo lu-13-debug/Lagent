@@ -975,7 +975,105 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   color: var(--sa-text-3);
 }
 
-/* 7. 通用控件与状态 ------------------------------------------------------ */
+/* 7. 次级页面 ------------------------------------------------------------ */
+.sa-ia .sa-page-head {
+  padding: 4px 0 12px;
+  margin-bottom: 16px;
+  border-top: 0;
+  border-bottom: 0;
+}
+
+.sa-ia .sa-page-head h1,
+.sa-ia .pj-head h1 {
+  font-size: var(--sa-fs-2xl);
+  font-weight: 650;
+  letter-spacing: -.01em;
+}
+
+.sa-ia .sa-page-head p:not(.sa-eyebrow) {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--sa-text-3);
+}
+
+.sa-ia .pj-head {
+  padding-bottom: 12px;
+  border-bottom: 0;
+}
+
+.sa-ia .sa-settings-head {
+  padding-bottom: 14px;
+}
+
+.sa-ia .sa-settings-head h1 {
+  font-size: var(--sa-fs-2xl);
+  font-weight: 650;
+  letter-spacing: -.01em;
+}
+
+.sa-ia .sa-settings-head p {
+  font-size: 12.5px;
+  color: var(--sa-text-3);
+}
+
+.sa-ia .sa-settings-nav button {
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+
+.sa-ia .sa-settings-nav button.active {
+  background: var(--sa-accent-soft);
+  color: var(--sa-accent);
+  font-weight: 550;
+}
+
+/* 设置分类用分隔线分组，不再套一层通用卡片边框。 */
+.sa-ia .sa-settings-panel > .sa-card {
+  padding: 20px 0;
+  border: 0;
+  border-bottom: 1px solid var(--sa-line);
+  border-radius: 0;
+  background: transparent;
+}
+
+.sa-ia .sa-settings-panel > .sa-card:last-child {
+  border-bottom: 0;
+}
+
+.sa-ia .sa-settings-panel > .sa-card > h2 {
+  font-size: var(--sa-fs-lg);
+  font-weight: 600;
+}
+
+.sa-ia .sa-report-item,
+.sa-ia .sa-card2-head,
+.sa-ia .sa-mobile-devices li {
+  transition: background var(--sa-fast), border-color var(--sa-fast);
+}
+
+.sa-ia .sa-report-actions,
+.sa-ia .sa-report-actions .sa-link {
+  white-space: nowrap;
+}
+
+.sa-ia .sa-button {
+  height: 30px;
+  padding: 0 10px;
+}
+
+.sa-ia .pj-btn {
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+.sa-ia .pj-empty-block {
+  border-radius: 10px;
+  color: var(--sa-text-3);
+}
+
+/* 8. 通用控件与状态 ------------------------------------------------------ */
 .sa-ia .sa-button {
   border: 1px solid var(--sa-line-strong);
   border-radius: 7px;
@@ -1032,7 +1130,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   outline-color: color-mix(in srgb, var(--sa-accent) 55%, transparent);
 }
 
-/* 8. 动效与窄屏 ---------------------------------------------------------- */
+/* 9. 动效与窄屏 ---------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
   .sa-shell-v2.sa-ia *,
   .sa-shell-v2.sa-ia *::before,
