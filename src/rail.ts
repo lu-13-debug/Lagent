@@ -6,7 +6,8 @@ export const RAIL_WIDTH_MAX = 720;
 export const CHAT_MIN_WIDTH = 520;
 
 // 追问侧线程排在 2.1；先不放入口，避免死 tab。
-export const RAIL_TABS = ['inbox', 'files', 'changes', 'tasks'] as const;
+// 「改动」已在主区「本轮改动」里，右坞不再重复一个 tab。
+export const RAIL_TABS = ['inbox', 'files', 'tasks'] as const;
 export type RailTab = (typeof RAIL_TABS)[number];
 
 export interface RailState {

@@ -48,7 +48,7 @@ async function dragRail(page: Page, deltaX: number) {
   await page.mouse.up();
 }
 
-test('右坞工作台：四个 tab、宽度联动与按任务记忆', async ({ page }) => {
+test('右坞工作台：三个 tab、宽度联动与按任务记忆', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 960 });
   await stage(page);
   const pageErrors: string[] = [];
@@ -58,16 +58,15 @@ test('右坞工作台：四个 tab、宽度联动与按任务记忆', async ({ p
   const rail = page.locator('.sa-workbench');
   await expect(rail).toBeVisible();
 
-  // 四个 tab 按固定顺序出现，需要你带角标。
+  // 三个 tab 按固定顺序出现；「改动」只保留在主区，不再重复。
   const tabs = rail.getByRole('tab');
-  await expect(tabs).toHaveCount(4);
+  await expect(tabs).toHaveCount(3);
   await expect(tabs.nth(0)).toHaveAccessibleName(/需要你/);
   await expect(tabs.nth(1)).toHaveAccessibleName(/文件/);
-  await expect(tabs.nth(2)).toHaveAccessibleName(/改动/);
-  await expect(tabs.nth(3)).toHaveAccessibleName(/任务/);
+  await expect(tabs.nth(2)).toHaveAccessibleName(/任务/);
   await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.sa-workbench .sa-tab-count').first()).toHaveText('1');
-  // 300px 下四个 tab 全部可见，tablist 不横向裁切。
+  // 300px 下三个 tab 全部可见，tablist 不横向裁切。
   const railBox = await rail.boundingBox();
   for (const tab of await tabs.all()) {
     const box = await tab.boundingBox();
@@ -82,11 +81,11 @@ test('右坞工作台：四个 tab、宽度联动与按任务记忆', async ({ p
   await expect(rail.getByRole('tab', { name: /^任务/ })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByText('是否继续执行下一步？').first()).toBeVisible();
 
-  // 按任务记忆：切到改动，刷新后仍停在改动。
-  await rail.getByRole('tab', { name: /^改动/ }).click();
+  // 按任务记忆：切到任务，刷新后仍停在任务。
+  await rail.getByRole('tab', { name: /^任务/ }).click();
   await expect(rail).toHaveCSS('width', '300px');
   await page.reload();
-  await expect(rail.getByRole('tab', { name: /^改动/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(rail.getByRole('tab', { name: /^任务/ })).toHaveAttribute('aria-selected', 'true');
   await expect.poll(() => railWidth(page)).toBe(300);
 
   // 拖宽到 520，刷新后宽度还在。

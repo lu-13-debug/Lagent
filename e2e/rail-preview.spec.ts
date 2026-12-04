@@ -115,7 +115,7 @@ test('文件树与坞内预览：类型矩阵、宽度联动、远程离线与�
   await expect(rail.getByRole('treeitem', { name: /guide\.md/ })).toBeVisible();
 
   // 切走再切回文件 tab，目录展开状态不丢。
-  await rail.getByRole('tab', { name: /^改动/ }).click();
+  await rail.getByRole('tab', { name: /^任务/ }).click();
   await rail.getByRole('tab', { name: /^文件/ }).click();
   await expect(rail.getByRole('treeitem', { name: /guide\.md/ })).toBeVisible();
 

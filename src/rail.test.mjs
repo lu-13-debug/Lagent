@@ -29,9 +29,9 @@ test('对话区 520 是硬下限，可用空间不足时退回最小宽度', () 
 test('按任务读写，tab 与宽度互不影响', () => {
   const storage = memoryStorage();
   writeRailState(storage, 'conv:a', { tab: 'files', width: 520, previewPath: 'docs/a.md' });
-  writeRailState(storage, 'conv:b', { tab: 'changes', width: 360, previewPath: null });
+  writeRailState(storage, 'conv:b', { tab: 'tasks', width: 360, previewPath: null });
   assert.deepEqual(readRailState(storage, 'conv:a'), { tab: 'files', width: 520, previewPath: 'docs/a.md' });
-  assert.deepEqual(readRailState(storage, 'conv:b'), { tab: 'changes', width: 360, previewPath: null });
+  assert.deepEqual(readRailState(storage, 'conv:b'), { tab: 'tasks', width: 360, previewPath: null });
   assert.deepEqual(readRailState(storage, 'missing'), { tab: 'inbox', width: 300, previewPath: null });
   assert.notEqual(railStorageKey('conv:a'), railStorageKey('conv:b'));
 });
@@ -42,4 +42,7 @@ test('损坏的存储与未知 tab 不会打穿右坞', () => {
   assert.deepEqual(readRailState(storage, 'x'), { tab: 'inbox', width: 300, previewPath: null });
   storage.setItem(railStorageKey('y'), JSON.stringify({ tab: 'terminal', width: 9999, previewPath: 42 }));
   assert.deepEqual(readRailState(storage, 'y'), { tab: 'inbox', width: 720, previewPath: null });
+  // 旧版本存过「改动」tab；撤掉后按默认打开，而不是白屏。
+  storage.setItem(railStorageKey('z'), JSON.stringify({ tab: 'changes', width: 300, previewPath: null }));
+  assert.deepEqual(readRailState(storage, 'z'), { tab: 'inbox', width: 300, previewPath: null });
 });

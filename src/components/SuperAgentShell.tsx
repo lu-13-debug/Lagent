@@ -286,6 +286,9 @@ const reportIcon = (report: WorkReport) => {
 const DRAFTS_KEY = 'lagent.drafts.v1';
 const CHAT_SEEN_KEY = 'lagent.chatseen.v1';
 const SIDEBAR_WIDTH_KEY = 'lagent.sidebarw.v1';
+const SIDEBAR_WIDTH_DEFAULT = 224;
+const SIDEBAR_WIDTH_MIN = 200;
+const SIDEBAR_WIDTH_MAX = 360;
 const PINNED_KEY = 'lagent.pinnedfolders.v1';
 const RAIL_COLLAPSED_KEY = 'lagent.railcollapsed.v1';
 // 新对话的模型/权限选择；项目对话沿用 ChatModelPicker 的按会话存储。
@@ -584,9 +587,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     ? slashProjectId || ''
     : activeConversationId ? activeConversation?.projectId || ''
     : folderState.projects.some(item => item.id === newFolder) ? newFolder : '';
-  // 任务页左栏：只列当前项目的任务；首页仍显示最近对话。
-  const sidebarProject = shellV2 && view === 'command' && composerProjectId ? folderState.projects.find(item => item.id === composerProjectId) || null : null;
-  const sidebarTasks = sidebarProject ? sidebarProject.chats.filter(entry => !entry.parentChatId).slice(0, 8) : [];
+  // 左栏固定显示最近对话，不随当前项目切到「项目任务」，避免中段内容跳来跳去。
   const [composerFiles, setComposerFiles] = useState<Record<string, ComposerFile[]>>({});
   const [fileDropActive, setFileDropActive] = useState(false);
   const attachmentTaskIds = useRef<Record<string, string>>({});
@@ -765,6 +766,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const [chatSeen, setChatSeen] = useState<Record<string, string>>(() => readJson<Record<string, string>>(CHAT_SEEN_KEY, {}));
   const [pinnedProjects, setPinnedProjects] = useState<string[]>(() => readJson<string[]>(PINNED_KEY, []));
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => Number(readJson<number>(SIDEBAR_WIDTH_KEY, 0)) || 0);
+  const [sidebarMax, setSidebarMax] = useState<number>(SIDEBAR_WIDTH_MAX);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState('');
   const [paletteIndex, setPaletteIndex] = useState(0);
@@ -1569,6 +1571,9 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     return [...groups, ...singles].sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt)).slice(0, 60);
   }, [tickets, crossChecks]);
   const activeTicket = activeDetail?.ticket?.id === activeTicketId ? activeDetail.ticket : tickets.find(ticket => ticket.id === activeTicketId) || null;
+  // 首页不挂右坞（IA 原型如此）；关掉 iaVisual 时保留 M7 行为，回退不丢东西。
+  const isLanding = !activeTicket && !activeGroup && !projectChatId && !activeConversationId;
+  const showRail = view === 'command' && !(isLanding && iaVisual);
 
   // 并行面板：把每个在跑的工单的最新输出都拉回来，同屏刷新，不必逐个点开。
   useEffect(() => {
@@ -1785,14 +1790,56 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     return () => window.removeEventListener('pointerdown', onDown, true);
   }, [folderMenu]);
   useEffect(() => { writeJson(SIDEBAR_WIDTH_KEY, sidebarWidth); }, [sidebarWidth]);
+
+  // 右坞占用多少列宽；浮层/抽屉不挤压主区，按 0 算。收起时窄屏也没有占位列。
+  const sidebarDockWidth = () => {
+    if (!showRail || !inspectorOpen) return window.innerWidth >= 1081 ? 40 : 0;
+    const node = document.querySelector<HTMLElement>('.sa-workbench, .sa-inspector');
+    if (!node) return 40;
+    if (node.classList.contains('is-overlay') || getComputedStyle(node).position === 'fixed') return 0;
+    return node.getBoundingClientRect().width || 40;
+  };
+  // 主区至少 520：视野不够时先收窄侧栏，而不是把对话挤没。
+  const clampSidebarWidth = (value: number) => {
+    const limit = Math.min(SIDEBAR_WIDTH_MAX, window.innerWidth - 56 - 520 - sidebarDockWidth());
+    const upper = Math.max(SIDEBAR_WIDTH_MIN, limit);
+    return Math.min(Math.max(SIDEBAR_WIDTH_MIN, Math.round(value)), upper);
+  };
+  useEffect(() => {
+    const measure = () => {
+      setSidebarMax(clampSidebarWidth(SIDEBAR_WIDTH_MAX));
+      setSidebarWidth(current => current ? clampSidebarWidth(current) : 0);
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showRail, inspectorOpen, railCollapsed]);
+
   const startSidebarResize = (event: React.PointerEvent) => {
     event.preventDefault();
     const startX = event.clientX;
-    const startWidth = sidebarWidth || document.querySelector<HTMLElement>('.sa-sidebar')?.offsetWidth || 264;
-    const onMove = (move: PointerEvent) => setSidebarWidth(Math.min(420, Math.max(216, Math.round(startWidth + move.clientX - startX))));
-    const onUp = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
+    const startWidth = sidebarWidth || SIDEBAR_WIDTH_DEFAULT;
+    const onMove = (move: PointerEvent) => setSidebarWidth(clampSidebarWidth(startWidth + move.clientX - startX));
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      document.body.classList.remove('sa-sidebar-resizing');
+    };
+    document.body.classList.add('sa-sidebar-resizing');
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+  };
+  const resizeSidebarByKey = (event: React.KeyboardEvent) => {
+    const current = sidebarWidth || SIDEBAR_WIDTH_DEFAULT;
+    let next: number | null = null;
+    if (event.key === 'ArrowLeft') next = current - 8;
+    else if (event.key === 'ArrowRight') next = current + 8;
+    else if (event.key === 'Home') next = SIDEBAR_WIDTH_MIN;
+    else if (event.key === 'End') next = sidebarMax;
+    if (next === null) return;
+    event.preventDefault();
+    setSidebarWidth(clampSidebarWidth(next));
   };
 
   const singlePending = Boolean(activeTicketId) && !terminalStatuses.includes(activeDetail?.ticket.status || 'waiting');
@@ -2502,7 +2549,6 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     } catch (cause) { notify((cause as Error).message, true); }
     finally { setChatPermissionBusy(false); }
   };
-  const isLanding = !activeTicket && !activeGroup && !projectChatId && !activeConversationId;
   const attachmentDropEnabled = attachmentsEnabled && view === 'command' && (isLanding || chatPage === 'chat');
   // 从会话退回新对话时，落地页要回到标题处，而不是停在上一屏的滚动位置。
   useEffect(() => {
@@ -3441,11 +3487,6 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const railTaskCount = (activeTicketId && !terminalStatuses.includes(activeDetail?.ticket.status || 'waiting') ? 1 : 0)
     + (activeGroup ? groupTicketIds.filter(id => !terminalStatuses.includes(groupDetails[id]?.ticket.status || 'waiting')).length : 0)
     + (activeConversation ? activeConversation.turns.reduce((sum, turn) => sum + turn.runs.filter(run => !terminalStatuses.includes(ticketMap.get(run.ticketId)?.status || 'waiting')).length, 0) : 0);
-  const scopedChanges = activeTicketId
-    ? projectChanges.filter(change => change.ticketId === activeTicketId)
-    : activeConversation?.ticketIds.length
-      ? projectChanges.filter(change => activeConversation.ticketIds.includes(change.ticketId))
-      : projectChanges;
   const railRowStatus = (id: string) => groupDetails[id]?.ticket.status || (activeTicketId === id ? activeDetail?.ticket.status : undefined) || ticketMap.get(id)?.status || 'waiting';
   const railInbox = <>
     {attentionRecent.length > 0 && <div className="sa-attention-states">
@@ -3484,16 +3525,6 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       </button>)}
     </div>
   ) : <p className="sa-inspector-empty">{artifactProjectId ? '这次运行还没有留下文件。执行器改动文件后会出现在这里。' : '这个会话没有绑定项目文件夹，暂不能预览文件。'}</p>;
-  const railChanges = <div className="sa-rail-list">
-    {scopedChanges.length
-      ? scopedChanges.slice(0, 20).map(change => <article className="sa-rail-change" key={change.id}>
-          <strong>{change.title || agentLabel(change.executorId)}</strong>
-          <span>{change.files.length} 个文件 · {shortTime(change.createdAt)}</span>
-          {change.files.slice(0, 4).map(file => <code key={file}>{file}</code>)}
-        </article>)
-      : <p className="sa-inspector-empty">这轮还没有文件改动。执行器改动文件后会在这里汇总。</p>}
-    <button type="button" className="sa-rail-jump" onClick={() => setChatPage('changes')}>打开评审与回滚<ChevronRight size={12} /></button>
-  </div>;
   const railTasks = <div className="sa-rail-list">
     {inspectorRows.length
       ? inspectorRows.map(row => <div className="sa-rail-row" key={row.id}>
@@ -3522,10 +3553,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     </button>
   );
 
-  // 首页不挂右坞（IA 原型如此）；关掉 iaVisual 时保留 M7 行为，回退不丢东西。
-  const showRail = view === 'command' && !(isLanding && iaVisual);
-
-  return <div className={`sa-shell ${shellV2 ? 'sa-shell-v2' : ''} ${shellV2 && iaVisual ? 'sa-ia' : ''} ${railCollapsed ? 'sa-rail-collapsed' : ''} ${showRail && inspectorOpen ? 'sa-inspector-open' : ''} ${showRail && railWorkbench ? 'sa-rail-workbench' : ''} ${showRail ? '' : 'sa-no-inspector'}`} style={sidebarWidth ? { '--sa-sidebar': `${sidebarWidth}px` } as React.CSSProperties : undefined}>
+  return <div className={`sa-shell ${shellV2 ? 'sa-shell-v2' : ''} ${shellV2 && iaVisual ? 'sa-ia' : ''} ${railCollapsed ? 'sa-rail-collapsed' : ''} ${showRail && inspectorOpen ? 'sa-inspector-open' : ''} ${showRail && railWorkbench ? 'sa-rail-workbench' : ''} ${showRail ? '' : 'sa-no-inspector'}`} style={sidebarWidth && !railCollapsed ? { '--sa-sidebar': `${sidebarWidth}px` } as React.CSSProperties : undefined}>
     <a className="skip-link" href="#sa-main">跳到主内容</a>
     {navOpen && <button className="sa-nav-shade" aria-label="关闭导航" onClick={() => setNavOpen(false)} />}
     <aside className={`sa-sidebar ${navOpen ? 'sa-nav-open' : ''}`}>
@@ -3565,28 +3593,18 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       {navInPanel && <nav className="sa-nav sa-side-nav" aria-label="主导航">{navPrimary.map(renderNavItem)}</nav>}
       <button className="sa-newchat" onClick={newChat}><span className="sa-newchat-label"><Plus size={16} />新对话</span></button>
       <div className="sa-side-scroll">
-      {sidebarProject ? (sidebarTasks.length > 0 && <section className="sa-conv-section" aria-label="当前项目的任务">
-        <div className="sa-side-title"><span>{sidebarProject.name} · 任务</span></div>
-        <div className="sa-conversations">
-          {sidebarTasks.map(entry => {
-            const active = (folderState.chatId || projectChatId) === entry.id;
-            return <button type="button" key={entry.id} className={`sa-conv ${active ? 'active' : ''}`} title={`${executorNames[entry.executorId] || entry.executorId} · ${entry.title}`} onClick={() => openFolderChat(sidebarProject.id, entry.id)}>
-              <span className="sa-conv-body"><span className="sa-conv-title">{entry.title}</span><span className="sa-conv-workspace">{executorNames[entry.executorId] || entry.executorId}</span></span>
-            </button>;
-          })}
-        </div>
-      </section>) : <section className="sa-conv-section" aria-label="最近的对话">
+      <section className="sa-conv-section" aria-label="最近的对话">
         <div className="sa-side-title"><span>最近的对话</span></div>
         {conversations.length ? <div className="sa-conversations">
-          {conversations.slice(0, 8).map(item => {
-            // 每条对话都标出工作区；未绑定项目的会话按默认工作区执行。
+          {conversations.slice(0, 5).map(item => {
+            // 工作区只放在 title 里，行内只留标题，读屏仍能拿到。
             const workspace = item.projectId ? (folderState.projects.find(project => project.id === item.projectId)?.name || '工作文件夹') : '默认工作区';
             return <button type="button" key={item.id} className={`sa-conv ${activeConversationId === item.id ? 'active' : ''}`} title={`${workspace} · ${item.turnCount} 轮 · ${item.participants.map(id => agentLabel(id)).join(' / ') || 'Lagent'}`} onClick={() => openConversation(item.id)}>
-              <span className="sa-conv-body"><span className="sa-conv-title">{item.title}</span><span className="sa-conv-workspace">{workspace}</span></span>
+              <span className="sa-conv-body"><span className="sa-conv-title">{item.title}</span></span>
             </button>;
           })}
         </div> : <p className="sa-folder-empty">还没有对话。描述一个目标，Lagent 会在这里建第一条。</p>}
-      </section>}
+      </section>
       <section className={`sa-folders ${dropActive ? 'sa-drop-active' : ''}`} aria-label="工作文件夹"
         onDragOver={event => { if (Array.from(event.dataTransfer.types).includes('Files')) { event.preventDefault(); setDropActive(true); } }}
         onDragLeave={() => setDropActive(false)}
@@ -3641,7 +3659,6 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
                         <span className="sa-conv-title">{entry.title}{subs > 0 && <em className="sa-chat-sub">{subs} 个 Agent</em>}{unread && <em className="sa-unread" aria-label="有新的执行结果" />}</span>
                       </span>
                     </button>
-                    {!selectMode && <button type="button" className="sa-folder-chat-del" aria-label={`删除对话 ${entry.title}`} title="删除对话" onClick={() => setChatToDelete({ projectId: item.id, chat: entry })}><X size={11} /></button>}
                   </div>;
                   });
                 })()}
@@ -3668,7 +3685,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       </div>
       </div>
     </aside>
-    <div className="sa-side-resize" role="separator" aria-orientation="vertical" aria-label="拖动调整侧栏宽度" title="拖动调整侧栏宽度，双击恢复默认" onPointerDown={startSidebarResize} onDoubleClick={() => setSidebarWidth(0)} />
+    <div className="sa-side-resize" role="separator" aria-orientation="vertical" aria-label="调整左栏宽度" title="拖动调整左栏宽度，双击恢复默认" tabIndex={railCollapsed ? -1 : 0} aria-valuenow={sidebarWidth || SIDEBAR_WIDTH_DEFAULT} aria-valuemin={SIDEBAR_WIDTH_MIN} aria-valuemax={sidebarMax} onPointerDown={startSidebarResize} onDoubleClick={() => setSidebarWidth(0)} onKeyDown={resizeSidebarByKey} />
     <div className="sa-main"
       onDragEnter={event => { if (!attachmentDropEnabled) return; if (!Array.from(event.dataTransfer.types).includes('Files')) return; event.preventDefault(); setFileDropActive(true); }}
       onDragOver={event => { if (!attachmentDropEnabled) return; if (!Array.from(event.dataTransfer.types).includes('Files')) return; event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }}
@@ -3684,8 +3701,8 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           open={inspectorOpen}
           onOpen={() => setInspectorOpen(true)}
           onClose={() => setInspectorOpen(false)}
-          counts={{ inbox: attentionRows.length, files: artifactFiles.length, changes: artifactFiles.length, tasks: railTaskCount }}
-          slots={{ inbox: railInbox, files: railArtifacts, changes: railChanges, tasks: railTasks }}
+          counts={{ inbox: attentionRows.length, files: artifactFiles.length, tasks: railTaskCount }}
+          slots={{ inbox: railInbox, files: railArtifacts, tasks: railTasks }}
           projectId={artifactProjectId}
           artifacts={artifactFiles}
           footer={<><span>{runtime.mode === 'cloud' ? '云端运行时' : '本地运行时'}</span><span>{tickets.length} 个工单</span></>}

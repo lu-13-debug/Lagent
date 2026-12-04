@@ -54,15 +54,15 @@
   --sa-shadow-lg: 0 18px 44px rgb(0 0 0 / .18);
   --sa-ring: 0 0 0 3px color-mix(in srgb, var(--sa-ia-accent) 18%, transparent);
 
-  --sa-fs-badge: 10.5px;
-  --sa-fs-2xs: 11px;
-  --sa-fs-xs: 12px;
-  --sa-fs-sm: 12.5px;
-  --sa-fs-base: 13.5px;
-  --sa-fs-md: 13.5px;
-  --sa-fs-lg: 15px;
-  --sa-fs-xl: 16px;
-  --sa-fs-2xl: 22px;
+  --sa-fs-badge: 11px;
+  --sa-fs-2xs: 11.5px;
+  --sa-fs-xs: 12.5px;
+  --sa-fs-sm: 13px;
+  --sa-fs-base: 14px;
+  --sa-fs-md: 14px;
+  --sa-fs-lg: 15.5px;
+  --sa-fs-xl: 16.5px;
+  --sa-fs-2xl: 22.5px;
   --sa-fs-3xl: 30px;
   --sa-fs-display: 30px;
 
@@ -114,6 +114,43 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   border-right: 1px solid var(--sa-line);
 }
 
+/* 左栏把手：6px 命中区，悬停/拖动只显示 1px 陶土竖线，不糊住内容。 */
+.sa-ia .sa-side-resize {
+  background: transparent;
+  touch-action: none;
+}
+
+.sa-ia .sa-side-resize::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: transparent;
+  transition: background var(--sa-fast);
+}
+
+.sa-ia .sa-side-resize:hover,
+.sa-ia .sa-side-resize:active {
+  background: transparent;
+}
+
+.sa-ia .sa-side-resize:hover::after,
+.sa-ia .sa-side-resize:active::after {
+  background: color-mix(in srgb, var(--sa-accent) 30%, transparent);
+}
+
+.sa-ia .sa-side-resize:focus-visible {
+  outline: 2px solid var(--sa-accent);
+  outline-offset: -2px;
+}
+
+.sa-ia .sa-side-resize:focus-visible::after {
+  background: var(--sa-accent);
+}
+
 .sa-ia .sa-side-panel {
   padding: 10px 8px 8px;
   gap: 4px;
@@ -137,7 +174,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-side-workspace {
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 650;
   letter-spacing: .2px;
 }
@@ -154,7 +191,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   padding: 0 10px;
   border-radius: 8px;
   color: var(--sa-text-2);
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 400;
   transition: background var(--sa-fast), color var(--sa-fast);
 }
@@ -196,7 +233,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   border-radius: 8px;
   background: var(--sa-surface);
   color: var(--sa-text-2);
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 550;
 }
 
@@ -213,16 +250,23 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 .sa-ia .sa-side-title {
   padding: 8px 8px 6px;
   font-family: var(--sa-font);
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
   letter-spacing: .06em;
   color: var(--sa-text-3);
 }
 
 .sa-ia .sa-conv {
-  padding: 7px 8px;
+  min-height: 0;
+  padding: 5px 8px;
   border-radius: 7px;
   transition: background var(--sa-fast);
+}
+
+/* 工作文件夹里的子会话与最近对话同高，一屏多显示两三行。 */
+.sa-ia .sa-conv-sub {
+  min-height: 0;
+  padding: 5px 8px 5px 7px;
 }
 
 .sa-ia .sa-conv:hover {
@@ -236,12 +280,13 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-conv-title {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
+  line-height: 1.35;
 }
 
 .sa-ia .sa-conv-workspace {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--sa-text-3);
 }
 
@@ -255,7 +300,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-folder-name {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .sa-ia .sa-folder.active .sa-folder-name {
@@ -264,7 +309,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 
 .sa-ia .sa-folder-empty {
   padding: 4px 8px 8px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--sa-text-3);
 }
 
@@ -289,12 +334,12 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-user strong {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
 }
 
 .sa-ia .sa-user small {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--sa-text-3);
 }
 
@@ -308,12 +353,12 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 
 .sa-ia .sa-breadcrumb {
   gap: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--sa-text-3);
 }
 
 .sa-ia .sa-breadcrumb strong {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 550;
   color: var(--sa-text);
 }
@@ -329,7 +374,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   border-radius: 7px;
   background: var(--sa-surface);
   color: var(--sa-text-3);
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .sa-ia .sa-search-trigger:hover {
@@ -346,7 +391,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 
 .sa-ia .sa-connection {
   gap: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--sa-text-3);
 }
 
@@ -357,7 +402,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   background: var(--sa-surface);
   color: var(--sa-text-3);
   font-family: var(--sa-font);
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 .sa-ia .sa-statusbar-live {
@@ -383,13 +428,13 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 .sa-ia .sa-landing-sub {
   margin: 0;
   color: var(--sa-text-3);
-  font-size: 13px;
+  font-size: 13.5px;
   line-height: 1.6;
 }
 
 .sa-ia .sa-board-kicker {
   font-family: var(--sa-font);
-  font-size: 12px;
+  font-size: 12.5px;
   letter-spacing: .02em;
   color: var(--sa-text-3);
 }
@@ -406,7 +451,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-board-sub {
-  font-size: 13px;
+  font-size: 13.5px;
   color: var(--sa-text-3);
 }
 
@@ -438,7 +483,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-landing-templates .sa-starter-text strong {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--sa-text-2);
 }
@@ -478,17 +523,17 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-recent-title {
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--sa-text-2);
 }
 
 .sa-ia .sa-recent-time {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--sa-text-3);
 }
 
 .sa-ia .sa-recent-agents {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--sa-text-3);
 }
 
@@ -515,7 +560,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 
 .sa-ia .sa-composer textarea {
   padding: 4px 4px 8px;
-  font-size: 14px;
+  font-size: 14.5px;
   line-height: 1.65;
 }
 
@@ -540,7 +585,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   border-radius: 7px;
   background: var(--sa-surface);
   color: var(--sa-text-2);
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 .sa-ia .sa-chips select,
@@ -553,7 +598,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   flex: 0 0 auto;
   min-width: auto;
   overflow: visible;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--sa-text-3);
   white-space: nowrap;
 }
@@ -569,7 +614,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   height: 30px;
   padding: 0 12px;
   border-radius: 7px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 550;
 }
 
@@ -577,7 +622,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   height: 26px;
   padding: 0 10px;
   border-radius: 7px;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .sa-ia .sa-compose-modes button.active {
@@ -606,7 +651,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   border: 0;
   background: transparent;
   color: var(--sa-text-3);
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 400;
 }
 
@@ -615,7 +660,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-note {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--sa-text-3);
 }
 
@@ -670,12 +715,12 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   max-width: none;
   margin: 0;
   padding: 0 14px 8px;
-  font-size: 11px;
+  font-size: 11.5px;
   text-align: left;
 }
 
 .sa-ia .sa-chat-meta {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--sa-text-3);
 }
 
@@ -700,7 +745,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   border-bottom: 0;
   border-radius: 6px;
   color: var(--sa-text-3);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 400;
 }
 
@@ -727,7 +772,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 .sa-ia .sa-bubble-user {
   border-radius: 9px 9px 9px 3px;
   border-left-width: 1px;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 500;
 }
 
@@ -754,7 +799,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-chat-panel-head > p:last-child {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--sa-text-3);
 }
 
@@ -784,7 +829,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-card2-name {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .sa-ia .sa-plan {
@@ -795,12 +840,12 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-plan h3 {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
 }
 
 .sa-ia .sa-plan li {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--sa-text-2);
 }
 
@@ -808,7 +853,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   border: 1px solid var(--sa-line);
   border-radius: 8px;
   background: var(--sa-surface-2);
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--sa-text-2);
 }
 
@@ -850,7 +895,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 
 .sa-ia .sa-inspector-head h2 {
   margin-top: 1px;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
 }
 
@@ -876,13 +921,13 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-rail-tabs button {
-  height: 31px;
-  min-height: 31px;
-  padding: 0 5px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 6px;
   border-bottom-width: 2px;
   border-radius: 0;
   color: var(--sa-text-3);
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 400;
 }
 
@@ -910,7 +955,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 
 .sa-ia .sa-inspector-empty {
   margin: 4px;
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.65;
   color: var(--sa-text-3);
 }
@@ -924,17 +969,17 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-rail-change strong {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 550;
 }
 
 .sa-ia .sa-rail-change span {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--sa-text-3);
 }
 
 .sa-ia .sa-rail-change code {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--sa-text-2);
 }
 
@@ -944,7 +989,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   border: 1px dashed var(--sa-line-strong);
   border-radius: 8px;
   color: var(--sa-text-2);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .sa-ia .sa-rail-jump:hover {
@@ -974,7 +1019,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 .sa-ia .sa-dock-foot {
   border-top: 1px solid var(--sa-line);
   font-family: var(--sa-font);
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--sa-text-3);
 }
 
@@ -994,7 +1039,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-page-head p:not(.sa-eyebrow) {
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.6;
   color: var(--sa-text-3);
 }
@@ -1015,14 +1060,14 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-settings-head p {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--sa-text-3);
 }
 
 .sa-ia .sa-settings-nav button {
   padding: 8px 10px;
   border-radius: 7px;
-  font-size: 13px;
+  font-size: 13.5px;
 }
 
 .sa-ia .sa-settings-nav button.active {
@@ -1068,7 +1113,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 .sa-ia .pj-btn {
   min-height: 30px;
   padding: 0 10px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .sa-ia .pj-empty-block {
@@ -1082,7 +1127,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   border-radius: 7px;
   background: var(--sa-surface);
   color: var(--sa-text-2);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .sa-ia .sa-button:hover:not(:disabled) {
@@ -1123,7 +1168,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   border: 1px dashed var(--sa-line-strong);
   border-radius: 10px;
   color: var(--sa-text-3);
-  font-size: 12.5px;
+  font-size: 13px;
   padding: 28px;
   text-align: center;
   background: transparent;

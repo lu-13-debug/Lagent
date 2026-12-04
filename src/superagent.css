@@ -4146,7 +4146,7 @@ html[data-theme="dark"] .sa-newchat kbd {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: calc(var(--sa-sidebar) - 3px);
+  left: calc(var(--sa-side-edge) + var(--sa-sidebar) - 3px);
   z-index: 6;
   width: 6px;
   cursor: col-resize;
@@ -9384,6 +9384,29 @@ body.sa-rail-resizing * {
 
 .sa-shell.sa-shell-v2.sa-rail-collapsed {
   --sa-sidebar: 56px;
+}
+
+/* 左栏把手：展开态贴着侧栏右边界；折叠后只剩图标轨，不需要把手。 */
+@media (min-width: 1024px) {
+  .sa-shell.sa-shell-v2:not(.sa-rail-collapsed) .sa-side-resize {
+    display: block;
+    left: calc(var(--sa-sidebar) - 3px);
+  }
+}
+
+.sa-shell.sa-shell-v2.sa-rail-collapsed .sa-side-resize {
+  display: none;
+}
+
+.sa-shell-v2 .sa-side-resize:focus-visible {
+  outline: 2px solid var(--sa-accent);
+  outline-offset: -2px;
+}
+
+body.sa-sidebar-resizing,
+body.sa-sidebar-resizing * {
+  cursor: col-resize !important;
+  user-select: none;
 }
 
 .sa-shell-v2 .sa-edge .sa-nav {
