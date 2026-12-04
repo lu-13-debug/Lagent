@@ -243,17 +243,45 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   color: var(--sa-text);
 }
 
+/* 左栏只保留一条滚动条：最近对话与工作文件夹一起滚动，避免并列两条滑轨。 */
 .sa-ia .sa-side-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   padding-bottom: 4px;
 }
 
+.sa-ia .sa-side-scroll .sa-conv-section {
+  flex: 0 0 auto;
+  min-height: 0;
+  margin-top: 2px;
+  padding-top: 4px;
+  overflow: visible;
+}
+
+.sa-ia .sa-side-scroll .sa-conversations,
+.sa-ia .sa-side-scroll .sa-folder-list {
+  flex: 0 0 auto;
+  max-height: none;
+  overflow: visible;
+}
+
+.sa-ia .sa-side-scroll .sa-folders {
+  flex: 0 0 auto;
+}
+
+/* 最近对话上下留白收紧：标题与列表更贴，一屏再多一行。 */
 .sa-ia .sa-side-title {
-  padding: 8px 8px 6px;
+  padding: 4px 8px;
   font-family: var(--sa-font);
   font-size: 11.5px;
   font-weight: 500;
   letter-spacing: .06em;
   color: var(--sa-text-3);
+}
+
+.sa-ia .sa-conversations {
+  padding-bottom: 2px;
 }
 
 .sa-ia .sa-conv {

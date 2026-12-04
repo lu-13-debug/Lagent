@@ -1620,6 +1620,11 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           createdAt: result.conversation.createdAt,
           updatedAt: result.conversation.updatedAt
         };
+        const existing = previous.find(item => item.id === summary.id);
+        // 只是点开会话（updatedAt 没变）时原地更新，不把它顶到第一条。
+        if (existing && existing.updatedAt === summary.updatedAt) {
+          return previous.map(item => item.id === summary.id ? summary : item);
+        }
         return [summary, ...previous.filter(item => item.id !== summary.id)];
       });
       const ids = [...new Set(result.conversation.turns.flatMap(turn => [...turn.runs.map(run => run.ticketId), ...(turn.synthesisTicketId ? [turn.synthesisTicketId] : [])]))];
