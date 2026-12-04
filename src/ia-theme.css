@@ -1,0 +1,1066 @@
+/* ==========================================================================
+   Lagent 2.0 · IA 视觉层（M8）
+   只在 .sa-shell-v2.sa-ia 下生效；?ui.iaVisual=0 时整层不参与。
+   设计源：D:\workspace\lagent-ia-prototype\index.html 的 :root 与组件处理。
+   组件层不写硬编码色值，颜色一律经 --sa-* 取。
+   ========================================================================== */
+
+/* 1. Tokens ---------------------------------------------------------------- */
+.sa-shell-v2.sa-ia {
+  --sa-ia-bg: #f2f0e9;
+  --sa-ia-surface: #fbfaf7;
+  --sa-ia-surface-2: #f6f4ee;
+  --sa-ia-surface-3: #efede5;
+  --sa-ia-ink: #1e1d19;
+  --sa-ia-ink-2: #4c4a43;
+  --sa-ia-muted: #7a766b;
+  --sa-ia-line: #e3dfd3;
+  --sa-ia-line-strong: #d6d1c2;
+  --sa-ia-accent: #9b3f2e;
+  --sa-ia-accent-2: #b85a43;
+  --sa-ia-accent-soft: #f3e4de;
+  --sa-ia-ok: #3d7a52;
+  --sa-ia-warn: #a56a22;
+  --sa-ia-danger: #a33b3b;
+  --sa-ia-chip: #ece8dc;
+
+  --sa-bg: var(--sa-ia-bg);
+  --sa-canvas: var(--sa-ia-bg);
+  --sa-surface: var(--sa-ia-surface);
+  --sa-surface-2: var(--sa-ia-surface-2);
+  --sa-surface-3: var(--sa-ia-surface-3);
+  --sa-line: var(--sa-ia-line);
+  --sa-line-strong: var(--sa-ia-line-strong);
+  --sa-text: var(--sa-ia-ink);
+  --sa-text-2: var(--sa-ia-ink-2);
+  --sa-text-3: var(--sa-ia-muted);
+  --sa-accent: var(--sa-ia-accent);
+  --sa-accent-hover: var(--sa-ia-accent-2);
+  --sa-accent-ink: var(--sa-ia-accent);
+  --sa-accent-soft: var(--sa-ia-accent-soft);
+  --sa-accent-line: color-mix(in srgb, var(--sa-ia-accent) 28%, var(--sa-ia-line));
+  --sa-on-accent: #fff;
+  --sa-success: var(--sa-ia-ok);
+  --sa-success-soft: color-mix(in srgb, var(--sa-ia-ok) 12%, var(--sa-ia-surface));
+  --sa-warning: var(--sa-ia-warn);
+  --sa-warning-soft: color-mix(in srgb, var(--sa-ia-warn) 13%, var(--sa-ia-surface));
+  --sa-danger: var(--sa-ia-danger);
+  --sa-danger-soft: color-mix(in srgb, var(--sa-ia-danger) 11%, var(--sa-ia-surface));
+  --sa-neutral-soft: var(--sa-ia-chip);
+  --sa-chip: var(--sa-ia-chip);
+
+  --sa-shadow-sm: 0 1px 2px rgb(60 50 30 / .05);
+  --sa-shadow-md: 0 1px 2px rgb(60 50 30 / .05), 0 10px 28px rgb(60 50 30 / .05);
+  --sa-shadow-lg: 0 18px 44px rgb(0 0 0 / .18);
+  --sa-ring: 0 0 0 3px color-mix(in srgb, var(--sa-ia-accent) 18%, transparent);
+
+  --sa-fs-badge: 10.5px;
+  --sa-fs-2xs: 11px;
+  --sa-fs-xs: 12px;
+  --sa-fs-sm: 12.5px;
+  --sa-fs-base: 13.5px;
+  --sa-fs-md: 13.5px;
+  --sa-fs-lg: 15px;
+  --sa-fs-xl: 16px;
+  --sa-fs-2xl: 22px;
+  --sa-fs-3xl: 30px;
+  --sa-fs-display: 30px;
+
+  --sa-r-xs: 6px;
+  --sa-r-sm: 7px;
+  --sa-r-md: 8px;
+  --sa-r-lg: 12px;
+  --sa-r-xl: 14px;
+  --sa-r-full: 999px;
+
+  --sa-topbar: 48px;
+  --sa-ease: cubic-bezier(.2, .8, .2, 1);
+  --sa-fast: 130ms var(--sa-ease);
+  --sa-base: 160ms var(--sa-ease);
+}
+
+html[data-theme="dark"] .sa-shell-v2.sa-ia {
+  --sa-ia-bg: #0e100f;
+  --sa-ia-surface: #161917;
+  --sa-ia-surface-2: #1c201d;
+  --sa-ia-surface-3: #222723;
+  --sa-ia-ink: #e9e7e0;
+  --sa-ia-ink-2: #c3c1b8;
+  --sa-ia-muted: #8f958d;
+  --sa-ia-line: #262b27;
+  --sa-ia-line-strong: #333a34;
+  --sa-ia-accent: #d18a4d;
+  --sa-ia-accent-2: #e0a36b;
+  --sa-ia-accent-soft: #2a2119;
+  --sa-ia-ok: #6fae83;
+  --sa-ia-warn: #d3a05c;
+  --sa-ia-danger: #d17373;
+  --sa-ia-chip: #242925;
+
+  --sa-on-accent: #17120d;
+  --sa-shadow-sm: 0 1px 2px rgb(0 0 0 / .3);
+  --sa-shadow-md: 0 1px 2px rgb(0 0 0 / .3), 0 12px 32px rgb(0 0 0 / .25);
+  --sa-shadow-lg: 0 18px 44px rgb(0 0 0 / .45);
+}
+
+/* 2. 壳体 ---------------------------------------------------------------- */
+.sa-ia .sa-main,
+.sa-ia .sa-content {
+  background: var(--sa-canvas);
+}
+
+.sa-ia .sa-sidebar {
+  background: var(--sa-surface);
+  border-right: 1px solid var(--sa-line);
+}
+
+.sa-ia .sa-side-panel {
+  padding: 10px 8px 8px;
+  gap: 4px;
+  background: var(--sa-surface);
+}
+
+.sa-ia .sa-side-head {
+  height: 36px;
+  padding: 4px 8px 6px;
+  border-bottom: 0;
+}
+
+.sa-ia .sa-side-head .sa-brand {
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  max-height: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.sa-ia .sa-side-workspace {
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: .2px;
+}
+
+.sa-ia .sa-side-nav {
+  gap: 2px;
+  padding: 6px 0 8px;
+}
+
+.sa-ia .sa-side-nav .sa-nav-item,
+.sa-ia .sa-nav-settings-panel {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--sa-text-2);
+  font-size: 13px;
+  font-weight: 400;
+  transition: background var(--sa-fast), color var(--sa-fast);
+}
+
+.sa-ia .sa-side-nav .sa-nav-item:hover,
+.sa-ia .sa-nav-settings-panel:hover {
+  background: var(--sa-surface-2);
+  color: var(--sa-text);
+}
+
+.sa-ia .sa-side-nav .sa-nav-item.active,
+.sa-ia .sa-nav-settings-panel.active {
+  background: var(--sa-accent-soft);
+  color: var(--sa-accent);
+  font-weight: 550;
+  box-shadow: none;
+}
+
+.sa-ia .sa-side-nav .sa-nav-item.active svg,
+.sa-ia .sa-nav-settings-panel.active svg {
+  color: var(--sa-accent);
+}
+
+.sa-ia .sa-side-nav .sa-nav-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--sa-r-full);
+  background: var(--sa-accent);
+  color: var(--sa-on-accent);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.sa-ia .sa-side-panel .sa-newchat {
+  height: 34px;
+  margin: 4px 0 6px;
+  border: 1px solid var(--sa-line);
+  border-radius: 8px;
+  background: var(--sa-surface);
+  color: var(--sa-text-2);
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.sa-ia .sa-side-panel .sa-newchat:hover {
+  border-color: var(--sa-line-strong);
+  background: var(--sa-surface-2);
+  color: var(--sa-text);
+}
+
+.sa-ia .sa-side-scroll {
+  padding-bottom: 4px;
+}
+
+.sa-ia .sa-side-title {
+  padding: 8px 8px 6px;
+  font-family: var(--sa-font);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: .06em;
+  color: var(--sa-text-3);
+}
+
+.sa-ia .sa-conv {
+  padding: 7px 8px;
+  border-radius: 7px;
+  transition: background var(--sa-fast);
+}
+
+.sa-ia .sa-conv:hover {
+  background: var(--sa-surface-2);
+}
+
+.sa-ia .sa-conv.active,
+.sa-ia .sa-folder-chat-row .sa-conv.active {
+  background: var(--sa-surface-2);
+  box-shadow: none;
+}
+
+.sa-ia .sa-conv-title {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.sa-ia .sa-conv-workspace {
+  font-size: 11px;
+  color: var(--sa-text-3);
+}
+
+.sa-ia .sa-folder-row {
+  border-radius: 7px;
+  padding: 5px 8px;
+}
+
+.sa-ia .sa-folder-row:hover {
+  background: var(--sa-surface-2);
+}
+
+.sa-ia .sa-folder-name {
+  font-size: 12.5px;
+}
+
+.sa-ia .sa-folder.active .sa-folder-name {
+  color: var(--sa-accent);
+}
+
+.sa-ia .sa-folder-empty {
+  padding: 4px 8px 8px;
+  font-size: 11.5px;
+  color: var(--sa-text-3);
+}
+
+.sa-ia .sa-sidebar-foot {
+  padding: 8px 4px 4px;
+  border-top: 1px solid var(--sa-line);
+}
+
+.sa-ia .sa-user {
+  padding: 7px 8px;
+  border-radius: 8px;
+}
+
+.sa-ia .sa-user:hover {
+  background: var(--sa-surface-2);
+}
+
+.sa-ia .sa-avatar {
+  border-radius: 7px;
+  background: var(--sa-accent-soft);
+  color: var(--sa-accent);
+}
+
+.sa-ia .sa-user strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.sa-ia .sa-user small {
+  font-size: 11px;
+  color: var(--sa-text-3);
+}
+
+/* 顶栏与状态栏 */
+.sa-ia .sa-topbar {
+  height: 48px;
+  padding: 8px 20px 0;
+  border-bottom: 0;
+  background: linear-gradient(var(--sa-canvas) 55%, transparent);
+}
+
+.sa-ia .sa-breadcrumb {
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--sa-text-3);
+}
+
+.sa-ia .sa-breadcrumb strong {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--sa-text);
+}
+
+.sa-ia .sa-topbar-right {
+  gap: 7px;
+}
+
+.sa-ia .sa-search-trigger {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--sa-line);
+  border-radius: 7px;
+  background: var(--sa-surface);
+  color: var(--sa-text-3);
+  font-size: 12px;
+}
+
+.sa-ia .sa-search-trigger:hover {
+  border-color: var(--sa-line-strong);
+  color: var(--sa-text-2);
+}
+
+.sa-ia .sa-search-trigger kbd {
+  border: 1px solid var(--sa-line);
+  border-radius: 4px;
+  background: var(--sa-surface-2);
+  color: var(--sa-text-3);
+}
+
+.sa-ia .sa-connection {
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--sa-text-3);
+}
+
+.sa-ia .sa-statusbar {
+  gap: 14px;
+  padding: 0 14px;
+  border-top: 1px solid var(--sa-line);
+  background: var(--sa-surface);
+  color: var(--sa-text-3);
+  font-family: var(--sa-font);
+  font-size: 11px;
+}
+
+.sa-ia .sa-statusbar-live {
+  color: var(--sa-text-2);
+}
+
+/* 3. 首页 ---------------------------------------------------------------- */
+.sa-ia .sa-landing.sa-board {
+  padding: 6vh clamp(20px, 4vw, 32px) 12px;
+}
+
+.sa-ia .sa-landing-v2 {
+  width: min(780px, 100%);
+  gap: 22px;
+}
+
+.sa-ia .sa-board-head {
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+}
+
+.sa-ia .sa-landing-sub {
+  margin: 0;
+  color: var(--sa-text-3);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.sa-ia .sa-board-kicker {
+  font-family: var(--sa-font);
+  font-size: 12px;
+  letter-spacing: .02em;
+  color: var(--sa-text-3);
+}
+
+.sa-ia .sa-board-kicker::before {
+  display: none;
+}
+
+.sa-ia .sa-board-head h1 {
+  font-size: 30px;
+  font-weight: 640;
+  line-height: 1.25;
+  letter-spacing: -.02em;
+}
+
+.sa-ia .sa-board-sub {
+  font-size: 13px;
+  color: var(--sa-text-3);
+}
+
+.sa-ia .sa-landing-templates {
+  justify-content: center;
+  gap: 8px;
+  margin: 0 2px;
+}
+
+.sa-ia .sa-landing-templates .sa-starter {
+  flex: 0 0 auto;
+  width: auto;
+  padding: 4px 10px;
+  border: 1px solid var(--sa-line);
+  border-radius: var(--sa-r-full);
+  background: var(--sa-surface);
+  transform: none;
+  box-shadow: none;
+}
+
+.sa-ia .sa-landing-templates .sa-starter:hover {
+  border-color: var(--sa-accent);
+  background: var(--sa-surface);
+  box-shadow: none;
+}
+
+.sa-ia .sa-landing-templates .sa-starter-icon {
+  display: none;
+}
+
+.sa-ia .sa-landing-templates .sa-starter-text strong {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--sa-text-2);
+}
+
+.sa-ia .sa-landing-templates .sa-starter:hover .sa-starter-text strong {
+  color: var(--sa-accent);
+}
+
+.sa-ia .sa-landing-needs,
+.sa-ia .sa-landing-recent {
+  gap: 6px;
+}
+
+.sa-ia .sa-landing-needs .sa-card2,
+.sa-ia .sa-lane {
+  border-radius: 11px;
+}
+
+.sa-ia .sa-landing-needs .sa-card2 {
+  border: 1px solid var(--sa-line);
+  background: var(--sa-surface);
+}
+
+.sa-ia .sa-recent-list {
+  gap: 0;
+  border-top: 1px solid var(--sa-line);
+}
+
+.sa-ia .sa-recent-item {
+  padding: 9px 6px;
+  border-bottom: 1px solid var(--sa-line);
+  border-radius: 0;
+}
+
+.sa-ia .sa-recent-item:hover {
+  background: var(--sa-surface-2);
+}
+
+.sa-ia .sa-recent-title {
+  font-size: 12px;
+  color: var(--sa-text-2);
+}
+
+.sa-ia .sa-recent-time {
+  font-size: 11px;
+  color: var(--sa-text-3);
+}
+
+.sa-ia .sa-recent-agents {
+  font-size: 11px;
+  color: var(--sa-text-3);
+}
+
+/* 4. 输入区 -------------------------------------------------------------- */
+.sa-ia .sa-composer-dock {
+  padding: 6px 24px 16px;
+  background: linear-gradient(to top, var(--sa-canvas) 62%, color-mix(in srgb, var(--sa-canvas) 0%, transparent));
+}
+
+.sa-ia .sa-composer {
+  max-width: 760px;
+  padding: 12px 12px 8px;
+  gap: 4px;
+  border: 1px solid var(--sa-line-strong);
+  border-radius: 12px;
+  background: var(--sa-surface);
+  box-shadow: var(--sa-shadow-md);
+}
+
+.sa-ia .sa-composer:focus-within {
+  border-color: var(--sa-line-strong);
+  box-shadow: var(--sa-shadow-md), var(--sa-ring);
+}
+
+.sa-ia .sa-composer textarea {
+  padding: 4px 4px 8px;
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.sa-ia .sa-workspace-landing .sa-composer textarea {
+  min-height: 56px;
+  padding: 8px 4px 10px;
+}
+
+.sa-ia .sa-composer textarea::placeholder {
+  color: var(--sa-text-3);
+}
+
+.sa-ia .sa-chips {
+  gap: 5px;
+}
+
+.sa-ia .sa-chips button,
+.sa-ia .sa-chip {
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--sa-line);
+  border-radius: 7px;
+  background: var(--sa-surface);
+  color: var(--sa-text-2);
+  font-size: 11px;
+}
+
+.sa-ia .sa-chips select,
+.sa-ia .sa-chip select {
+  max-width: 132px;
+}
+
+/* 输入框下方已有一行模式说明，工具行不再重复。 */
+.sa-ia .sa-chips .sa-compose-hint {
+  display: none;
+}
+
+.sa-ia .sa-chips button:hover,
+.sa-ia .sa-chip:hover {
+  border-color: var(--sa-line-strong);
+  background: var(--sa-surface-2);
+  color: var(--sa-text);
+}
+
+.sa-ia .sa-send {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+
+.sa-ia .sa-compose-modes button {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 11.5px;
+}
+
+.sa-ia .sa-compose-modes button.active {
+  border-color: var(--sa-accent-soft);
+  background: var(--sa-accent-soft);
+  color: var(--sa-accent);
+  font-weight: 550;
+}
+
+.sa-ia .sa-pick.on,
+.sa-ia .sa-agent-pick.on {
+  border-color: var(--sa-accent-soft);
+  background: var(--sa-accent-soft);
+  color: var(--sa-accent);
+}
+
+.sa-ia .sa-pick.on svg,
+.sa-ia .sa-agent-pick.on svg {
+  color: var(--sa-accent);
+}
+
+.sa-ia .sa-recent-item .sa-status {
+  justify-self: start;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--sa-text-3);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.sa-ia .sa-recent-item .sa-status::before {
+  display: none;
+}
+
+.sa-ia .sa-note {
+  font-size: 11.5px;
+  color: var(--sa-text-3);
+}
+
+/* 5. 任务页 -------------------------------------------------------------- */
+.sa-ia .sa-content-chat {
+  padding: 0 18px 14px;
+}
+
+.sa-ia .sa-workspace:not(.sa-workspace-landing) {
+  margin-top: 10px;
+  border: 1px solid var(--sa-line);
+  border-radius: 12px;
+  background: var(--sa-surface);
+  overflow: hidden;
+}
+
+.sa-ia .sa-workspace:not(.sa-workspace-landing) .sa-thread-inner {
+  max-width: none;
+  padding: 18px 20px 14px;
+}
+
+/* 任务卡里的输入区贴着卡片底边：去掉独立圆角卡，只留一条分隔线。 */
+.sa-ia .sa-workspace:not(.sa-workspace-landing) .sa-composer-dock {
+  padding: 0;
+  background: var(--sa-surface);
+}
+
+.sa-ia .sa-workspace:not(.sa-workspace-landing) .sa-composer {
+  max-width: none;
+  margin: 0;
+  padding: 6px 14px 8px;
+  gap: 2px;
+  border: 0;
+  border-top: 1px solid var(--sa-line);
+  border-radius: 0;
+  background: var(--sa-surface);
+  box-shadow: none;
+}
+
+.sa-ia .sa-workspace:not(.sa-workspace-landing) .sa-composer:focus-within {
+  border-color: transparent;
+  border-top-color: var(--sa-line-strong);
+  box-shadow: none;
+}
+
+.sa-ia .sa-workspace:not(.sa-workspace-landing) .sa-compose-modes {
+  padding: 4px 4px 2px;
+}
+
+.sa-ia .sa-workspace:not(.sa-workspace-landing) .sa-note {
+  justify-content: space-between;
+  max-width: none;
+  margin: 0;
+  padding: 0 14px 8px;
+  font-size: 11px;
+  text-align: left;
+}
+
+.sa-ia .sa-workspace:not(.sa-workspace-landing) .sa-compose-hint {
+  display: none;
+}.sa-ia .sa-chat-meta {
+  font-size: 11.5px;
+  color: var(--sa-text-3);
+}
+
+.sa-ia .sa-projectchat-title {
+  margin: 6px 0 4px;
+  font-size: 16px;
+  font-weight: 620;
+  letter-spacing: -.005em;
+}
+
+.sa-ia .sa-chat-pages {
+  gap: 3px;
+  max-width: none;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--sa-line);
+}
+
+.sa-ia .sa-chat-pages button {
+  height: 30px;
+  padding: 0 9px;
+  border: 0;
+  border-bottom: 0;
+  border-radius: 6px;
+  color: var(--sa-text-3);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.sa-ia .sa-chat-pages button:hover {
+  background: var(--sa-surface-2);
+  color: var(--sa-text-2);
+}
+
+.sa-ia .sa-chat-pages button.active {
+  background: var(--sa-surface-2);
+  color: var(--sa-text);
+  font-weight: 550;
+}
+
+.sa-ia .sa-chat-pages .sa-tab-count {
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  background: var(--sa-accent-soft);
+  color: var(--sa-accent);
+  font-size: 10px;
+}
+
+.sa-ia .sa-bubble-user {
+  border-radius: 9px 9px 9px 3px;
+  border-left-width: 1px;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.sa-ia .sa-bubble-user.is-prompt {
+  border-radius: 9px 9px 3px 9px;
+  border-right-width: 1px;
+}
+
+.sa-ia .sa-bubble-user.is-prompt::before {
+  font-size: 10.5px;
+}
+
+.sa-ia .sa-chat-panel {
+  max-width: 100%;
+}
+
+.sa-ia .sa-chat-panel-head {
+  padding: 20px 22px 12px;
+}
+
+.sa-ia .sa-chat-panel-head h2 {
+  font-size: 16px;
+  font-weight: 620;
+}
+
+.sa-ia .sa-chat-panel-head > p:last-child {
+  font-size: 12.5px;
+  color: var(--sa-text-3);
+}
+
+.sa-ia .sa-chat-panel-body {
+  padding: 0 22px 24px;
+}
+
+.sa-ia .sa-chat-panel .sa-timeline,
+.sa-ia .sa-chat-panel .sa-changes {
+  gap: 8px;
+}
+
+.sa-ia .sa-card,
+.sa-ia .sa-card2,
+.sa-ia .sa-lane {
+  border: 1px solid var(--sa-line);
+  border-radius: 11px;
+  background: var(--sa-surface);
+}
+
+.sa-ia .sa-card2-head {
+  padding: 11px 13px;
+}
+
+.sa-ia .sa-card2-head:hover {
+  background: var(--sa-surface-2);
+}
+
+.sa-ia .sa-card2-name {
+  font-size: 12.5px;
+}
+
+.sa-ia .sa-plan {
+  border: 1px solid var(--sa-line);
+  border-radius: 9px;
+  padding: 12px 14px;
+  background: var(--sa-surface);
+}
+
+.sa-ia .sa-plan h3 {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sa-ia .sa-plan li {
+  font-size: 12.5px;
+  color: var(--sa-text-2);
+}
+
+.sa-ia .sa-activity {
+  border: 1px solid var(--sa-line);
+  border-radius: 8px;
+  background: var(--sa-surface-2);
+  font-size: 12px;
+  color: var(--sa-text-2);
+}
+
+/* 6. 右坞 ---------------------------------------------------------------- */
+.sa-ia .sa-workbench {
+  margin: 10px 0 14px;
+  border: 1px solid var(--sa-line);
+  border-left: 1px solid var(--sa-line);
+  border-radius: 12px;
+  background: var(--sa-surface);
+}
+
+/* 顶栏在 main 列内，右坞从顶栏下方开始，与任务卡同高。 */
+@media (min-width: 1081px) {
+  .sa-ia .sa-workbench {
+    margin-top: 56px;
+  }
+}
+
+.sa-ia .sa-inspector-head {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  z-index: 3;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+/* 卡片头部让位给 tab 行：标题由激活 tab 表达，收起按钮浮在右侧。 */
+.sa-ia .sa-inspector-head > div {
+  display: none;
+}
+
+.sa-ia .sa-inspector-head .sa-icon {
+  width: 24px;
+  height: 24px;
+}
+
+.sa-ia .sa-inspector-head h2 {
+  margin-top: 1px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sa-ia .sa-inspector-head .sa-eyebrow {
+  font-family: var(--sa-font);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: .06em;
+  color: var(--sa-text-3);
+}
+
+.sa-ia .sa-inspector-head .sa-eyebrow::before {
+  display: none;
+}
+
+.sa-ia .sa-inspector-tabs {
+  gap: 1px;
+  padding: 0 6px;
+}
+
+.sa-ia .sa-workbench .sa-inspector-tabs {
+  padding-right: 32px;
+}
+
+.sa-ia .sa-rail-tabs button {
+  height: 31px;
+  min-height: 31px;
+  padding: 0 5px;
+  border-bottom-width: 2px;
+  border-radius: 0;
+  color: var(--sa-text-3);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+.sa-ia .sa-rail-tabs button.active {
+  border-bottom-color: var(--sa-accent);
+  background: transparent;
+  color: var(--sa-text);
+  font-weight: 550;
+}
+
+.sa-ia .sa-rail-tabs .sa-tab-count {
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  background: var(--sa-accent-soft);
+  color: var(--sa-accent);
+  font-size: 9.5px;
+  line-height: 15px;
+}
+
+.sa-ia .sa-inspector-list {
+  padding: 12px;
+  gap: 8px;
+}
+
+.sa-ia .sa-inspector-empty {
+  margin: 4px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--sa-text-3);
+}
+
+.sa-ia .sa-rail-row,
+.sa-ia .sa-rail-change {
+  padding: 9px 10px;
+  border: 1px solid var(--sa-line);
+  border-radius: 8px;
+  background: var(--sa-surface);
+}
+
+.sa-ia .sa-rail-change strong {
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.sa-ia .sa-rail-change span {
+  font-size: 11px;
+  color: var(--sa-text-3);
+}
+
+.sa-ia .sa-rail-change code {
+  font-size: 11px;
+  color: var(--sa-text-2);
+}
+
+.sa-ia .sa-rail-jump {
+  margin-top: 6px;
+  padding: 8px;
+  border: 1px dashed var(--sa-line-strong);
+  border-radius: 8px;
+  color: var(--sa-text-2);
+  font-size: 11.5px;
+}
+
+.sa-ia .sa-rail-jump:hover {
+  border-color: var(--sa-line-strong);
+  background: var(--sa-surface-2);
+  color: var(--sa-text);
+}
+
+.sa-ia .sa-rail-pane-files .sa-tree-row {
+  border-radius: 6px;
+}
+
+.sa-ia .sa-tree-row:hover {
+  background: var(--sa-surface-2);
+}
+
+.sa-ia .sa-rail-preview-head {
+  border-bottom: 1px solid var(--sa-line);
+}
+
+.sa-ia .sa-rail-preview-body {
+  background: var(--sa-surface-2);
+  border: 1px solid var(--sa-line);
+  border-radius: 8px;
+}
+
+.sa-ia .sa-dock-foot {
+  border-top: 1px solid var(--sa-line);
+  font-family: var(--sa-font);
+  font-size: 11px;
+  color: var(--sa-text-3);
+}
+
+/* 7. 通用控件与状态 ------------------------------------------------------ */
+.sa-ia .sa-button {
+  border: 1px solid var(--sa-line-strong);
+  border-radius: 7px;
+  background: var(--sa-surface);
+  color: var(--sa-text-2);
+  font-size: 12.5px;
+}
+
+.sa-ia .sa-button:hover:not(:disabled) {
+  border-color: var(--sa-text-3);
+  color: var(--sa-text);
+}
+
+.sa-ia .sa-button.sa-primary {
+  border-color: var(--sa-accent);
+  background: var(--sa-accent);
+  color: var(--sa-on-accent);
+}
+
+.sa-ia .sa-button.sa-primary:hover:not(:disabled) {
+  border-color: var(--sa-accent-hover);
+  background: var(--sa-accent-hover);
+}
+
+.sa-ia .sa-icon {
+  border-radius: 6px;
+}
+
+.sa-ia .sa-icon:hover {
+  background: var(--sa-surface-2);
+}
+
+.sa-ia .sa-link {
+  color: var(--sa-accent);
+}
+
+.sa-ia .sa-status,
+.sa-ia .sa-chip,
+.sa-ia .sa-tab-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.sa-ia .sa-empty {
+  border: 1px dashed var(--sa-line-strong);
+  border-radius: 10px;
+  color: var(--sa-text-3);
+  font-size: 12.5px;
+  padding: 28px;
+  text-align: center;
+  background: transparent;
+}
+
+.sa-ia :focus-visible {
+  outline-color: color-mix(in srgb, var(--sa-accent) 55%, transparent);
+}
+
+/* 8. 动效与窄屏 ---------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .sa-shell-v2.sa-ia *,
+  .sa-shell-v2.sa-ia *::before,
+  .sa-shell-v2.sa-ia *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (max-width: 760px) {
+  .sa-ia .sa-landing.sa-board {
+    padding: 4vh 16px 8px;
+  }
+
+  .sa-ia .sa-board-head h1 {
+    font-size: 24px;
+  }
+
+  .sa-ia .sa-composer-dock {
+    padding: 4px 12px 10px;
+  }
+
+  .sa-ia .sa-chat-pages {
+    padding: 6px 10px;
+  }
+
+  .sa-ia .sa-chat-pages button {
+    padding: 0 8px;
+  }
+}

@@ -41,6 +41,7 @@ import { Logo, Modal, Toast } from './ui';
 import { STATUS_LABELS } from '../status';
 import { baseExecutorId, EXECUTOR_LABELS as executorNames } from '../executor-label';
 import '../superagent.css';
+import '../ia-theme.css';
 
 type ShellView = 'command' | 'project' | 'projects' | 'agents' | 'runs' | 'reports' | 'tools' | 'skills' | 'memory' | 'settings';
 type ShellNavItem = { id: ShellView; label: string; icon: typeof Terminal };
@@ -325,6 +326,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
 }) {
   const appearance = useAppearance();
   const shellV2 = useUiFlag('shellV2');
+  const iaVisual = useUiFlag('iaVisual');
   const railWorkbench = useUiFlag('railWorkbench');
   const slashCommands = useUiFlag('slashCommands');
   // 主壳自己渲染提示条，不依赖外层容器。
@@ -2714,7 +2716,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   ];
   const recentTickets = [...tickets].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, 5);
   const landingBoardV2 = <div className="sa-board-main sa-landing-v2">
-    <header className="sa-board-head"><p className="sa-board-kicker">{boardDate}</p><h1>今天想让我做什么？</h1></header>
+    <header className="sa-board-head"><p className="sa-board-kicker">{boardDate}</p><h1>今天想让我做什么？</h1><p className="sa-landing-sub">描述一个目标，Agents 会拆解、执行、交付。</p></header>
     <section className="sa-landing-templates" aria-label="模板">
       {landingTemplates.map(item => <button type="button" key={item.label} className="sa-starter" onClick={() => setCommand(item.prompt)}>
         <span className="sa-starter-icon"><item.icon size={14} /></span>
@@ -3520,7 +3522,10 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     </button>
   );
 
-  return <div className={`sa-shell ${shellV2 ? 'sa-shell-v2' : ''} ${railCollapsed ? 'sa-rail-collapsed' : ''} ${view === 'command' && inspectorOpen ? 'sa-inspector-open' : ''} ${view === 'command' && railWorkbench ? 'sa-rail-workbench' : ''} ${view === 'command' ? '' : 'sa-no-inspector'}`} style={sidebarWidth ? { '--sa-sidebar': `${sidebarWidth}px` } as React.CSSProperties : undefined}>
+  // 首页不挂右坞（IA 原型如此）；关掉 iaVisual 时保留 M7 行为，回退不丢东西。
+  const showRail = view === 'command' && !(isLanding && iaVisual);
+
+  return <div className={`sa-shell ${shellV2 ? 'sa-shell-v2' : ''} ${shellV2 && iaVisual ? 'sa-ia' : ''} ${railCollapsed ? 'sa-rail-collapsed' : ''} ${showRail && inspectorOpen ? 'sa-inspector-open' : ''} ${showRail && railWorkbench ? 'sa-rail-workbench' : ''} ${showRail ? '' : 'sa-no-inspector'}`} style={sidebarWidth ? { '--sa-sidebar': `${sidebarWidth}px` } as React.CSSProperties : undefined}>
     <a className="skip-link" href="#sa-main">跳到主内容</a>
     {navOpen && <button className="sa-nav-shade" aria-label="关闭导航" onClick={() => setNavOpen(false)} />}
     <aside className={`sa-sidebar ${navOpen ? 'sa-nav-open' : ''}`}>
@@ -3672,7 +3677,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     ><header className="sa-topbar"><div className="sa-breadcrumb"><button className="sa-icon sa-menu" aria-label="打开导航" onClick={() => setNavOpen(true)}><Menu size={19} /></button><span>{view === 'command' ? (activeGroup ? '交叉验证' : '个人 Agent') : '个人 Agent'}</span><ChevronRight size={12} /><strong>{view === 'command' ? activeGroup ? activeGroup.prompt : activeConversation?.title || activeTicket?.title || activeProjectChat?.title || '新对话' : current}</strong>{view === 'command' && activeGroup && <Status status={groupStatusOf(activeGroup)} />}{view === 'command' && !activeGroup && !activeTicket && activeConversation && <Status status={activeConversation.status || 'waiting'} />}{view === 'command' && activeTicket && <Status status={activeTicket.status} />}</div><div className="sa-topbar-right"><button type="button" className="sa-search-trigger" aria-label="搜索与命令" title="搜索与命令（Ctrl K）" onClick={() => setPaletteOpen(true)}><Search size={15} /><span>搜索</span><kbd>Ctrl K</kbd></button><span className="sa-connection" role="status"><span className="online-dot" />{error ? '指挥服务未连接' : runtime.mode === 'cloud' ? '云端已连接' : '本地已连接'}</span><button className="sa-icon" aria-label={appearance.resolvedTheme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} title={appearance.resolvedTheme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} onClick={() => appearance.setTheme(appearance.resolvedTheme === 'dark' ? 'light' : 'dark')}><SunMoon size={17} /></button></div></header>
       <main id="sa-main" className={`sa-content ${view === 'command' ? 'sa-content-chat' : ''}`}>{error && !loading ? <div className="sa-error"><AlertTriangle size={20} /><div><h2>指挥服务尚未连接</h2><p>{error}</p><button className="sa-button" onClick={() => void load()}><RefreshCw size={15} />重试</button></div></div> : loading && !work ? <div className="sa-loading"><RefreshCw size={20} className="sa-spin" /><span>正在载入指挥台…</span></div> : page}</main>
     </div>
-    {view === 'command' && (railWorkbench
+    {showRail && (railWorkbench
       ? <RailWorkbench
           key={railTaskKey}
           taskKey={railTaskKey}
