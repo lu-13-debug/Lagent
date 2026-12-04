@@ -64,7 +64,8 @@ export function RailWorkbench({ taskKey, open, onOpen, onClose, counts = {}, slo
     if (!shell) return;
     const measure = () => {
       const sidebar = shell.querySelector<HTMLElement>('.sa-sidebar');
-      setOverlay(railWidthLimit(shell.clientWidth, sidebar?.getBoundingClientRect().width || 0) < RAIL_WIDTH_WIDE);
+      // 侧栏宽度已经包含图标轨；再传 0，避免把导航栏重复扣一次。
+      setOverlay(railWidthLimit(shell.clientWidth, sidebar?.getBoundingClientRect().width || 0, 0) < RAIL_WIDTH_WIDE);
     };
     measure();
     window.addEventListener('resize', measure);
@@ -75,7 +76,7 @@ export function RailWorkbench({ taskKey, open, onOpen, onClose, counts = {}, slo
     const shell = asideRef.current?.closest<HTMLElement>('.sa-shell');
     if (!shell) return RAIL_WIDTH_MAX;
     const sidebar = shell.querySelector<HTMLElement>('.sa-sidebar');
-    return railWidthLimit(shell.clientWidth, sidebar?.getBoundingClientRect().width || 0);
+    return railWidthLimit(shell.clientWidth, sidebar?.getBoundingClientRect().width || 0, 0);
   };
 
   const beginResize = (event: ReactPointerEvent<HTMLDivElement>) => {

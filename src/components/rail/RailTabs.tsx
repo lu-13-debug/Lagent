@@ -26,7 +26,7 @@ export function RailTabs({ active, counts = {}, onChange }: Props) {
         className={active === tab ? 'active' : ''}
         onClick={() => onChange(tab)}
       >
-        {RAIL_TAB_LABELS[tab]}{count > 0 ? <span className="sa-tab-count">{count}</span> : null}
+        <span className="sa-rail-tab-label">{RAIL_TAB_LABELS[tab]}</span>{count > 0 ? <span className="sa-tab-count">{count}</span> : null}
       </button>;
     })}
   </div>;

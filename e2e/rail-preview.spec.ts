@@ -156,8 +156,8 @@ test('文件树与坞内预览：类型矩阵、宽度联动、远程离线与�
   await expect(rail.getByRole('heading', { name: '使用指南' })).toBeVisible();
   await expect.poll(() => widthOf(page)).toBe(480);
 
-  // 1280 放不下 480 + 520 时改浮层，仍不挤压对话。
-  await page.setViewportSize({ width: 1280, height: 960 });
+  // 2.0 左栏收窄到 224 后，1280 仍放得下；1200 放不下 480 + 520 时改浮层，仍不挤压对话。
+  await page.setViewportSize({ width: 1200, height: 960 });
   await expect(rail).toHaveCSS('position', 'fixed');
   await expect.poll(() => widthOf(page)).toBe(480);
   const narrowMain = (await page.locator('.sa-main').boundingBox())?.width || 0;

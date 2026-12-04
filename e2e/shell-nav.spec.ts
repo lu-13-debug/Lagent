@@ -51,10 +51,15 @@ test('五个一级入口，设置固定在左下', async ({ page }) => {
   await prepare(page);
   await page.goto('/');
 
-  const nav = page.locator('.sa-edge nav.sa-nav .sa-nav-item');
-  await expect(nav).toHaveCount(6);
-  await expect(nav).toHaveText(['工作台', '项目', '运行', '产物', 'Agents', '设置']);
+  const nav = page.locator('.sa-sidebar nav.sa-nav[aria-label="主导航"] .sa-nav-item');
+  await expect(nav).toHaveCount(5);
+  await expect(nav).toHaveText(['工作台', '项目', '运行', '产物', 'Agents']);
   await expect(page.getByRole('button', { name: '更多', exact: true })).toHaveCount(0);
+  // 宽屏导航必须是图标 + 文字，不能只剩纯图标轨。
+  const workbenchLabel = nav.first().locator('span').first();
+  await expect(workbenchLabel).toBeVisible();
+  expect((await workbenchLabel.boundingBox())?.width || 0).toBeGreaterThan(20);
+  await expect(page.getByRole('button', { name: '设置', exact: true })).toHaveCount(1);
 
   const workbench = await page.getByRole('button', { name: '工作台', exact: true }).boundingBox();
   const settings = await page.getByRole('button', { name: '设置', exact: true }).boundingBox();

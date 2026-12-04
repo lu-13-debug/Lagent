@@ -782,6 +782,15 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const [dropActive, setDropActive] = useState(false);
   // 侧栏折叠、右侧检查器、底部用户菜单：让主区尽量宽，工作与过程都放在主区
   const [railCollapsed, setRailCollapsed] = useState<boolean>(() => readJson<boolean>(RAIL_COLLAPSED_KEY, false));
+  // 展开态把导航放进 224px 左栏（图标 + 文字）；折叠态才回到 56px 图标轨。
+  const [wideNav, setWideNav] = useState<boolean>(() => typeof window === 'undefined' || window.matchMedia('(min-width: 1024px)').matches);
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 1024px)');
+    const onChange = () => setWideNav(query.matches);
+    onChange();
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }, []);
   const [moreOpen, setMoreOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(() => typeof window === 'undefined' || window.innerWidth >= 1280);
   const [cardOpen, setCardOpen] = useState<Record<string, boolean>>({});
@@ -1323,6 +1332,8 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const [githubNumber, setGithubNumber] = useState('');
   const [githubPath, setGithubPath] = useState('');
   const navPrimary = shellV2 ? v2PrimaryNav : legacyPrimaryNav;
+  // 2.0 展开态：导航渲染在左栏面板里；窄屏抽屉与折叠态用图标轨。
+  const navInPanel = shellV2 && (!wideNav || !railCollapsed);
   // 页面名只从这里取：导航、面包屑、Ctrl+K 共用同一份 label。
   const navAll = shellV2 ? [...v2PrimaryNav, settingsNavItem, ...capabilityNav] : [...legacyPrimaryNav, ...legacyMoreNav];
   const navLabel = (id: ShellView) => navAll.find(item => item.id === id)?.label || (id === 'project' ? '工作文件夹' : '新对话');
@@ -3479,7 +3490,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           {change.files.slice(0, 4).map(file => <code key={file}>{file}</code>)}
         </article>)
       : <p className="sa-inspector-empty">这轮还没有文件改动。执行器改动文件后会在这里汇总。</p>}
-    <button type="button" className="sa-rail-jump" onClick={() => setChatPage('changes')}>在主区查看本轮改动<ChevronRight size={12} /></button>
+    <button type="button" className="sa-rail-jump" onClick={() => setChatPage('changes')}>打开评审与回滚<ChevronRight size={12} /></button>
   </div>;
   const railTasks = <div className="sa-rail-list">
     {inspectorRows.length
@@ -3491,9 +3502,27 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       : <p className="sa-inspector-empty">还没有工作。在对话里描述一个目标开始。</p>}
     <button type="button" className="sa-rail-jump" onClick={() => setChatPage('run')}>在主区查看当前运行<ChevronRight size={12} /></button>
   </div>;
-  const railSideChat = <p className="sa-inspector-empty">追问会继承当前任务上下文，在后续版本开放；现在可以在主对话继续提问。</p>;
+  const railSideChat = <div className="sa-rail-list">
+    <p className="sa-inspector-empty">追问是继承当前任务上下文的侧线程，需要会话分叉能力，排在后续里程碑；现在可以在主对话继续提问。</p>
+    <button type="button" className="sa-rail-jump" onClick={() => { setChatPage('chat'); window.setTimeout(() => document.getElementById('sa-command')?.focus(), 0); }}>回到主对话继续提问<ChevronRight size={12} /></button>
+  </div>;
 
   const page = view === 'reports' || view === 'runs' ? runsPage : view === 'command' ? conversationPage : view === 'project' ? <ProjectsPanel mode="project" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} onBackToProjects={() => setView('projects')} allowedExecutors={projectAllowedExecutors} /> : view === 'projects' ? <ProjectsPanel mode="manage" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} requestImport={importTick} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} allowedExecutors={projectAllowedExecutors} /> : view === 'agents' ? agentsPage : view === 'tools' ? toolsPage : view === 'skills' ? <SkillsPanel projects={projects || work?.projects || []} notify={notify} /> : view === 'memory' ? <section className="sa-page"><header className="sa-page-head"><div><p className="sa-eyebrow">长期上下文</p><h1>记忆</h1><p>你确认过的偏好、术语和决定。</p></div></header><MemoryPanel /></section> : settingsPage;
+
+  const renderNavItem = (item: ShellNavItem) => {
+    const active = item.id === 'projects' ? ['project', 'projects'].includes(view)
+      : item.id === 'runs' ? (shellV2 ? view === 'runs' : ['runs', 'reports'].includes(view))
+      : view === item.id;
+    const count = item.id === (shellV2 ? 'runs' : 'command') ? attentionRows.length : 0;
+    return <button type="button" key={item.id} className={`sa-nav-item ${active ? 'active' : ''}`} aria-label={item.label} title={item.label} aria-current={active ? 'page' : undefined} onClick={() => { setView(item.id); if (item.id === 'reports') setReportTab('reports'); if (item.id === 'agents') setAgentTab('agents'); setNavOpen(false); setMoreOpen(false); }}>
+      <item.icon size={16} /><span>{item.label}</span>{count ? <span className="sa-nav-count">{count}</span> : null}
+    </button>;
+  };
+  const renderSettingsItem = (className: string) => (
+    <button type="button" className={`sa-nav-item sa-nav-settings ${className} ${view === 'settings' ? 'active' : ''}`} aria-label="设置" title="设置" aria-current={view === 'settings' ? 'page' : undefined} onClick={() => { setView('settings'); setNavOpen(false); }}>
+      <Settings2 size={16} /><span>设置</span>
+    </button>
+  );
 
   return <div className={`sa-shell ${shellV2 ? 'sa-shell-v2' : ''} ${railCollapsed ? 'sa-rail-collapsed' : ''} ${view === 'command' && inspectorOpen ? 'sa-inspector-open' : ''} ${view === 'command' && railWorkbench ? 'sa-rail-workbench' : ''} ${view === 'command' ? '' : 'sa-no-inspector'}`} style={sidebarWidth ? { '--sa-sidebar': `${sidebarWidth}px` } as React.CSSProperties : undefined}>
     <a className="skip-link" href="#sa-main">跳到主内容</a>
@@ -3501,19 +3530,9 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     <aside className={`sa-sidebar ${navOpen ? 'sa-nav-open' : ''}`}>
       <div className="sa-edge">
         <button className="sa-brand" aria-label="Lagent 首页" title="Lagent 首页" onClick={newChat}><Logo /></button>
-        <nav className="sa-nav" aria-label="主导航">
-        {navPrimary.map(item => {
-          const active = item.id === 'projects' ? ['project', 'projects'].includes(view)
-            : item.id === 'runs' ? (shellV2 ? view === 'runs' : ['runs', 'reports'].includes(view))
-            : view === item.id;
-          const count = item.id === (shellV2 ? 'runs' : 'command') ? attentionRows.length : 0;
-          return <button type="button" key={item.id} className={`sa-nav-item ${active ? 'active' : ''}`} aria-label={item.label} title={item.label} aria-current={active ? 'page' : undefined} onClick={() => { setView(item.id); if (item.id === 'reports') setReportTab('reports'); if (item.id === 'agents') setAgentTab('agents'); setNavOpen(false); setMoreOpen(false); }}>
-            <item.icon size={16} /><span>{item.label}</span>{count ? <span className="sa-nav-count">{count}</span> : null}
-          </button>;
-        })}
-        {shellV2 && <button type="button" className={`sa-nav-item sa-nav-settings ${view === 'settings' ? 'active' : ''}`} aria-label="设置" title="设置" aria-current={view === 'settings' ? 'page' : undefined} onClick={() => { setView('settings'); setNavOpen(false); }}>
-          <Settings2 size={16} /><span>设置</span>
-        </button>}
+        {!navInPanel && <nav className="sa-nav" aria-label="主导航">
+        {navPrimary.map(renderNavItem)}
+        {shellV2 && renderSettingsItem('')}
         {!shellV2 && <div className="sa-more">
           <button type="button" className={`sa-nav-item ${legacyMoreNav.some(item => item.id === view && item.id !== 'reports') ? 'active' : ''}`} aria-label="更多" title="更多" aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen(value => !value)}>
             <MoreHorizontal size={16} /><span>更多</span>
@@ -3527,7 +3546,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
             </div>)}
           </div>}
         </div>}
-        </nav>
+        </nav>}
         <div className="sa-edge-foot">
           <button type="button" className="sa-icon sa-rail-toggle" aria-label={railCollapsed ? '展开侧栏' : '收起侧栏'} title={railCollapsed ? '展开侧栏' : '收起侧栏'} aria-expanded={!railCollapsed} onClick={() => setRailCollapsed(value => !value)}>
             {railCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
@@ -3537,9 +3556,12 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       </div>
       <div className="sa-side-panel">
         <div className="sa-side-head">
+          {navInPanel && <button className="sa-brand sa-brand-inline" aria-label="Lagent 首页" title="Lagent 首页" onClick={newChat}><Logo /></button>}
           <span className="sa-side-workspace">个人工作区</span>
+          {navInPanel && wideNav && <button type="button" className="sa-icon sa-panel-collapse" aria-label="收起侧栏" title="收起侧栏" onClick={() => setRailCollapsed(true)}><PanelLeftClose size={16} /></button>}
           <button className="sa-icon sa-nav-close" aria-label="关闭导航" onClick={() => setNavOpen(false)}><X size={18} /></button>
         </div>
+      {navInPanel && <nav className="sa-nav sa-side-nav" aria-label="主导航">{navPrimary.map(renderNavItem)}</nav>}
       <button className="sa-newchat" onClick={newChat}><span className="sa-newchat-label"><Plus size={16} />新对话</span></button>
       <div className="sa-side-scroll">
       {sidebarProject ? (sidebarTasks.length > 0 && <section className="sa-conv-section" aria-label="当前项目的任务">
@@ -3637,6 +3659,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         </div>
       )}
       <div className="sa-sidebar-foot">
+        {navInPanel && renderSettingsItem('sa-nav-settings-panel')}
         <div className="sa-user">
           <span className="sa-avatar">{user?.displayName?.slice(0, 1).toUpperCase() || 'D'}</span>
           <span><strong>{user?.displayName || '个人工作区'}</strong><small>{runtime.mode === 'cloud' ? '云端账号' : '本地运行'}</small></span>

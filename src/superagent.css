@@ -8922,19 +8922,30 @@ body.sa-rail-resizing * {
   user-select: none;
 }
 
+/* 五个 tab 始终排在一行：允许收缩并省略文字，避免角标把「追问」挤出可视区。 */
 .sa-rail-tabs {
   flex: none;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.sa-rail-tabs::-webkit-scrollbar {
-  display: none;
+  display: flex;
+  gap: 2px;
+  overflow: hidden;
 }
 
 .sa-rail-tabs button {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0 2px;
   white-space: nowrap;
+}
+
+.sa-rail-tabs button .sa-rail-tab-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sa-rail-tabs .sa-tab-count {
+  flex: none;
 }
 
 .sa-rail-pane {
@@ -9390,10 +9401,16 @@ body.sa-rail-resizing * {
 }
 
 .sa-shell-v2 .sa-chat-pages button,
-.sa-shell-v2 .sa-ops-tabs button,
-.sa-shell-v2 .sa-rail-tabs button {
+.sa-shell-v2 .sa-ops-tabs button {
   min-height: 30px;
   padding: 0 10px;
+  border-radius: var(--sa-r-sm);
+  font-size: var(--sa-fs-sm);
+}
+
+.sa-shell-v2 .sa-rail-tabs button {
+  min-height: 30px;
+  padding: 0 2px;
   border-radius: var(--sa-r-sm);
   font-size: var(--sa-fs-sm);
 }
@@ -9457,6 +9474,120 @@ body.sa-rail-resizing * {
   }
 }
 
+.sa-shell-v2 .sa-side-nav .sa-nav-item.active,
+.sa-shell-v2 .sa-nav-settings-panel.active {
+  background: var(--sa-accent);
+  box-shadow: none;
+  color: var(--sa-on-accent);
+}
+
+.sa-shell-v2 .sa-side-nav .sa-nav-item.active svg,
+.sa-shell-v2 .sa-nav-settings-panel.active svg {
+  color: var(--sa-on-accent);
+}
+
+.sa-shell-v2 .sa-side-nav .sa-nav-count {
+  flex: none;
+}
+
+.sa-shell-v2 .sa-side-head .sa-brand {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  max-height: 26px;
+  padding: 2px;
+  border: 1px solid var(--sa-line-strong);
+  background: var(--sa-surface);
+}
+
+.sa-shell-v2 .sa-side-head {
+  gap: 8px;
+  padding: 0 4px;
+}
+
+.sa-shell-v2 .sa-side-head .sa-side-workspace {
+  flex: 1;
+}
+
+.sa-shell-v2 .sa-side-nav {
+  flex: none;
+  padding: 6px 0 8px;
+}
+
+.sa-shell-v2 .sa-side-nav .sa-nav-item,
+.sa-shell-v2 .sa-nav-settings-panel {
+  min-height: 34px;
+  height: 34px;
+  color: var(--sa-text-2);
+}
+
+.sa-shell-v2 .sa-nav-settings-panel {
+  width: 100%;
+  margin: 0 0 4px;
+}
+
+.sa-shell-v2 .sa-nav-settings-panel.sa-nav-settings {
+  margin-top: 0;
+}
+
+/* 展开态：导航进入 224px 左栏，图标轨让位；折叠后回到 56px 图标轨。 */
+@media (min-width: 1024px) {
+  .sa-shell.sa-shell-v2:not(.sa-rail-collapsed) {
+    grid-template-columns: var(--sa-sidebar) minmax(0, 1fr) var(--sa-dock);
+    grid-template-areas:
+      "sidebar main inspector"
+      "status status status";
+  }
+
+  .sa-shell.sa-shell-v2:not(.sa-rail-collapsed):not(.sa-inspector-open) {
+    grid-template-columns: var(--sa-sidebar) minmax(0, 1fr) 40px;
+  }
+
+  .sa-shell.sa-shell-v2:not(.sa-rail-collapsed).sa-no-inspector {
+    grid-template-columns: var(--sa-sidebar) minmax(0, 1fr) 0;
+  }
+
+  .sa-shell-v2:not(.sa-rail-collapsed) .sa-sidebar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sa-shell-v2:not(.sa-rail-collapsed) .sa-edge {
+    display: none;
+  }
+}
+
+@media (min-width: 1024px) and (max-width: 1180px) {
+  .sa-shell.sa-shell-v2:not(.sa-rail-collapsed) {
+    grid-template-columns: var(--sa-sidebar) minmax(0, 1fr);
+    grid-template-areas:
+      "sidebar main"
+      "status status";
+  }
+}
+
+/* 右坞工作台有自己的 4 列宽度规则；展开态只是把图标轨让给 224px 导航栏。 */
+@media (min-width: 1081px) {
+  .sa-shell.sa-shell-v2.sa-rail-workbench:not(.sa-rail-collapsed) {
+    grid-template-columns: var(--sa-sidebar) minmax(0, 1fr) var(--rail-w);
+    grid-template-areas:
+      "sidebar main inspector"
+      "status status status";
+  }
+
+  .sa-shell.sa-shell-v2.sa-rail-workbench:not(.sa-rail-collapsed):not(.sa-inspector-open) {
+    grid-template-columns: var(--sa-sidebar) minmax(0, 1fr) 40px;
+  }
+}
+
+@media (max-width: 760px) {
+  .sa-shell-v2 .sa-side-nav .sa-nav-item,
+  .sa-shell-v2 .sa-nav-settings-panel {
+    min-height: 44px;
+    height: 44px;
+  }
+}
+
 /* 2.0 外壳在 1024px 以下把左栏变成抽屉；旧外壳仍按原来的 980px 断点。 */
 @media (max-width: 1023px) {
   .sa-shell.sa-shell-v2,
@@ -9479,7 +9610,11 @@ body.sa-rail-resizing * {
     transform: translateX(-100%);
     transition: transform var(--sa-base);
     box-shadow: var(--sa-shadow-lg);
-    grid-template-columns: var(--sa-side-edge) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sa-shell-v2 .sa-edge {
+    display: none;
   }
 
   .sa-shell-v2 .sa-sidebar.sa-nav-open {

@@ -68,6 +68,11 @@ test('右坞工作台：五个 tab、宽度联动与按任务记忆', async ({ p
   await expect(tabs.nth(4)).toHaveAccessibleName(/追问/);
   await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.sa-workbench .sa-tab-count').first()).toHaveText('1');
+  // 有角标时五个 tab 仍要在坞内排成一行，追问不能被挤出可视区。
+  const railBox = await rail.boundingBox();
+  const lastTabBox = await tabs.nth(4).boundingBox();
+  expect(lastTabBox!.x + lastTabBox!.width).toBeLessThanOrEqual(railBox!.x + railBox!.width + 0.5);
+  expect(await rail.locator('.sa-rail-tabs').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
 
   // 切换 tab 只动右坞：主区文本与滚动位置保持不变。
   await expect(page.getByText('是否继续执行下一步？').first()).toBeVisible();
