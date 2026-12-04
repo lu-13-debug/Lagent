@@ -2716,7 +2716,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   ];
   const recentTickets = [...tickets].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, 5);
   const landingBoardV2 = <div className="sa-board-main sa-landing-v2">
-    <header className="sa-board-head"><p className="sa-board-kicker">{boardDate}</p><h1>今天想让我做什么？</h1><p className="sa-landing-sub">描述一个目标，Agents 会拆解、执行、交付。</p></header>
+    <header className="sa-board-head"><p className="sa-board-kicker">{boardDate}</p><h1>今天想让我做什么？</h1>{iaVisual && <p className="sa-landing-sub">描述一个目标，Agents 会拆解、执行、交付。</p>}</header>
     <section className="sa-landing-templates" aria-label="模板">
       {landingTemplates.map(item => <button type="button" key={item.label} className="sa-starter" onClick={() => setCommand(item.prompt)}>
         <span className="sa-starter-icon"><item.icon size={14} /></span>
