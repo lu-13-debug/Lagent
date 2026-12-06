@@ -10,6 +10,9 @@ export function MobilePushSettings({ token, onToast }: { token: string; onToast:
   const [permission, setPermission] = useState(() => notificationPermission());
   const [busy, setBusy] = useState(false);
   const [serverEnabled, setServerEnabled] = useState(true);
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  const standalone = (navigator as unknown as { standalone?: boolean }).standalone === true || (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches);
+  const iosNeedsInstall = ios && !standalone;
 
   useEffect(() => {
     let cancelled = false;
@@ -48,7 +51,7 @@ export function MobilePushSettings({ token, onToast }: { token: string; onToast:
     <h2>{enabled ? <Bell size={16} /> : <BellOff size={16} />}后台通知</h2>
     <p>任务需要你确认、完成或失败时，即使浏览器在后台也会提醒。通知只包含标题、摘要与线程链接，不含提示词、命令原文或文件内容；可在电脑端「通知设置」里改用通用文案。</p>
     {!supported
-      ? <p className="mob-hint">当前浏览器不支持后台通知。iPhone 需要先把 Lagent 添加到主屏幕，再从主屏幕打开。</p>
+      ? <p className="mob-hint">{iosNeedsInstall ? 'iPhone 需要先在 Safari 分享菜单选择「添加到主屏幕」，再从主屏幕图标打开 Lagent 才能开启通知。' : '当前浏览器不支持后台通知；可改用 Chrome / Edge，或把本站添加到主屏幕。'}</p>
       : permission === 'denied'
         ? <p className="mob-hint">通知权限已被浏览器拒绝。请在浏览器设置里允许本站通知后再试。</p>
         : !serverEnabled

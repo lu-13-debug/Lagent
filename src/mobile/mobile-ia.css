@@ -218,8 +218,19 @@ html[data-theme="dark"] .mob-ia {
   border-radius: 14px; padding: 14px; margin-top: 12px; display: grid; gap: 8px;
   box-shadow: none;
 }
-.mob-ia .mob-settings-card h2 { font-size: 15px; font-weight: 600; color: var(--sa-ink); }
+.mob-ia .mob-settings-card h2 { display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 600; color: var(--sa-ink); }
 .mob-ia .mob-settings-card p { color: var(--sa-ink-2); font-size: 13px; line-height: 1.6; }
+.mob-ia .mob-kv { display: grid; gap: 8px; margin: 2px 0 4px; }
+.mob-ia .mob-kv > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.mob-ia .mob-kv dt { color: var(--sa-muted); font-size: 12px; }
+.mob-ia .mob-kv dd { margin: 0; color: var(--sa-ink); font-size: 13px; text-align: right; overflow-wrap: anywhere; }
+.mob-ia .mob-seg { display: flex; border: 1px solid var(--sa-line); border-radius: 10px; overflow: hidden; }
+.mob-ia .mob-seg button {
+  flex: 1; min-height: 44px; border: 0; border-right: 1px solid var(--sa-line);
+  background: var(--sa-surface); color: var(--sa-ink-2); font-size: 13px;
+}
+.mob-ia .mob-seg button:last-child { border-right: 0; }
+.mob-ia .mob-seg button.active { background: var(--sa-ink); color: var(--sa-bg); }
 .mob-ia .mob-row, .mob-ia .mob-ticket-list button, .mob-ia .mob-conv-row {
   min-height: 52px; padding: 10px 2px;
 }

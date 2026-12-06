@@ -1,4 +1,4 @@
-export type MobileDevice = { deviceId: string; deviceToken: string; expiresAt: string; name?: string };
+export type MobileDevice = { deviceId: string; deviceToken: string; expiresAt: string; name?: string; pairedAt?: string };
 export type MobileOption = { id?: string; label?: string; action?: string };
 export type MobileAttention = { question?: string; createdAt?: string; options?: MobileOption[] };
 export type MobileTicket = {

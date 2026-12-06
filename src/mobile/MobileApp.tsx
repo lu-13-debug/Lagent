@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Bot, Check, ChevronRight, Inbox, LayoutGrid, ListChecks, MessageSquare, Moon, RefreshCw, Settings2, ShieldCheck, Sun, Unplug, UserRound, X } from 'lucide-react';
+import { AlertTriangle, Bot, Check, ChevronRight, Inbox, LayoutGrid, ListChecks, LogOut, MessageSquare, Moon, RefreshCw, Settings2, ShieldCheck, Sun, Unplug, UserRound, X } from 'lucide-react';
 import { mobileApi, mobileRequest, MobileApiError } from './mobile-api';
 import { checkMobileUpdate, checkShellUpdate, isAndroidShell, shellVersion } from './mobile-update';
 import { MobileChat } from './MobileChat';
@@ -25,7 +25,7 @@ function readDevice(): MobileDevice | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<MobileDevice>;
     return typeof parsed.deviceToken === 'string' && /^[A-Za-z0-9_-]{43}$/.test(parsed.deviceToken) && typeof parsed.deviceId === 'string'
-      ? { deviceId: parsed.deviceId, deviceToken: parsed.deviceToken, expiresAt: String(parsed.expiresAt || ''), name: parsed.name }
+      ? { deviceId: parsed.deviceId, deviceToken: parsed.deviceToken, expiresAt: String(parsed.expiresAt || ''), name: parsed.name, pairedAt: typeof parsed.pairedAt === 'string' ? parsed.pairedAt : undefined }
       : null;
   } catch { return null; }
 }
@@ -47,18 +47,42 @@ function isMobileTab(tab: ShellTab): tab is MobileTab {
   return tab === 'home' || tab === 'runs' || tab === 'agents' || tab === 'me';
 }
 
+type ThemeMode = 'light' | 'dark' | 'system';
+
+function resolveTheme(mode: ThemeMode): 'light' | 'dark' {
+  if (mode !== 'system') return mode;
+  return typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function applyTheme(mode: ThemeMode) {
+  const theme = resolveTheme(mode);
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.dataset.themeFix = '';
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', theme === 'dark' ? '#0b0d0c' : '#f3f1ea');
+  try { localStorage.setItem(BOOT_APPEARANCE_KEY, JSON.stringify({ theme: mode, view: 'concise' })); } catch { /* 忽略。 */ }
+  return theme;
+}
+
 function useTheme() {
+  const [mode, setModeState] = useState<ThemeMode>(() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem(BOOT_APPEARANCE_KEY) || 'null') as { theme?: string } | null;
+      if (stored?.theme === 'system' || stored?.theme === 'dark' || stored?.theme === 'light') return stored.theme;
+    } catch { /* 读不到时跟随系统。 */ }
+    return 'system';
+  });
   const [theme, setTheme] = useState<'light' | 'dark'>(() => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
-  const toggle = () => {
-    const next = theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = next;
-    document.documentElement.dataset.themeFix = '';
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', next === 'dark' ? '#0b0d0c' : '#f3f1ea');
-    try { localStorage.setItem(BOOT_APPEARANCE_KEY, JSON.stringify({ theme: next, view: 'concise' })); } catch { /* 忽略。 */ }
-    setTheme(next);
-  };
-  return { theme, toggle };
+  const setMode = (next: ThemeMode) => { setModeState(next); setTheme(applyTheme(next)); };
+  useEffect(() => {
+    if (mode !== 'system' || typeof matchMedia !== 'function') return;
+    const media = matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => setTheme(applyTheme('system'));
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, [mode]);
+  const toggle = () => setMode(theme === 'dark' ? 'light' : 'dark');
+  return { theme, mode, setMode, toggle };
 }
 
 function useServerEvents(token: string, onEvent: (event: MobileEvent | null) => void, onUnauthorized: () => void) {
@@ -198,7 +222,7 @@ function PairScreen({ onPaired }: { onPaired: (device: MobileDevice) => void }) 
       const response = await fetch('/api/mobile/pair/claim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, deviceName: name.trim() || '我的手机' }) });
       const body = await response.json().catch(() => null);
       if (!response.ok) throw new Error(body?.error || '配对失败，请重新生成配对码。');
-      onPaired({ deviceId: body.deviceId, deviceToken: body.deviceToken, expiresAt: body.expiresAt, name: name.trim() || '我的手机' });
+      onPaired({ deviceId: body.deviceId, deviceToken: body.deviceToken, expiresAt: body.expiresAt, name: name.trim() || '我的手机', pairedAt: new Date().toISOString() });
     } catch (cause) { setError((cause as Error).message); }
     finally { setBusy(false); }
   };
@@ -239,7 +263,7 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
   const [lastEvent, setLastEvent] = useState<MobileEvent | null>(null);
   const [acting, setActing] = useState('');
   const [presetAgent, setPresetAgent] = useState('');
-  const { theme, toggle } = useTheme();
+  const { theme, mode, setMode, toggle } = useTheme();
   const reloadTimer = useRef<number | null>(null);
   const listScroll = useRef(0);
 
@@ -405,7 +429,7 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
   const v2Content = v2Tab === 'home' ? chat
     : v2Tab === 'runs' ? <MobileRuns tickets={tickets} plans={bootstrap?.plans || []} loading={loading} onOpen={openTicket} onGoHome={() => openTab('home')} />
       : v2Tab === 'agents' ? <MobileAgents agents={agents} allowed={allowed} tickets={tickets} onOpenTicket={openTicket} onStart={id => { setPresetAgent(id); openTab('home'); }} />
-        : <SettingsView device={device} theme={theme} onTheme={toggle} onSignOut={onSignOut} token={device.deviceToken} onToast={setNotice} v2 />;
+        : <MeView device={device} mode={mode} onMode={setMode} onSignOut={onSignOut} token={device.deviceToken} onToast={setNotice} />;
 
   return <div className="mob-shell mob-ia">
     <header className="mob-topbar">
@@ -485,7 +509,66 @@ function TicketsView({ tickets, plans, loading, onOpen }: { tickets: MobileTicke
   </section>;
 }
 
-function SettingsView({ device, theme, onTheme, onSignOut, token, onToast, v2 = false }: { device: MobileDevice; theme: string; onTheme: () => void; onSignOut: () => void; token: string; onToast: (message: string, error?: boolean) => void; v2?: boolean }) {
+function MeView({ device, mode, onMode, onSignOut, token, onToast }: {
+  device: MobileDevice; mode: ThemeMode; onMode: (mode: ThemeMode) => void; onSignOut: () => void; token: string;
+  onToast: (message: string, error?: boolean) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const bridge = window.LagentShell;
+  const android = isAndroidShell(navigator.userAgent, bridge);
+  const revoke = async () => {
+    if (busy) return;
+    setBusy(true);
+    try { await mobileRequest(`/devices/${encodeURIComponent(device.deviceId)}`, device.deviceToken, { method: 'DELETE' }); } catch { /* 本地仍退出。 */ }
+    finally { setBusy(false); onSignOut(); }
+  };
+  return <section className="mob-page mob-me">
+    <p className="mob-kicker">偏好</p><h1>我的</h1>
+
+    <div className="mob-settings-card">
+      <h2>{device.name || '我的手机'}</h2>
+      <dl className="mob-kv">
+        <div><dt>配对时间</dt><dd>{device.pairedAt ? time(device.pairedAt) : '—'}</dd></div>
+        <div><dt>凭证到期</dt><dd>{time(device.expiresAt)}</dd></div>
+      </dl>
+      <button type="button" className="mob-danger" disabled={busy} onClick={() => void revoke()}><Unplug size={15} />{busy ? '正在撤销…' : '撤销这台设备'}</button>
+      <p className="mob-hint">撤销后本机立即失去访问权限，电脑端需重新生成配对码。</p>
+    </div>
+
+    <div className="mob-settings-card">
+      <h2>外观</h2>
+      <div className="mob-seg" role="radiogroup" aria-label="外观">
+        {([['light', '浅色'], ['dark', '深色'], ['system', '跟随系统']] as const).map(([value, label]) => <button
+          type="button" key={value} role="radio" aria-checked={mode === value}
+          className={mode === value ? 'active' : ''} onClick={() => onMode(value)}
+        >{label}</button>)}
+      </div>
+      <p className="mob-hint">与桌面共用同一份外观设置。</p>
+    </div>
+
+    <MobilePushSettings token={token} onToast={onToast} />
+    <MobileCapabilities token={token} onToast={onToast} />
+
+    <div className="mob-settings-card">
+      <h2>更新</h2>
+      <dl className="mob-kv">
+        <div><dt>页面版本</dt><dd>v{__APP_VERSION__}</dd></div>
+        <div><dt>Android 壳</dt><dd>{android ? `v${shellVersion(bridge) || '未知'}` : '浏览器 / PWA'}</dd></div>
+      </dl>
+      <button type="button" className="mob-secondary" onClick={() => window.location.reload()}><RefreshCw size={15} />刷新页面</button>
+    </div>
+
+    <div className="mob-settings-card">
+      <h2>退出</h2>
+      <p>只清除本机凭证，电脑端的设备仍然有效。</p>
+      <button type="button" className="mob-secondary" onClick={onSignOut}><LogOut size={15} />退出登录</button>
+    </div>
+
+    <p className="mob-note"><ShieldCheck size={13} />可为会话选择 Lagent 模型与各 Agent 思考强度；仍不能管理凭据、策略或项目。</p>
+  </section>;
+}
+
+function SettingsView({ device, theme, onTheme, onSignOut, token, onToast }: { device: MobileDevice; theme: string; onTheme: () => void; onSignOut: () => void; token: string; onToast: (message: string, error?: boolean) => void }) {
   const [busy, setBusy] = useState(false);
   const revoke = async () => {
     if (busy) return;
@@ -494,7 +577,7 @@ function SettingsView({ device, theme, onTheme, onSignOut, token, onToast, v2 = 
     finally { setBusy(false); onSignOut(); }
   };
   return <section className="mob-page">
-    <p className="mob-kicker">偏好</p><h1>{v2 ? '我的' : '设置'}</h1>
+    <p className="mob-kicker">偏好</p><h1>设置</h1>
     <div className="mob-settings-card">
       <h2>{device.name || '我的手机'}</h2>
       <p>已与电脑端指挥台配对。设备凭证只保存在本机浏览器。</p>
