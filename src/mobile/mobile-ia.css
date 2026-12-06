@@ -300,6 +300,8 @@ html[data-theme="dark"] .mob-ia {
   min-height: 32px; border: 1px solid var(--sa-line); background: var(--sa-surface);
   color: var(--sa-ink-2); font-size: 12px; border-radius: 999px; padding: 4px 11px;
 }
+/* 360 宽放不下四个胶囊：换行而不是把最后一个裁掉。 */
+.mob-ia .mob-mode-tabs { flex-wrap: wrap; overflow-x: visible; row-gap: 6px; }
 .mob-ia .mob-mode-tabs button.active, .mob-ia .mob-effort-row button.active {
   background: var(--sa-accent-soft); color: var(--sa-ink); border-color: var(--sa-accent-soft);
 }

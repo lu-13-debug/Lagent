@@ -255,7 +255,8 @@ function MobileHome({ device, onSignOut, onExpired }: { device: MobileDevice; on
   const legacy = new URLSearchParams(window.location.search).get('mobile') === '0';
   const params = new URLSearchParams(window.location.search);
   const [tab, setTab] = useState<ShellTab>(() => initialTab(legacy, params));
-  const [focusNeeds, setFocusNeeds] = useState(() => !legacy && params.get('focus') === 'needs');
+  // 旧深链 tab=inbox 并入工作台，并直接聚焦「需要你」。
+  const [focusNeeds, setFocusNeeds] = useState(() => !legacy && (params.get('focus') === 'needs' || params.get('tab') === 'inbox'));
   const [conversationId, setConversationId] = useState(() => params.get('conversation') || '');
   // 深链：电脑上复制的 ?ticket= 链接在手机上直接落到同一个工单。
   const [detailId, setDetailId] = useState(() => params.get('ticket') || '');
@@ -429,6 +430,7 @@ function MobileHome({ device, onSignOut, onExpired }: { device: MobileDevice; on
   const chat = <MobileChat
     token={device.deviceToken} bootstrap={bootstrap} event={lastEvent} refreshKey={refreshKey} legacy={legacy}
     initialConversationId={conversationId} presetAgentId={presetAgent} onPresetConsumed={() => setPresetAgent('')}
+    focusNeeds={focusNeeds} onFocusNeedsConsumed={() => setFocusNeeds(false)}
     onConversationChange={setConversationId}
     onOpenTicket={openTicket} onAttentionAct={(ticketId, action) => act(ticketId, action)} onToast={setNotice} onUnauthorized={onExpired} onReload={reload}
   />;

@@ -40,7 +40,7 @@ function mergeTurns(existing: MobileTurn[], incoming: MobileTurn[]): MobileTurn[
 
 type StoredModel = { profileId?: string; effort?: string; efforts?: MobileEfforts };
 
-export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false, initialConversationId, presetAgentId, onPresetConsumed, onConversationChange, onOpenTicket, onAttentionAct, onToast, onUnauthorized, onReload }: {
+export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false, initialConversationId, presetAgentId, onPresetConsumed, focusNeeds, onFocusNeedsConsumed, onConversationChange, onOpenTicket, onAttentionAct, onToast, onUnauthorized, onReload }: {
   token: string;
   bootstrap: MobileBootstrap | null;
   event: MobileEvent | null;
@@ -49,6 +49,8 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
   initialConversationId?: string;
   presetAgentId?: string;
   onPresetConsumed?: () => void;
+  focusNeeds?: boolean;
+  onFocusNeedsConsumed?: () => void;
   onConversationChange?: (id: string) => void;
   onOpenTicket: (id: string) => void;
   onAttentionAct: (ticketId: string, action: string) => Promise<void>;
@@ -514,6 +516,7 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
       {landing ? <HomeLanding
         bootstrap={bootstrap} onOpenTicket={onOpenTicket} onAct={onAttentionAct}
         onOpenConversation={id => { setActiveId(id); setMenuId(''); }} onOpenHistory={() => setHistoryOpen(true)} onTemplate={applyTemplate}
+        focusNeeds={focusNeeds} onFocusNeedsConsumed={onFocusNeedsConsumed}
       /> : <>
       {conversation?.hasMore && <button type="button" className="mob-load-more" disabled={loadingMore} onClick={() => void loadConversation(activeId, { append: true })}>{loadingMore ? '正在加载…' : '加载更早'}</button>}
       {!conversation && !loading && <div className="mob-chat-empty"><h1>今天想让我做什么？</h1><p>选择工作文件夹，或直接开始；需要时再切换多 Agent。</p></div>}
@@ -656,15 +659,25 @@ const HOME_TEMPLATES = [
   { label: '代码评审', prompt: '帮我评审这段代码' }
 ];
 
-function HomeLanding({ bootstrap, onOpenTicket, onAct, onOpenConversation, onOpenHistory, onTemplate }: {
+function HomeLanding({ bootstrap, onOpenTicket, onAct, onOpenConversation, onOpenHistory, onTemplate, focusNeeds, onFocusNeedsConsumed }: {
   bootstrap: MobileBootstrap | null;
   onOpenTicket: (id: string) => void;
   onAct: (ticketId: string, action: string) => Promise<void>;
   onOpenConversation: (id: string) => void;
   onOpenHistory: () => void;
   onTemplate: (prompt: string) => void;
+  focusNeeds?: boolean;
+  onFocusNeedsConsumed?: () => void;
 }) {
   const [pending, setPending] = useState('');
+  const needsRef = useRef<HTMLElement>(null);
+  // 旧深链 tab=inbox / focus=needs：落地后把「需要你」滚进视野，只消费一次。
+  useEffect(() => {
+    if (!focusNeeds) return;
+    if (!bootstrap) return;
+    needsRef.current?.scrollIntoView({ block: 'start' });
+    onFocusNeedsConsumed?.();
+  }, [focusNeeds, bootstrap, onFocusNeedsConsumed]);
   const now = new Date();
   const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
   const kicker = `${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${weekdays[now.getDay()]}`;
@@ -693,7 +706,7 @@ function HomeLanding({ bootstrap, onOpenTicket, onAct, onOpenConversation, onOpe
   return <div className="mob-home">
     {head}
 
-    <section className="mob-home-section">
+    <section className="mob-home-section" ref={needsRef}>
       <div className="mob-home-section-head"><h2>需要你</h2>{attention.length > 0 && <span>{attention.length} 项</span>}</div>
       {attention.length ? <div className="mob-home-attention">{attention.map(item => {
         const option = (item.options || []).find(candidate => candidate.action === 'approve') || (item.options || [])[0];
