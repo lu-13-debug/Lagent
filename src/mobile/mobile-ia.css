@@ -124,7 +124,7 @@ html[data-theme="dark"] .mob-ia {
   color: var(--sa-muted); font-size: 12.5px; font-weight: 500; line-height: 1;
 }
 .mob-ia .mob-avatar {
-  width: 34px; height: 34px; min-width: 34px; border-radius: 50%;
+  width: 44px; height: 44px; min-width: 44px; border-radius: 50%;
   display: grid; place-items: center; background: var(--sa-surface-2);
   border: 1px solid var(--sa-line); color: var(--sa-ink);
   font-size: 13px; font-weight: 600; line-height: 1;
@@ -271,7 +271,7 @@ html[data-theme="dark"] .mob-ia {
 .mob-ia .mob-danger { background: var(--sa-surface); border-color: var(--sa-danger); color: var(--sa-danger); }
 .mob-ia .mob-primary:disabled, .mob-ia .mob-secondary:disabled, .mob-ia .mob-danger:disabled { opacity: .4; }
 .mob-ia .mob-link { min-height: 44px; color: var(--sa-ink-2); font-size: 13px; }
-.mob-ia .mob-tiny { min-height: 32px; border-radius: 8px; border-color: var(--sa-line-strong); color: var(--sa-ink); font-size: 12px; }
+.mob-ia .mob-tiny { min-height: 44px; border-radius: 8px; border-color: var(--sa-line-strong); color: var(--sa-ink); font-size: 12px; }
 .mob-ia .mob-tiny.is-solid { background: var(--sa-ink); border-color: var(--sa-ink); color: var(--sa-bg); }
 
 /* 输入区：一张 composer 卡片。 */
@@ -374,7 +374,7 @@ html[data-theme="dark"] .mob-ia {
 .mob-ia .mob-home-attention { display: grid; gap: 8px; }
 .mob-ia .mob-template-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .mob-ia .mob-template-row button {
-  min-height: 36px; padding: 0 14px; border-radius: 999px;
+  min-height: 44px; padding: 0 14px; border-radius: 999px;
   border: 1px solid var(--sa-line-strong); background: var(--sa-surface);
   color: var(--sa-ink-2); font-size: 13px;
 }
@@ -579,7 +579,20 @@ html[data-theme="dark"] .mob-ia {
   padding: 6px; border: 1px solid var(--sa-line); border-radius: 10px;
   background: var(--sa-surface); box-shadow: var(--m-shadow-soft);
 }
-.mob-ia .mob-home-more { min-height: 0; padding: 0; color: var(--sa-muted); font-size: 12px; }
+.mob-ia .mob-home-more { min-height: 44px; padding: 0 8px; color: var(--sa-muted); font-size: 12px; }
+
+/* 空 / 加载 / 错误统一块；错误必须给重试。 */
+.mob-ia .mob-state {
+  width: min(100%, 640px); margin: 0 auto; padding: 16vh 20px; text-align: center;
+  color: var(--sa-muted);
+}
+.mob-ia .mob-state svg { color: var(--sa-warn); }
+.mob-ia .mob-state h2 { margin: 10px 0 4px; color: var(--sa-ink); font-size: 17px; font-weight: 600; }
+.mob-ia .mob-state p { margin: 0 0 14px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.mob-ia .mob-mode-tabs button { min-height: 44px; padding: 0 13px; }
+.mob-ia .mob-composer-input textarea { min-height: 44px; }
+.mob-ia .mob-send, .mob-ia .mob-attach-button { width: 44px; height: 44px; }
+.mob-ia .mob-sheet-option { min-height: 44px; }
 
 /* 键盘弹起：壳收缩到 visualViewport，底栏让位。 */
 html.mob-keyboard-open .mob-shell { min-height: 0; height: var(--mob-vv-height, 100dvh); padding-bottom: 0; }

@@ -198,6 +198,12 @@ export function MobileApp() {
     return () => { alive = false; };
   }, []);
   const [device, setDevice] = useState<MobileDevice | null>(() => readDevice());
+  const [pairNotice, setPairNotice] = useState('');
+  const expire = (message = '设备已失效，请重新配对') => {
+    setPairNotice(message);
+    clearDevice();
+    setDevice(null);
+  };
   // 配对页、不可用页和主界面都要能提示前端更新，所以提示挂在外层。
   const notice = <UpdateNotice />;
   if (capability === 'checking') return <>{notice}<main className="mob-pair mob-ia"><p className="mob-loading"><RefreshCw size={16} className="mob-spin" />正在确认指挥服务…</p></main></>;
@@ -205,11 +211,11 @@ export function MobileApp() {
     <header className="mob-brand"><span className="brand-dot" /><strong>Lagent</strong><small>个人 Agent</small></header>
     <section className="mob-pair-card"><p className="mob-kicker">远程指挥</p><h1>手机指挥尚未启用</h1><p>请在电脑端启用 Work 指挥服务后再打开本页。云端账号版默认提供此能力。</p><p className="mob-note"><ShieldCheck size={13} />本地服务默认启用；若被显式关闭，可设置 <code>LAGENT_WORK_ENABLED=1</code>。</p></section>
   </main></>;
-  if (!device) return <>{notice}<PairScreen onPaired={device => { saveDevice(device); setDevice(device); }} /></>;
-  return <>{notice}<MobileHome device={device} onSignOut={() => { clearDevice(); setDevice(null); }} /></>;
+  if (!device) return <>{notice}<PairScreen notice={pairNotice} onPaired={device => { saveDevice(device); setDevice(device); setPairNotice(''); }} /></>;
+  return <>{notice}<MobileHome device={device} onSignOut={() => { clearDevice(); setDevice(null); }} onExpired={expire} /></>;
 }
 
-function PairScreen({ onPaired }: { onPaired: (device: MobileDevice) => void }) {
+function PairScreen({ notice, onPaired }: { notice?: string; onPaired: (device: MobileDevice) => void }) {
   const [code, setCode] = useState('');
   const [name, setName] = useState('我的手机');
   const [busy, setBusy] = useState(false);
@@ -232,6 +238,7 @@ function PairScreen({ onPaired }: { onPaired: (device: MobileDevice) => void }) 
       <p className="mob-kicker">远程指挥</p>
       <h1>连接你的指挥台</h1>
       <p>在电脑端打开「设置 → 手机指挥」生成配对码，然后在这里输入。配对后即可对话、查看任务与审批。</p>
+      {notice && <p className="mob-error" role="alert">{notice}</p>}
       <form onSubmit={submit}>
         <label>配对码<input value={code} onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" placeholder="6 位数字" aria-label="六位配对码" /></label>
         <label>设备名称<input value={name} onChange={event => setName(event.target.value.slice(0, 64))} maxLength={64} placeholder="我的手机" /></label>
@@ -243,7 +250,7 @@ function PairScreen({ onPaired }: { onPaired: (device: MobileDevice) => void }) 
   </main>;
 }
 
-function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: () => void }) {
+function MobileHome({ device, onSignOut, onExpired }: { device: MobileDevice; onSignOut: () => void; onExpired: () => void }) {
   // ?mobile=0 保留 1.x 的四 tab 界面，其余进入 2.0 的四入口。
   const legacy = new URLSearchParams(window.location.search).get('mobile') === '0';
   const params = new URLSearchParams(window.location.search);
@@ -267,7 +274,7 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
   const reloadTimer = useRef<number | null>(null);
   const listScroll = useRef(0);
 
-  const unauthorized = useCallback(() => onSignOut(), [onSignOut]);
+  const unauthorized = useCallback(() => onExpired(), [onExpired]);
   const reload = useCallback(() => setRefreshKey(value => value + 1), []);
   const onEvent = useCallback((event: MobileEvent | null) => {
     if (!event) return;
@@ -279,6 +286,11 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
     }
   }, [reload]);
   const online = useServerEvents(device.deviceToken, onEvent, unauthorized);
+  const previousOnline = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (previousOnline.current === false && online) setNotice('已重新连接');
+    previousOnline.current = online;
+  }, [online]);
 
   useEffect(() => () => { if (reloadTimer.current !== null) window.clearTimeout(reloadTimer.current); }, []);
 
@@ -305,12 +317,12 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
       .then(value => { if (alive) setBootstrap(value); })
       .catch(cause => {
         if (!alive) return;
-        if (cause instanceof MobileApiError && cause.status === 401) { onSignOut(); return; }
+        if (cause instanceof MobileApiError && cause.status === 401) { onExpired(); return; }
         setError((cause as Error).message);
       })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [device.deviceToken, refreshKey, onSignOut]);
+  }, [device.deviceToken, refreshKey, onExpired]);
 
   // 工作台对话靠 SSE 与发送后刷新；其它 tab 保留 15 秒兜底轮询。
   useEffect(() => {
@@ -330,10 +342,10 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
       .then(value => { if (alive) { setNotifications(value.notifications); setUnread(value.unread); } })
       .catch(cause => {
         if (!alive) return;
-        if (cause instanceof MobileApiError && cause.status === 401) onSignOut();
+        if (cause instanceof MobileApiError && cause.status === 401) onExpired();
       });
     return () => { alive = false; };
-  }, [tab, refreshKey, device.deviceToken, onSignOut]);
+  }, [tab, refreshKey, device.deviceToken, onExpired]);
 
   const markNotificationRead = async (id: string) => {
     try {
@@ -418,7 +430,7 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
     token={device.deviceToken} bootstrap={bootstrap} event={lastEvent} refreshKey={refreshKey} legacy={legacy}
     initialConversationId={conversationId} presetAgentId={presetAgent} onPresetConsumed={() => setPresetAgent('')}
     onConversationChange={setConversationId}
-    onOpenTicket={openTicket} onAttentionAct={(ticketId, action) => act(ticketId, action)} onToast={setNotice} onUnauthorized={onSignOut} onReload={reload}
+    onOpenTicket={openTicket} onAttentionAct={(ticketId, action) => act(ticketId, action)} onToast={setNotice} onUnauthorized={onExpired} onReload={reload}
   />;
 
   const legacyContent = tab === 'chat' ? chat
@@ -444,8 +456,15 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
 
     <main className="mob-content">
       {detailId ? <TicketDetail detail={detail} ticket={detailTicket} token={device.deviceToken} busy={Boolean(acting)} agents={agents} allowed={allowed} onBack={leaveDetail} onOpen={setDetailId} onAct={act} onHandoff={handoff} />
-        : legacy ? legacyContent : v2Content}
-      {(tab === 'chat' || v2Tab === 'home') && error && !bootstrap && <p className="mob-error" role="alert">{error}</p>}
+        : v2 && error && !bootstrap && !loading ? <section className="mob-state">
+          <AlertTriangle size={22} />
+          <h2>连接指挥台失败</h2>
+          <p>{error}</p>
+          <button type="button" className="mob-primary" onClick={reload}>重试</button>
+        </section>
+          : v2 && !bootstrap && loading && v2Tab !== 'home' ? <div className="mob-page mob-runs-skeleton"><div className="mob-skeleton is-card" /><div className="mob-skeleton is-card" /></div>
+            : legacy ? legacyContent : v2Content}
+      {legacy && tab === 'chat' && error && !bootstrap && <p className="mob-error" role="alert">{error}</p>}
     </main>
 
     {notice && <div className="mob-toast" role="status">{notice}</div>}
