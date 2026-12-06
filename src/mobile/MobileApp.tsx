@@ -5,7 +5,7 @@ import { checkMobileUpdate, checkShellUpdate, isAndroidShell, shellVersion } fro
 import { MobileChat } from './MobileChat';
 import { MobileCapabilities } from './MobileCapabilities';
 import { MobilePushSettings } from './MobilePushSettings';
-import { TicketDetail } from './MobileTickets';
+import { TicketDetail, MobileRuns } from './MobileTickets';
 import { statusNames, time } from './display';
 import type { MobileAgent, MobileBootstrap, MobileDevice, MobileDetail, MobileEvent, MobileNotification, MobileTicket } from './types';
 
@@ -239,6 +239,7 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
   const [acting, setActing] = useState('');
   const { theme, toggle } = useTheme();
   const reloadTimer = useRef<number | null>(null);
+  const listScroll = useRef(0);
 
   const unauthorized = useCallback(() => onSignOut(), [onSignOut]);
   const reload = useCallback(() => setRefreshKey(value => value + 1), []);
@@ -366,7 +367,16 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
   const agents = bootstrap?.agents || [];
   const allowed = bootstrap?.policy?.allowedExecutors || [];
   const detailTicket = detail?.ticket || tickets.find(ticket => ticket.id === detailId);
-  const leaveDetail = () => setDetailId('');
+  const openTicket = (id: string) => {
+    listScroll.current = window.scrollY;
+    setDetailId(id);
+    // 详情总是从顶部开始；返回时再恢复列表位置。
+    window.requestAnimationFrame(() => window.scrollTo(0, 0));
+  };
+  const leaveDetail = () => {
+    setDetailId('');
+    window.requestAnimationFrame(() => window.scrollTo(0, listScroll.current));
+  };
   const v2 = !legacy;
   const v2Tab = v2 && isMobileTab(tab) ? tab : null;
   const pageTitle = v2Tab ? TAB_TITLES[v2Tab] : 'Lagent';
@@ -381,16 +391,16 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
   const chat = <MobileChat
     token={device.deviceToken} bootstrap={bootstrap} event={lastEvent} refreshKey={refreshKey} legacy={legacy}
     initialConversationId={conversationId} onConversationChange={setConversationId}
-    onOpenTicket={setDetailId} onAttentionAct={(ticketId, action) => act(ticketId, action)} onToast={setNotice} onUnauthorized={onSignOut} onReload={reload}
+    onOpenTicket={openTicket} onAttentionAct={(ticketId, action) => act(ticketId, action)} onToast={setNotice} onUnauthorized={onSignOut} onReload={reload}
   />;
 
   const legacyContent = tab === 'chat' ? chat
-    : tab === 'inbox' ? <InboxView attention={attention} tickets={tickets} notifications={notifications} unread={unread} onOpen={setDetailId} onAct={act} onReadAll={markAllNotificationsRead} onOpenNotification={id => { void markNotificationRead(id); setDetailId(id); }} />
-      : tab === 'tickets' ? <TicketsView tickets={tickets} plans={bootstrap?.plans || []} loading={loading} onOpen={setDetailId} />
+    : tab === 'inbox' ? <InboxView attention={attention} tickets={tickets} notifications={notifications} unread={unread} onOpen={openTicket} onAct={act} onReadAll={markAllNotificationsRead} onOpenNotification={id => { void markNotificationRead(id); openTicket(id); }} />
+      : tab === 'tickets' ? <TicketsView tickets={tickets} plans={bootstrap?.plans || []} loading={loading} onOpen={openTicket} />
         : <SettingsView device={device} theme={theme} onTheme={toggle} onSignOut={onSignOut} token={device.deviceToken} onToast={setNotice} />;
 
   const v2Content = v2Tab === 'home' ? chat
-    : v2Tab === 'runs' ? <TicketsView tickets={tickets} plans={bootstrap?.plans || []} loading={loading} onOpen={setDetailId} v2 />
+    : v2Tab === 'runs' ? <MobileRuns tickets={tickets} plans={bootstrap?.plans || []} loading={loading} onOpen={openTicket} onGoHome={() => openTab('home')} />
       : v2Tab === 'agents' ? <AgentsView agents={agents} allowed={allowed} tickets={tickets} />
         : <SettingsView device={device} theme={theme} onTheme={toggle} onSignOut={onSignOut} token={device.deviceToken} onToast={setNotice} v2 />;
 
@@ -477,13 +487,12 @@ function InboxView({ attention, tickets, notifications, unread, onOpen, onAct, o
   </section>;
 }
 
-function TicketsView({ tickets, plans, loading, onOpen, v2 = false }: { tickets: MobileTicket[]; plans: NonNullable<MobileBootstrap['plans']>; loading: boolean; onOpen: (id: string) => void; v2?: boolean }) {
+function TicketsView({ tickets, plans, loading, onOpen }: { tickets: MobileTicket[]; plans: NonNullable<MobileBootstrap['plans']>; loading: boolean; onOpen: (id: string) => void }) {
   if (loading && !tickets.length) return <p className="mob-loading"><RefreshCw size={16} className="mob-spin" />正在载入任务…</p>;
-  if (!tickets.length) return <section className="mob-empty"><MessageSquare size={22} /><h2>还没有任务</h2><p>在「{v2 ? '工作台' : '对话'}」里发出第一条消息开始。</p></section>;
+  if (!tickets.length) return <section className="mob-empty"><MessageSquare size={22} /><h2>还没有任务</h2><p>在「对话」里发出第一条消息开始。</p></section>;
   return <section className="mob-page">
-    <p className="mob-kicker">队列</p><h1>{v2 ? '运行' : '任务'}</h1>
-    {v2 && <p className="mob-lead">进行中的计划与工单，按更新时间排列。</p>}
-    {plans.length > 0 && <div className="mob-plan-list">{plans.slice(0, v2 ? 2 : 4).map(plan => <div className="mob-plan-card" key={plan.id}><div><strong>{plan.goal}</strong><span>{plan.status === 'active' ? '进行中' : plan.status === 'completed' ? '已完成' : plan.status === 'cancelled' ? '已取消' : '已失败'} · 第 {Math.min(plan.currentStep + 1, plan.totalSteps)}/{plan.totalSteps} 步</span></div><span className="mob-plan-bar" aria-hidden="true"><i style={{ width: `${Math.round((Math.min(plan.currentStep + 1, plan.totalSteps) / Math.max(1, plan.totalSteps)) * 100)}%` }} /></span></div>)}</div>}
+    <p className="mob-kicker">队列</p><h1>任务</h1>
+    {plans.length > 0 && <div className="mob-plan-list">{plans.slice(0, 4).map(plan => <div className="mob-plan-card" key={plan.id}><div><strong>{plan.goal}</strong><span>{plan.status === 'active' ? '进行中' : plan.status === 'completed' ? '已完成' : plan.status === 'cancelled' ? '已取消' : '已失败'} · 第 {Math.min(plan.currentStep + 1, plan.totalSteps)}/{plan.totalSteps} 步</span></div><span className="mob-plan-bar" aria-hidden="true"><i style={{ width: `${Math.round((Math.min(plan.currentStep + 1, plan.totalSteps) / Math.max(1, plan.totalSteps)) * 100)}%` }} /></span></div>)}</div>}
     <ul className="mob-ticket-list">{tickets.map(ticket => <li key={ticket.id}>
       <button type="button" onClick={() => onOpen(ticket.id)}>
         <span className="mob-ticket-main"><strong>{ticket.title || '未命名任务'}</strong><span>{ticket.summary || `${ticket.executor || 'Agent'} · ${ticket.source || 'manual'}`}</span><small>{ticket.planTotal ? `计划第 ${(ticket.planStep ?? 0) + 1}/${ticket.planTotal} 步 · ` : ''}{time(ticket.updatedAt || ticket.createdAt)}</small></span>

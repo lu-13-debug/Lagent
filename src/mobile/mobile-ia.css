@@ -387,6 +387,58 @@ html[data-theme="dark"] .mob-ia {
 .mob-ia .mob-reports time { color: var(--sa-muted); font-size: 11px; }
 .mob-ia .mob-team li { border-bottom: 1px solid var(--sa-line); color: var(--sa-ink-2); font-size: 12.5px; min-height: 40px; }
 
+/* 运行：ink 下划线筛选、按日期分组、时间线与折叠交接。 */
+.mob-ia .mob-run-filters { display: flex; gap: 4px; margin: 2px 0 0; border-bottom: 1px solid var(--sa-line); overflow-x: auto; }
+.mob-ia .mob-run-filters button {
+  flex: none; min-height: 44px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent;
+  border-radius: 0; background: transparent; color: var(--sa-muted); font-size: 13.5px;
+}
+.mob-ia .mob-run-filters button.active { color: var(--sa-ink); border-bottom-color: var(--sa-ink); font-weight: 500; }
+.mob-ia .mob-run-group { margin-top: 18px; }
+.mob-ia .mob-run-group-label { margin: 0 0 2px; color: var(--sa-muted); font-family: var(--m-mono); font-size: 11px; letter-spacing: .04em; }
+.mob-ia .mob-run-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--sa-line); }
+.mob-ia .mob-run-list li { border-bottom: 1px solid var(--sa-line); }
+.mob-ia .mob-run-row {
+  width: 100%; min-height: 56px; display: flex; align-items: center; gap: 10px;
+  padding: 10px 2px; border: 0; background: transparent; color: var(--sa-ink); text-align: left;
+}
+.mob-ia .mob-run-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.mob-ia .mob-run-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14.5px; font-weight: 500; }
+.mob-ia .mob-run-main small { color: var(--sa-muted); font-size: 12px; }
+.mob-ia .mob-run-row > svg { flex: none; color: var(--sa-muted); }
+.mob-ia .mob-runs-skeleton { margin-top: 16px; display: grid; gap: 10px; }
+.mob-ia .mob-runs-empty { padding: 16vh 16px; }
+.mob-ia .mob-runs-empty .mob-primary { margin-top: 12px; }
+.mob-ia .mob-runs-none { margin-top: 16px; }
+.mob-ia .mob-timeline { margin-top: 18px; }
+.mob-ia .mob-collapse-head {
+  width: 100%; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 0; border: 0; border-bottom: 1px solid var(--sa-line); background: transparent;
+  color: var(--sa-ink-2); font-size: 13px;
+}
+.mob-ia .mob-collapse-head svg { transition: transform 140ms ease; }
+.mob-ia .mob-collapse-head svg.open { transform: rotate(180deg); }
+.mob-ia .mob-timeline-list { list-style: none; margin: 0; padding: 4px 0 0; }
+.mob-ia .mob-timeline-list li {
+  display: flex; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--sa-line);
+  font-size: 12.5px; line-height: 1.6;
+}
+.mob-ia .mob-step-kind { flex: none; min-width: 34px; color: var(--sa-muted); font-size: 11px; }
+.mob-ia .mob-step-text { flex: 1; min-width: 0; color: var(--sa-ink-2); overflow-wrap: anywhere; }
+.mob-ia .mob-step-tool .mob-step-text, .mob-ia .mob-step-observation .mob-step-text { font-family: var(--m-mono); font-size: 12px; }
+.mob-ia .mob-step-error .mob-step-text { color: var(--sa-danger); }
+.mob-ia .mob-timeline-list time { flex: none; color: var(--sa-muted); font-size: 11px; }
+.mob-ia .mob-detail h1 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.mob-ia .mob-detail-approval { margin-top: 14px; }
+.mob-ia .mob-handoff summary {
+  display: flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 18px;
+  border-top: 1px solid var(--sa-line); color: var(--sa-ink-2); font-size: 13px;
+  cursor: pointer; list-style: none;
+}
+.mob-ia .mob-handoff summary::-webkit-details-marker { display: none; }
+.mob-ia .mob-handoff summary::before { content: "+"; width: 16px; color: var(--sa-muted); font-family: var(--m-mono); }
+.mob-ia .mob-handoff[open] summary::before { content: "−"; }
+
 /* sheet / 抽屉：只在这里用阴影。 */
 .mob-ia .mob-sheet-layer, .mob-ia .mob-drawer-layer { background: transparent; }
 .mob-ia .mob-sheet-backdrop, .mob-ia .mob-drawer-backdrop { background: var(--m-scrim); }

@@ -1,9 +1,90 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, ArrowLeft, ChevronRight, Download, FileText, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ChevronDown, ChevronRight, Download, FileText, ListChecks, RefreshCw, X } from 'lucide-react';
 import { mobileRequest } from './mobile-api';
 import { FILE_KIND_LABELS, fileSize, statusNames, time } from './display';
 import { MobileMarkdown } from './MobileMarkdown';
-import type { MobileAgent, MobileDetail, MobileFile, MobileFileLink, MobileFilePreview, MobileFileTable, MobileTicket } from './types';
+import type { MobileAgent, MobileActivityStep, MobileBootstrap, MobileDetail, MobileFile, MobileFileLink, MobileFilePreview, MobileFileTable, MobileTicket } from './types';
+
+type RunFilter = 'all' | 'active' | 'needs' | 'done';
+
+const RUN_FILTERS: { id: RunFilter; label: string }[] = [
+  { id: 'all', label: '全部' },
+  { id: 'active', label: '进行中' },
+  { id: 'needs', label: '需要你' },
+  { id: 'done', label: '已结束' }
+];
+
+const RUNNING = ['working', 'queued', 'waiting'];
+const FINISHED = ['completed', 'failed', 'cancelled', 'blocked'];
+
+function needsYou(ticket: MobileTicket) { return Boolean(ticket.attention) || ticket.status === 'awaiting_review'; }
+
+function dayLabel(value?: string) {
+  const date = value ? new Date(value) : null;
+  if (!date || Number.isNaN(date.getTime())) return '更早';
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  const day = new Date(date); day.setHours(0, 0, 0, 0);
+  const diff = Math.round((start.getTime() - day.getTime()) / 86400000);
+  if (diff <= 0) return '今天';
+  if (diff === 1) return '昨天';
+  return `${date.getMonth() + 1} 月 ${date.getDate()} 日`;
+}
+
+export function MobileRuns({ tickets, plans, loading, onOpen, onGoHome }: {
+  tickets: MobileTicket[]; plans: NonNullable<MobileBootstrap['plans']>; loading: boolean;
+  onOpen: (id: string) => void; onGoHome: () => void;
+}) {
+  const [filter, setFilter] = useState<RunFilter>('all');
+  const shown = tickets
+    .filter(ticket => filter === 'all' ? true
+      : filter === 'needs' ? needsYou(ticket)
+        : filter === 'active' ? RUNNING.includes(ticket.status)
+          : FINISHED.includes(ticket.status))
+    .slice()
+    .sort((left, right) => new Date(right.updatedAt || right.createdAt || 0).getTime() - new Date(left.updatedAt || left.createdAt || 0).getTime());
+  const groups: { label: string; items: MobileTicket[] }[] = [];
+  for (const ticket of shown) {
+    const label = dayLabel(ticket.updatedAt || ticket.createdAt);
+    const last = groups[groups.length - 1];
+    if (last?.label === label) last.items.push(ticket);
+    else groups.push({ label, items: [ticket] });
+  }
+
+  return <section className="mob-page mob-runs">
+    <p className="mob-kicker">队列</p><h1>运行</h1>
+    <p className="mob-lead">进行中的计划与工单，按更新时间排列。</p>
+    <div className="mob-run-filters" role="tablist" aria-label="运行筛选">
+      {RUN_FILTERS.map(item => <button
+        type="button" key={item.id} role="tab" aria-selected={filter === item.id}
+        className={filter === item.id ? 'active' : ''} onClick={() => setFilter(item.id)}
+      >{item.label}</button>)}
+    </div>
+    {plans.length > 0 && <div className="mob-plan-list">{plans.slice(0, 2).map(plan => <div className="mob-plan-card" key={plan.id}>
+      <div><strong>{plan.goal}</strong><span>{plan.status === 'active' ? '进行中' : plan.status === 'completed' ? '已完成' : plan.status === 'cancelled' ? '已取消' : '已失败'} · 第 {Math.min(plan.currentStep + 1, plan.totalSteps)}/{plan.totalSteps} 步</span></div>
+      <span className="mob-plan-bar" aria-hidden="true"><i style={{ width: `${Math.round((Math.min(plan.currentStep + 1, plan.totalSteps) / Math.max(1, plan.totalSteps)) * 100)}%` }} /></span>
+    </div>)}</div>}
+    {loading && !tickets.length && <div className="mob-runs-skeleton"><div className="mob-skeleton is-card" /><div className="mob-skeleton is-card" /><div className="mob-skeleton is-card" /></div>}
+    {!loading && !tickets.length && <div className="mob-empty mob-runs-empty"><ListChecks size={22} /><h2>还没有运行</h2><p>去工作台发一条指令。</p><button type="button" className="mob-primary" onClick={onGoHome}>去工作台</button></div>}
+    {!loading && tickets.length > 0 && !shown.length && <div className="mob-empty-inline mob-runs-none"><span>这个筛选下还没有运行。</span></div>}
+    {groups.map(group => <div className="mob-run-group" key={group.label}>
+      <p className="mob-run-group-label">{group.label}</p>
+      <ul className="mob-run-list">{group.items.map(ticket => <li key={ticket.id}>
+        <button type="button" className="mob-run-row" onClick={() => onOpen(ticket.id)}>
+          <span className="mob-run-main">
+            <strong>{ticket.title || '未命名任务'}</strong>
+            <small>{ticket.executor || 'Agent'} · {time(ticket.updatedAt || ticket.createdAt)}</small>
+          </span>
+          <span className={`mob-status mob-status-${ticket.status}`}>{statusNames[ticket.status] || ticket.status}</span>
+          <ChevronRight size={16} />
+        </button>
+      </li>)}</ul>
+    </div>)}
+  </section>;
+}
+
+const ACTIVITY_LABELS: Record<MobileActivityStep['kind'], string> = {
+  thought: '思考', tool: '工具', observation: '观察', error: '错误', permission: '确认'
+};
 
 export function TicketDetail({ detail, ticket, token, busy, agents, allowed, onBack, onOpen, onAct, onHandoff }: {
   detail: MobileDetail | null; ticket?: MobileTicket; token: string; busy: boolean; agents: MobileAgent[]; allowed: string[]; onBack: () => void; onOpen: (id: string) => void;
@@ -14,36 +95,57 @@ export function TicketDetail({ detail, ticket, token, busy, agents, allowed, onB
   const available = agents.filter(agent => allowed.includes(agent.id) && agent.status === 'available' && ['codex', 'claude-code'].includes(agent.id) && ['model', 'cli', 'window'].includes(agent.kind || ''));
   const [target, setTarget] = useState('');
   const [note, setNote] = useState('');
+  const running = RUNNING.includes(ticket?.status || '');
+  const [timelineOpen, setTimelineOpen] = useState(running);
+  useEffect(() => { setTimelineOpen(RUNNING.includes(ticket?.status || '')); }, [ticket?.id]);
   useEffect(() => { if (!target && available.length) setTarget(available[0].id); }, [available, target]);
   if (!ticket) return <section className="mob-page"><button type="button" className="mob-back" onClick={onBack}><ArrowLeft size={16} />返回</button><p className="mob-loading"><RefreshCw size={16} className="mob-spin" />正在载入详情…</p></section>;
   const reports = detail?.reports || [];
+  const activity = detail?.activity || [];
   const team = detail?.team;
   const canStop = ['working', 'queued', 'awaiting_review', 'waiting'].includes(ticket.status);
   const canRetry = ['failed', 'cancelled', 'blocked'].includes(ticket.status);
+  const primary = ticket.attention?.options?.find(option => option.action === 'approve') || ticket.attention?.options?.[0];
+  const others = (ticket.attention?.options || []).filter(option => option !== primary);
   return <section className="mob-page mob-detail">
     <button type="button" className="mob-back" onClick={onBack}><ArrowLeft size={16} />返回</button>
     <div className="mob-detail-head"><span className={`mob-status mob-status-${ticket.status}`}>{statusNames[ticket.status] || ticket.status}</span><time>{time(ticket.updatedAt || ticket.createdAt)}</time></div>
     <h1>{ticket.title || '任务详情'}</h1>
     {ticket.summary && <p className="mob-lead">{ticket.summary}</p>}
-    {ticket.planId && ticket.planTotal ? <p className="mob-hint">多步计划第 {(ticket.planStep ?? 0) + 1}/{ticket.planTotal} 步</p> : null}
-    <dl className="mob-meta"><div><dt>执行器</dt><dd>{ticket.executor || '—'}</dd></div><div><dt>阶段</dt><dd>{ticket.stage || '—'}</dd></div><div><dt>来源</dt><dd>{ticket.source || '—'}</dd></div></dl>
-    {ticket.attention?.question && <div className="mob-callout"><AlertTriangle size={16} /><div><strong>需要确认</strong><p>{ticket.attention.question}</p></div></div>}
+    <dl className="mob-meta">
+      <div><dt>执行者</dt><dd>{ticket.executor || '—'}</dd></div>
+      <div><dt>来源</dt><dd>{ticket.source || '—'}</dd></div>
+      <div><dt>时间</dt><dd>{time(ticket.updatedAt || ticket.createdAt)}</dd></div>
+      <div><dt>计划步骤</dt><dd>{ticket.planId && ticket.planTotal ? `第 ${(ticket.planStep ?? 0) + 1}/${ticket.planTotal} 步` : '—'}</dd></div>
+    </dl>
+    {ticket.attention?.question && <div className="mob-callout mob-detail-approval"><AlertTriangle size={16} /><div><strong>需要确认</strong><p>{ticket.attention.question}</p></div></div>}
     <div className="mob-detail-actions">
-      {ticket.attention?.options?.map(option => <button type="button" key={option.id || option.action} className={option.action === 'approve' ? 'mob-primary' : 'mob-secondary'} disabled={busy} onClick={() => void onAct(ticket.id, option.action || 'approve')}>{option.label || option.action}</button>)}
+      {primary && <button type="button" className="mob-primary" disabled={busy} onClick={() => void onAct(ticket.id, primary.action || 'approve')}>{primary.label || primary.action}</button>}
+      {others.map(option => <button type="button" key={option.id || option.action} className="mob-secondary" disabled={busy} onClick={() => void onAct(ticket.id, option.action || 'approve')}>{option.label || option.action}</button>)}
       {canStop && <button type="button" className="mob-secondary" disabled={busy} onClick={() => void onAct(ticket.id, 'stop')}>停止任务</button>}
       {canRetry && <button type="button" className="mob-secondary" disabled={busy} onClick={() => void onAct(ticket.id, 'retry')}>重试</button>}
     </div>
+    <section className="mob-timeline">
+      <button type="button" className="mob-collapse-head" aria-expanded={timelineOpen} onClick={() => setTimelineOpen(value => !value)}>
+        <span>时间线 · {activity.length} 步{running ? ' · 运行中' : ''}</span><ChevronDown size={16} className={timelineOpen ? 'open' : ''} />
+      </button>
+      {timelineOpen && (activity.length ? <ol className="mob-timeline-list">{activity.map((step, index) => <li key={`${step.at || ''}-${index}`} className={`mob-step mob-step-${step.kind}`}>
+        <span className="mob-step-kind">{ACTIVITY_LABELS[step.kind] || step.kind}</span>
+        <span className="mob-step-text">{step.text || step.detail || '—'}</span>
+        {step.at && <time>{time(step.at)}</time>}
+      </li>)}</ol> : <p className="mob-hint">还没有可展示的步骤。</p>)}
+    </section>
     <TicketFiles ticketId={ticket.id} token={token} />
-    {ticket.status === 'completed' && <section className="mob-handoff">
-      <h2 className="mob-section-title">交给另一个 Agent</h2>
+    {ticket.status === 'completed' && <details className="mob-handoff">
+      <summary>交给另一个 Agent</summary>
       {ticket.handoffChildId ? <button type="button" className="mob-secondary" onClick={() => onOpen(ticket.handoffChildId!)}>查看下一棒<ChevronRight size={14} /></button> : <div className="mob-handoff-form">
         <label>目标执行器<select value={target} onChange={event => setTarget(event.target.value)}>{available.length ? available.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>) : <option value="">没有可用执行器</option>}</select></label>
         <label>补充说明<input value={note} onChange={event => setNote(event.target.value)} placeholder="可选：希望下一棒关注什么" /></label>
         <button type="button" className="mob-primary" disabled={busy || !target} onClick={() => void onHandoff(ticket.id, target, note.trim() || undefined)}>交接</button>
       </div>}
-    </section>}
+    </details>}
     {ticket.parentTicketId && <div className="mob-lineage"><p>来自上一棒工单 {ticket.parentTicketId.slice(0, 8)}，当前为第 {ticket.handoffDepth ?? 1} 棒。</p>{ticket.handoffSummary && <p>上一棒摘要：{ticket.handoffSummary}</p>}</div>}
-    <h2 className="mob-section-title">进展</h2>
+    <h2 className="mob-section-title">报告</h2>
     {reports.length ? <ul className="mob-reports">{reports.map(report => <li key={report.id}><div><strong>{report.kind || 'report'}</strong>{report.summary && <p>{report.summary}</p>}</div><time>{time(report.createdAt)}</time></li>)}</ul> : <p className="mob-hint">还没有可展示的报告。</p>}
     {team?.nodes?.length ? <><h2 className="mob-section-title">团队</h2><ul className="mob-team">{team.nodes.map(node => <li key={node.id}><span>{'　'.repeat(Math.max(0, (node.depth || 1) - 1))}{node.status === 'completed' ? '✓' : '·'} {node.proposals?.[0]?.kind || '节点'}</span><span className={`mob-status mob-status-${node.status || 'pending'}`}>{statusNames[node.status || 'pending'] || node.status}</span></li>)}</ul></> : null}
   </section>;
@@ -109,7 +211,7 @@ export function TicketFiles({ ticketId, token }: { ticketId: string; token: stri
     finally { setBusy(''); }
   };
   return <>
-    <h2 className="mob-section-title">文件</h2>
+    <h2 className="mob-section-title">产物</h2>
     {files === null ? <p className="mob-hint"><RefreshCw size={14} className="mob-spin" />正在读取这次执行的文件…</p>
       : files.length ? <ul className="mob-files">{files.map(file => <li key={file.path}>
         <button type="button" className="mob-file-open" onClick={() => setOpen(file)}>
