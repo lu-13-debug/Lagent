@@ -1,5 +1,16 @@
 # 更新记录
 
+## 2.2.0 — 2026-12-07
+
+- 评测系统落地：确定性黄金集扩到 30 条（文档 / 表格 / 幻灯片 / 代码 / 审批各 6 条），真实模型任务扩到 30 条（五类各 6 条），统一写入 `lagent.eval/v1` 记录。
+- 真实模型评测支持单 Agent、两段式 relay 与多 Agent team 三种模式；同一任务集可直接用 `npm run eval:ab` 对比通过率、token 与耗时，成本对比会打印 `A/B` 与 `B/A` 倍数。
+- 运行页接入评测结果：新增「评测结果」面板，列出最近报告的模式、通过率、token、成本与失败任务，可展开逐条明细；数据来自 `<LAGENT_DATA_DIR>/evals/*.json`，只读展示。
+- `npm run eval:live` 默认落盘报告；`npm run eval:golden -- --save` 可保存确定性报告，二者都会出现在运行页。
+- 新增 mini-swe-agent 对照适配器 `npm run eval:miniswe`：同一批任务、同一套 `expect` / `verify` 判分，结果同样写成 `lagent.eval/v1`，便于和 Lagent 执行器直接 A/B。
+- CI 新增 `.github/workflows/ci.yml`：安装依赖后跑 `check:changed`（类型检查、结构门禁、质量棘轮、单元测试）与 30 条黄金集，评测能力退化会让 PR 变红。
+- 质量：黄金集代码任务改用引擎验收，移除评测脚本里的 `execFileSync`，`exec-file-outside-adapter` 棘轮保持 19；单元测试 984 通过。
+- Android 外壳维持 2.1.0，本次只发桌面端与服务端。
+
 ## 2.1.0 — 2026-12-06
 
 - 手机版 2.0：一级导航改为工作台 / 运行 / Agents / 我的，对话并入工作台，收件箱并入工作台与运行筛选；旧 `?tab=` 深链与 `?mobile=0` 旧界面保持兼容。

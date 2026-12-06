@@ -18,6 +18,7 @@ import { FileKindIcon, FilePreviewBody, fileKindFromPath, formatFileTime, usePro
 import { RailWorkbench } from './rail/RailWorkbench';
 import { useUiFlag } from '../ui-flags';
 import { ReportCenter } from './ReportCenter';
+import { EvalReportsPanel } from './EvalReportsPanel';
 import { reportTextOf as reportText } from '../report-text';
 import { lagentOnlySuggestion } from '../agent-choice';
 import { teamBudget } from '../budget';
@@ -3415,6 +3416,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const runsPage = view === 'reports'
     ? <section className="sa-page">{activityHead}{activityTabs}<ReportCenter projects={projects || work?.projects || []} tickets={tickets} notify={notify} onOpenConversation={openConversation} onOpenTicket={viewTicket} onRefresh={() => void load()} tab={reportTab} onTabChange={setReportTab} embedded /></section>
     : <section className="sa-page">{activityHead}{activityTabs}
+    {!selectedRunId && <EvalReportsPanel />}
     {selectedRunId && runDetail ? <div className="sa-run-detail">
       <button type="button" className="sa-link" onClick={() => { setSelectedRunId(null); setRunDetail(null); }}><ChevronRight size={12} className="sa-rotated" />返回运行列表</button>
       <header className="sa-run-head"><h2>{runDetail.goal}</h2><Status status={runDetail.status} /><span className="sa-run-meta">{runDetail.steps.filter(s => s.status === 'done').length}/{runDetail.steps.length} 步 · {time(runDetail.createdAt)}</span>{runDetail.usage && (runDetail.usage.calls > 0 || runDetail.usage.tokens > 0) && <span className="sa-run-meta">共享用量 {runDetail.usage.calls} 次 · {runDetail.usage.tokens.toLocaleString()} tokens{runDetail.usage.cost > 0 ? ` · $${runDetail.usage.cost.toFixed(4)}` : ''}</span>}</header>

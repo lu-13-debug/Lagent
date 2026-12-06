@@ -406,6 +406,16 @@ export interface WorkEvalSummary {
   passRate: number; verified: number; avgDurationMs: number; totalTokens: number; totalCost: number;
 }
 export interface WorkEval { id: string; name: string; at: string; ticketIds: string[]; summary: WorkEvalSummary; tickets: WorkEvalTicket[] }
+/** 黄金集 / 真实模型评测报告：运行页只读展示落盘结果。 */
+export interface WorkEvalReportMeta {
+  id: string; name: string; mode: string; executorId: string; model: string; at: string;
+  summary: { total: number; passed: number; failed: number; passRate: number; totalTokens: number; totalCostUsd: number };
+  failed: string[];
+}
+export interface WorkEvalReport extends Omit<WorkEvalReportMeta, 'summary' | 'failed'> {
+  schema: string;
+  records: { taskId?: string; name?: string; category?: string; passed?: boolean; durationMs?: number; error?: string | null }[];
+}
 /** 隔离执行的独立工作树：改动提交到 lagent/xxxxxxxx 分支，等人工合并。 */
 /** 工作区：一次隔离执行所在的 git worktree。 */
 export interface WorkWorktree {

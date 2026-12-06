@@ -17,6 +17,7 @@ import { createWorktreeService } from './worktrees.js';
 import { createReviewService } from './reviews.js';
 import { createWorkflowService } from './workflows.js';
 import { createEvalService } from './evals.js';
+import { createEvalReports } from '../eval/reports.js';
 import { createToolRegistry } from './tool-registry.js';
 import { attachWorkEventSocket } from './event-socket.js';
 import {
@@ -307,6 +308,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     listExecutors: () => { try { return executor.list().map(item => item.id); } catch { return []; } }
   });
   const evals = createEvalService(store);
+  const evalReports = createEvalReports({ dataDir: typeof store.dbPath === 'string' ? path.dirname(store.dbPath) : path.join(process.cwd(), 'data') });
   // P0.3：只读 thread 投影，默认 1 秒缓存。默认开启；LAGENT_THREAD_API=0 时路由不存在。
   const threadApiOn=(process.env.LAGENT_THREAD_API||'').trim()!=='0';
   const threads=threadApiOn?createThreadProjection({
@@ -806,6 +808,12 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
       res.status(201).json({eval:evals.evaluate({ticketIds:body.ticketIds,name:body.name,limit:body.limit||20})});
     }
     catch(error){res.status(error?.status||500).json({error:error?.message||'评测失败'});}
+  });
+  // 黄金集 / 真实模型评测报告：只读落盘文件，供运行页展示。
+  app.get('/api/work/eval-reports',(req,res)=>res.json({reports:evalReports.list({limit:Number(req.query?.limit)||20})}));
+  app.get('/api/work/eval-reports/:id',(req,res)=>{
+    try{res.json({report:evalReports.get(req.params.id)});}
+    catch(error){res.status(error?.status||500).json({error:error?.message||'读取评测报告失败'});}
   });
   app.get('/api/work/reports',(req,res)=>res.json(engine.listReports(req.query||{})));
   app.get('/api/work/reports/:id',(req,res)=>res.json(engine.getReport(req.params.id)));

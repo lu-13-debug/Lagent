@@ -1,6 +1,6 @@
 {
   "name": "lagent",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "type": "module",
   "main": "desktop/main.cjs",
@@ -22,13 +22,20 @@
     "gate:arch": "node scripts/check-architecture.mjs && node scripts/check-ratchets.mjs",
     "check:changed": "tsc --noEmit && npm run gate:arch && npm test",
     "p0:acceptance": "node scripts/p0-acceptance.mjs",
+    "eval": "node scripts/eval.mjs",
+    "eval:golden": "node scripts/eval.mjs --suite golden",
+    "eval:smoke": "node scripts/eval.mjs --suite smoke",
+    "eval:ab": "node scripts/eval-ab.mjs",
+    "eval:live": "node scripts/eval-live.mjs",
+    "eval:live:dry": "node scripts/eval-live.mjs --dry-run",
     "bench:dataset": "node scripts/bench-dataset.mjs",
     "desktop:dev": "npm run build && electron .",
     "desktop:pack": "npm run build && electron-builder --dir --win --x64 --publish never",
     "desktop:build": "npm run build && electron-builder --win nsis --x64 --publish never",
     "test:e2e": "playwright test",
     "mobile:build": "node scripts/build-mobile.mjs",
-    "market:publish": "node scripts/market-publish.mjs"
+    "market:publish": "node scripts/market-publish.mjs",
+    "eval:miniswe": "node scripts/eval-miniswe.mjs"
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.0",

@@ -9654,3 +9654,36 @@ body.sa-sidebar-resizing * {
     justify-content: center;
   }
 }
+
+/* 运行页：评测报告（黄金集 / 真实模型 A/B），只读展示，不与实时任务状态混排。 */
+.sa-eval-reports { margin-bottom: var(--sa-gutter); }
+.sa-eval-report-list { display: flex; flex-direction: column; gap: 6px; }
+.sa-eval-report { border: 1px solid var(--sa-line); border-radius: var(--sa-r-md); background: var(--sa-1); }
+.sa-eval-report.has-failure { border-color: var(--sa-danger); }
+.sa-eval-report-head {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) auto auto auto;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 11px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sa-eval-report-head:hover { background: var(--sa-2); }
+.sa-eval-report-mode { font-weight: 600; font-size: var(--sa-fs-sm); }
+.sa-eval-report-rate { font-family: var(--sa-font-mono); font-size: var(--sa-fs-lg); }
+.sa-eval-report-meta, .sa-eval-report-time { color: var(--sa-5); font-size: var(--sa-fs-xs); white-space: nowrap; }
+.sa-eval-report-failed { margin: 0; padding: 0 11px 9px; color: var(--sa-danger); font-size: var(--sa-fs-xs); }
+.sa-eval-report-detail { border-top: 1px solid var(--sa-line); padding: 6px 11px 9px; }
+.sa-eval-report-detail p { display: grid; grid-template-columns: 42px minmax(120px, 1fr) auto; gap: 8px; margin: 3px 0; font-size: var(--sa-fs-xs); }
+.sa-eval-report-detail p > span:first-child { font-family: var(--sa-font-mono); color: var(--sa-5); }
+.sa-eval-report-detail p.is-failed > span:first-child { color: var(--sa-danger); }
+.sa-eval-report-detail p > span:last-child { color: var(--sa-5); text-align: right; }
+@media (max-width: 720px) {
+  .sa-eval-report-head { grid-template-columns: minmax(0, 1fr) auto; }
+  .sa-eval-report-meta, .sa-eval-report-time { grid-column: 1 / -1; white-space: normal; }
+}

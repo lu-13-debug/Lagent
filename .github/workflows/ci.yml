@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: 类型检查 / 架构门禁 / 单测 / 黄金集
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 类型检查 + 架构门禁 + 单元测试
+        run: npm run check:changed
+
+      # 确定性黄金集不依赖模型或网络；失败会让 CI 变红，防止评测能力悄悄退化。
+      - name: 黄金集评测（30 条确定性任务）
+        run: npm run eval:golden

@@ -334,7 +334,11 @@ test('provider authentication errors during discovery do not log the user out', 
 });
 
 test('cloud API and static responses provide the same restrictive browser security headers', async t => {
-  const s = await setup(t, { publicUrl: undefined });
+  // 不依赖仓库里是否有 dist：测试自带一个最小静态页，验证 `/` 与 `/api/runtime` 走同一套头。
+  const distDir = await mkdtemp(path.join(tmpdir(), 'lagent-cloud-dist-'));
+  await writeFile(path.join(distDir, 'index.html'), '<!doctype html><meta charset="utf-8"><title>Lagent</title>');
+  t.after(() => rm(distDir, { recursive: true, force: true }));
+  const s = await setup(t, { publicUrl: undefined, distDir });
   for (const route of ['/', '/api/runtime']) {
     const response = await fetch(s.base + route);
     assert.equal(response.headers.get('content-security-policy'), "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
