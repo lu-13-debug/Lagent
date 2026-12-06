@@ -1,22 +1,18 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { Entry } from './PublicShare';
-import { MobileApp } from './mobile/MobileApp';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
-// 字体随应用一起打包，Electron 离线与内网部署都不依赖 CDN。
-import '@fontsource/ibm-plex-sans/400.css';
-import '@fontsource/ibm-plex-sans/500.css';
-import '@fontsource/ibm-plex-sans/600.css';
-import '@fontsource/ibm-plex-mono/400.css';
-import '@fontsource/ibm-plex-mono/500.css';
-import './appearance.css';
-import './styles.css';
-import './readability.css';
-import './accounts.css';
-import './appearance-overrides.css';
-import './concise-theme.css';
-import './async-region.css';
 
 const mobilePath = /^\/m\/?$/.test(window.location.pathname);
+// 两个分支分开写：三元表达式会让 Vite 把桌面分块也放进预加载表。
+let entry: Promise<{ default: React.ComponentType }>;
+if (mobilePath) entry = import('./mobile/mobile-entry');
+else entry = import('./desktop-entry');
+const root = ReactDOM.createRoot(document.getElementById('root')!);
 
-ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><AppErrorBoundary>{mobilePath ? <MobileApp /> : <Entry />}</AppErrorBoundary></React.StrictMode>);
+void entry.then(module => {
+  const Page = module.default;
+  root.render(<React.StrictMode><AppErrorBoundary><Page /></AppErrorBoundary></React.StrictMode>);
+}).catch(cause => {
+  // 动态分块加载失败时给出可重试的提示，而不是空白页。
+  root.render(<main className="mob-pair"><p className="mob-error" role="alert">界面加载失败：{(cause as Error).message}</p><button type="button" className="mob-primary" onClick={() => window.location.reload()}>重新载入</button></main>);
+});

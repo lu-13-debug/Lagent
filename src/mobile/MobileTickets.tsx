@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, ArrowLeft, ChevronRight, Download, FileText, RefreshCw, X } from 'lucide-react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { mobileRequest } from './mobile-api';
 import { FILE_KIND_LABELS, fileSize, statusNames, time } from './display';
+import { MobileMarkdown } from './MobileMarkdown';
 import type { MobileAgent, MobileDetail, MobileFile, MobileFileLink, MobileFilePreview, MobileFileTable, MobileTicket } from './types';
 
 export function TicketDetail({ detail, ticket, token, busy, agents, allowed, onBack, onOpen, onAct, onHandoff }: {
@@ -188,7 +187,7 @@ function PdfPages({ url }: { url: string }) {
 function FilePreviewBody({ preview, url }: { preview: MobileFilePreview; url: string }) {
   switch (preview.kind) {
     case 'markdown':
-      return <div className="mob-preview-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noreferrer" /> }}>{preview.text || ''}</ReactMarkdown>{preview.truncated && <p className="mob-preview-note">文件较大，仅显示前 2MB。</p>}</div>;
+      return <div className="mob-preview-markdown"><MobileMarkdown text={preview.text || ''} externalLinks />{preview.truncated && <p className="mob-preview-note">文件较大，仅显示前 2MB。</p>}</div>;
     case 'text':
     case 'code':
       return <pre className="mob-preview-text">{preview.text || ''}{preview.truncated ? '\n\n…（文件较大，仅显示前 2MB）' : ''}</pre>;

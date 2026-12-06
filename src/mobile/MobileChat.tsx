@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Menu, MoreHorizontal, Paperclip, Plus, RefreshCw, Send, Terminal, X } from 'lucide-react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { mobileApi, MobileApiError } from './mobile-api';
 import { MobileCommand } from './MobileCommand';
 import { AttachmentSheet, MobileAttachmentStrip, attachmentsMatchProject, useMobileAttachments } from './AttachmentSheet';
 import { useUiFlag } from '../ui-flags';
 import { MobileThinking } from './MobileThinking';
+import { MobileMarkdown } from './MobileMarkdown';
 import {
   assistantReport, collaboratorEfforts, conversationTitle, conversationWorkspace, groupConversations, lagentEfforts,
   mergeActivity, removeEffort, sanitizeEfforts, sanitizeSettings, setEffort, thinkingGroups, ticketIdsOfTurn,
@@ -17,7 +16,6 @@ import type {
   MobileAgent, MobileBootstrap, MobileChatSettings, MobileConversation, MobileEfforts, MobileEvent,
   MobileModelProfile, MobileProject, MobileReport, MobileThinkingStep, MobileTicketState, MobileTurn
 } from './types';
-import './mobile-chat.css';
 
 const SETTINGS_KEY = (id: string) => `lagent:mobile:chatmodel:v1:${id}`;
 const LAST_KEY = 'lagent:mobile:chatmodel:last:v1';
@@ -437,7 +435,7 @@ export function MobileChat({ token, bootstrap, event, refreshKey, onOpenTicket, 
             busy={Boolean(acting)} onDecide={decidePermission}
           />
           {body && <div className="mob-msg assistant">
-            <div className="mob-md"><ReactMarkdown remarkPlugins={[remarkGfm]}>{body}</ReactMarkdown></div>
+            <div className="mob-md"><MobileMarkdown text={body} /></div>
             <div className="mob-msg-actions">
               <button type="button" className="mob-tiny" onClick={() => { void navigator.clipboard?.writeText(body); onToast('已复制'); }}>复制</button>
               {truncated && <button type="button" className="mob-tiny" onClick={() => void loadFullText(report!)}>展开全文</button>}

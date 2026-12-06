@@ -8,7 +8,6 @@ import { MobilePushSettings } from './MobilePushSettings';
 import { TicketDetail } from './MobileTickets';
 import { statusNames, time } from './display';
 import type { MobileBootstrap, MobileDevice, MobileDetail, MobileEvent, MobileNotification, MobileTicket } from './types';
-import './mobile.css';
 
 const DEVICE_KEY = 'lagent:mobile:device:v1';
 const BOOT_APPEARANCE_KEY = 'lagent:appearance:boot:v1';
