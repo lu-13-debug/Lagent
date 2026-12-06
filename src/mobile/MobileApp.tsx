@@ -379,9 +379,9 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
   };
 
   const chat = <MobileChat
-    token={device.deviceToken} bootstrap={bootstrap} event={lastEvent} refreshKey={refreshKey}
+    token={device.deviceToken} bootstrap={bootstrap} event={lastEvent} refreshKey={refreshKey} legacy={legacy}
     initialConversationId={conversationId} onConversationChange={setConversationId}
-    onOpenTicket={setDetailId} onToast={setNotice} onUnauthorized={onSignOut} onReload={reload}
+    onOpenTicket={setDetailId} onAttentionAct={(ticketId, action) => act(ticketId, action)} onToast={setNotice} onUnauthorized={onSignOut} onReload={reload}
   />;
 
   const legacyContent = tab === 'chat' ? chat

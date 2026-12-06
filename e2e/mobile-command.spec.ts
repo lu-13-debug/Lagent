@@ -42,8 +42,8 @@ test('手机配对后默认可对话，并能从抽屉执行工具指令、查�
   await page.getByLabel('六位配对码').fill('123456');
   await page.getByRole('button', { name: '连接', exact: true }).click();
 
-  // 默认进入「工作台」：没有会话时显示空状态。
-  await expect(page.getByRole('heading', { name: '今天想让我做什么？' })).toBeVisible();
+  // 默认进入「工作台」：没有会话时显示落地页。
+  await expect(page.getByRole('heading', { name: '今天要做什么？' })).toBeVisible();
   await page.screenshot({ path: info.outputPath('mobile-chat.png'), fullPage: true });
 
   // 收件箱、任务、设置仍由 ?mobile=0 的旧界面承载，先验证回退入口。

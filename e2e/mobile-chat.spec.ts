@@ -65,8 +65,7 @@ test('历史会话展示思考、报告全文与权限确认', async ({ page }) 
   });
 
   await pair(page);
-  await page.getByRole('button', { name: '会话列表' }).click();
-  await page.locator('.mob-drawer-open').filter({ hasText: '修复 CI' }).click();
+  await page.locator('.mob-conv-row').filter({ hasText: '修复 CI' }).click();
 
   await expect(page.getByText('先看测试失败项')).toBeVisible();
   await expect(page.getByText('完整结论', { exact: true })).toBeVisible();
@@ -118,7 +117,7 @@ test('新会话选择项目、多 Agent 强度并发出请求', async ({ page })
   await page.route('**/api/mobile/tickets/t2', route => route.fulfill({ json: { ticket: { id: 't2', title: '检查 CI', status: 'working' }, assignments: [], activity: [], reports: [] } }));
 
   await pair(page);
-  await expect(page.getByRole('heading', { name: '今天想让我做什么？' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '今天要做什么？' })).toBeVisible();
 
   await page.getByRole('button', { name: '工作文件夹' }).click();
   await page.getByRole('button', { name: /Lagent 仓库/ }).click();
@@ -131,7 +130,7 @@ test('新会话选择项目、多 Agent 强度并发出请求', async ({ page })
   await page.getByLabel('Claude Code 思考强度').selectOption('low');
   await page.getByRole('dialog', { name: '协作 Agent' }).locator('.mob-sheet-head .mob-icon').click();
 
-  await page.locator('.mob-chat-title').click();
+  await page.locator('.mob-mode-tabs').getByRole('button', { name: '默认模型', exact: true }).click();
   await page.getByRole('button', { name: /分析模型/ }).click();
   await page.getByRole('button', { name: '高', exact: true }).click();
   await page.getByRole('dialog', { name: 'Lagent 模型' }).locator('.mob-sheet-head .mob-icon').click();

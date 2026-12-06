@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Menu, MoreHorizontal, Paperclip, Plus, RefreshCw, Send, Terminal, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronRight, Menu, MoreHorizontal, Paperclip, Plus, RefreshCw, Send, Terminal, X } from 'lucide-react';
 import { mobileApi, MobileApiError } from './mobile-api';
 import { MobileCommand } from './MobileCommand';
 import { AttachmentSheet, MobileAttachmentStrip, attachmentsMatchProject, useMobileAttachments } from './AttachmentSheet';
@@ -40,14 +40,16 @@ function mergeTurns(existing: MobileTurn[], incoming: MobileTurn[]): MobileTurn[
 
 type StoredModel = { profileId?: string; effort?: string; efforts?: MobileEfforts };
 
-export function MobileChat({ token, bootstrap, event, refreshKey, initialConversationId, onConversationChange, onOpenTicket, onToast, onUnauthorized, onReload }: {
+export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false, initialConversationId, onConversationChange, onOpenTicket, onAttentionAct, onToast, onUnauthorized, onReload }: {
   token: string;
   bootstrap: MobileBootstrap | null;
   event: MobileEvent | null;
   refreshKey: number;
+  legacy?: boolean;
   initialConversationId?: string;
   onConversationChange?: (id: string) => void;
   onOpenTicket: (id: string) => void;
+  onAttentionAct: (ticketId: string, action: string) => Promise<void>;
   onToast: (message: string) => void;
   onUnauthorized: () => void;
   onReload: () => void;
@@ -79,6 +81,9 @@ export function MobileChat({ token, bootstrap, event, refreshKey, initialConvers
   const clientRequestId = useRef('');
   const lastLoaded = useRef('');
   const loadedTickets = useRef(new Set<string>());
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  // 没有会话时显示 2.0 工作台落地页；?mobile=0 仍保留 1.x 的空对话页。
+  const landing = !legacy && !activeId && !conversation && !loading;
 
   // 附件按当前会话/工作文件夹分桶；切换会话或项目时清空，避免把 A 项目的文件发到 B 项目。
   const attachmentsEnabled = useUiFlag('attachments');
@@ -412,19 +417,31 @@ export function MobileChat({ token, bootstrap, event, refreshKey, initialConvers
   const activeProfile = settings?.profileId ? models.find(item => item.id === settings.profileId) : null;
   const modelLabel = activeProfile?.name || '默认模型';
   const canSend = Boolean(draft.trim() && draft.trim().length <= MAX_LENGTH && !busy && (mode === 'auto' || collaborators.length > 0));
+  const applyTemplate = (prompt: string) => {
+    setDraft(prompt);
+    setError('');
+    window.requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.setSelectionRange(prompt.length, prompt.length);
+    });
+  };
 
   return <div className="mob-chat">
-    <header className="mob-chat-head">
+    {!landing && <header className="mob-chat-head">
       <button type="button" className="mob-icon" aria-label="会话列表" onClick={() => setDrawer(true)}><Menu size={18} /></button>
       <button type="button" className="mob-chat-title" onClick={() => setSheet('model')}>
         <strong>{conversation ? conversationTitle(conversation) : '新对话'}</strong>
         <span className="mob-chip">{modelLabel}{settings?.effort && settings.effort !== 'default' ? ` · ${effortLabel(settings.effort)}` : ''}</span>
       </button>
       <button type="button" className="mob-icon" aria-label="会话操作" onClick={() => setDrawer(true)}><MoreHorizontal size={18} /></button>
-    </header>
+    </header>}
     {modelNotice && <p className="mob-banner">{modelNotice}</p>}
     {bootstrap?.lagent && !bootstrap.lagent.ready && <p className="mob-banner">Lagent 尚未配置模型，请到电脑端设置</p>}
     <main className="mob-chat-body">
+      {landing ? <HomeLanding
+        bootstrap={bootstrap} onOpenTicket={onOpenTicket} onAct={onAttentionAct}
+        onOpenConversation={id => { setActiveId(id); setMenuId(''); }} onTemplate={applyTemplate}
+      /> : <>
       {conversation?.hasMore && <button type="button" className="mob-load-more" disabled={loadingMore} onClick={() => void loadConversation(activeId, { append: true })}>{loadingMore ? '正在加载…' : '加载更早'}</button>}
       {!conversation && !loading && <div className="mob-chat-empty"><h1>今天想让我做什么？</h1><p>选择工作文件夹，或直接开始；需要时再切换多 Agent。</p></div>}
       {loading && !conversation && <p className="mob-loading"><RefreshCw size={16} className="mob-spin" />正在载入会话…</p>}
@@ -452,12 +469,14 @@ export function MobileChat({ token, bootstrap, event, refreshKey, initialConvers
         </article>;
       })}
       {error && <p className="mob-error" role="alert">{error}</p>}
+      </>}
     </main>
     <div className="mob-composer-bar">
       <div className="mob-mode-tabs" role="group" aria-label="Agent 模式">
         <button type="button" className={mode === 'auto' ? 'active' : ''} onClick={() => setMode('auto')}>单 Agent</button>
         <button type="button" className={mode === 'multi' ? 'active' : ''} onClick={() => setMode('multi')}>多 Agent</button>
         {mode === 'multi' && <button type="button" className={collaborators.length ? 'active' : ''} onClick={() => setSheet('agents')}>协作 Agent ({collaborators.length})</button>}
+        {!conversation && !legacy && <button type="button" className={settings?.profileId || settings?.effort ? 'active' : ''} onClick={() => setSheet('model')}>{modelLabel}</button>}
         {!conversation && <button type="button" className={projectId ? 'active' : ''} onClick={() => setSheet('project')}>{projectId ? projectName(projectId) : '工作文件夹'}</button>}
         {conversation && <span className="mob-chip" title="会话工作区">{workspaceLabel(conversation.projectId)}</span>}
       </div>
@@ -465,6 +484,7 @@ export function MobileChat({ token, bootstrap, event, refreshKey, initialConvers
       <div className="mob-composer-input">
         {attachmentsEnabled && <button type="button" className="mob-attach-button" aria-label="添加附件" title="拍照、相册或文件" onClick={() => setAttachOpen(true)}><Paperclip size={18} /></button>}
         <textarea
+          ref={inputRef}
           value={draft} rows={1} aria-label="消息"
           onChange={input => setDraft(input.target.value)}
           placeholder={mode === 'multi' ? '描述任务，协作 Agent 会按分工执行…' : '输入消息…'}
@@ -540,6 +560,81 @@ export function MobileChat({ token, bootstrap, event, refreshKey, initialConvers
         </div>
       </div>
     </div>}
+  </div>;
+}
+
+const HOME_TEMPLATES = [
+  { label: '修 Bug', prompt: '帮我定位并修复一个 Bug' },
+  { label: '写测试', prompt: '为这段代码补充测试' },
+  { label: '做 PPT', prompt: '帮我做一份 PPT' },
+  { label: '调研', prompt: '帮我调研一个主题' },
+  { label: '代码评审', prompt: '帮我评审这段代码' }
+];
+
+function HomeLanding({ bootstrap, onOpenTicket, onAct, onOpenConversation, onTemplate }: {
+  bootstrap: MobileBootstrap | null;
+  onOpenTicket: (id: string) => void;
+  onAct: (ticketId: string, action: string) => Promise<void>;
+  onOpenConversation: (id: string) => void;
+  onTemplate: (prompt: string) => void;
+}) {
+  const [pending, setPending] = useState('');
+  const now = new Date();
+  const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  const kicker = `${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${weekdays[now.getDay()]}`;
+  const head = <header className="mob-home-head">
+    <p className="mob-kicker">{kicker}</p>
+    <h1>今天要做什么？</h1>
+    <p className="mob-lead">发一条指令，Lagent 会分派给合适的 Agent。</p>
+  </header>;
+
+  if (!bootstrap) return <div className="mob-home">
+    {head}
+    <div className="mob-skeleton is-card" />
+    <div className="mob-skeleton is-card" />
+  </div>;
+
+  const attention = (bootstrap.attention || []).slice(0, 3);
+  const conversations = [...(bootstrap.conversations || [])]
+    .sort((left, right) => new Date(right.updatedAt || 0).getTime() - new Date(left.updatedAt || 0).getTime())
+    .slice(0, 5);
+  const handleAct = async (ticketId: string, action: string) => {
+    if (pending) return;
+    setPending(ticketId);
+    try { await onAct(ticketId, action); } finally { setPending(''); }
+  };
+
+  return <div className="mob-home">
+    {head}
+
+    <section className="mob-home-section">
+      <div className="mob-home-section-head"><h2>需要你</h2>{attention.length > 0 && <span>{attention.length} 项</span>}</div>
+      {attention.length ? <div className="mob-home-attention">{attention.map(item => {
+        const option = (item.options || []).find(candidate => candidate.action === 'approve') || (item.options || [])[0];
+        return <article className="mob-attention" key={item.ticketId}>
+          <div className="mob-attention-head"><AlertTriangle size={15} /><div><strong>{item.title || '需要确认'}</strong><p>{item.question || '请确认后继续。'}</p></div></div>
+          <div className="mob-attention-actions">
+            <button type="button" className="mob-primary" disabled={pending === item.ticketId} onClick={() => option ? void handleAct(item.ticketId, option.action || 'approve') : onOpenTicket(item.ticketId)}>{pending === item.ticketId ? '正在处理…' : '处理'}</button>
+            <button type="button" className="mob-secondary" onClick={() => onOpenTicket(item.ticketId)}>查看<ChevronRight size={14} /></button>
+          </div>
+        </article>;
+      })}</div> : <div className="mob-empty-inline"><Check size={16} /><span>没有需要你决定的事项。</span></div>}
+    </section>
+
+    <section className="mob-home-section">
+      <div className="mob-home-section-head"><h2>模板</h2></div>
+      <div className="mob-template-row">{HOME_TEMPLATES.map(template => <button type="button" key={template.label} onClick={() => onTemplate(template.prompt)}>{template.label}</button>)}</div>
+    </section>
+
+    <section className="mob-home-section">
+      <div className="mob-home-section-head"><h2>最近对话</h2><span>最近 5 条</span></div>
+      {conversations.length ? <div className="mob-conv-list">{conversations.map(item => <button type="button" key={item.id} className="mob-conv-row" onClick={() => onOpenConversation(item.id)}>
+        <span className={`mob-dot mob-dot-${item.status}`} aria-hidden="true" />
+        <strong>{conversationTitle(item)}</strong>
+        <time>{time(item.updatedAt)}</time>
+        <ChevronRight size={15} />
+      </button>)}</div> : <p className="mob-hint">还没有会话。发出第一条消息就会创建。</p>}
+    </section>
   </div>;
 }
 
