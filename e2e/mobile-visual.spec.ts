@@ -35,7 +35,6 @@ const reportText = '## 结论\n\n已完成三处修复，main 上的测试全部
 
 async function install(page: Page) {
   await page.route('**/api/runtime', route => route.fulfill({ json: { mode: 'cloud', authRequired: true, capabilities: { superagent: true } } }));
-  await page.route('**/api/mobile/events', route => route.abort());
   await page.route('**/api/mobile/notifications**', route => route.fulfill({ json: { notifications: [], unread: 0 } }));
   await page.route('**/api/mobile/bootstrap', route => route.fulfill({
     json: {
@@ -91,8 +90,10 @@ async function install(page: Page) {
 }
 
 async function shoot(page: Page, width: number, theme: string, screen: string, path: string, ready: () => Promise<void>) {
-  await page.goto(path);
+  await page.goto(path, { waitUntil: 'domcontentloaded' });
   await ready();
+  await expect(page.locator('.mob-online')).toHaveText('在线');
+  await expect(page.getByText('已重新连接')).toHaveCount(0);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, `${screen} @ ${width} ${theme} 不应横向溢出`).toBeLessThanOrEqual(1);
   // 默认只写入测试产物；MOBILE_SHOTS=1 时才更新仓库里的验收截图。

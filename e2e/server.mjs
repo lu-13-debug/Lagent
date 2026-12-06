@@ -18,7 +18,10 @@ const cloud=createCloudApp({dataDir:dir,credentialMasterKey:Buffer.alloc(32,4).t
  const fact=payload.facts.find(f=>f.id==='metric:dau') || payload.facts[0];
  return Response.json({choices:[{message:{content:JSON.stringify({summary:'仅根据聚合事实分析。',findings:[{title:'活跃事实',detail:fact.text,severity:'neutral',evidence:fact.text,kind:'fact',evidenceRefs:[fact.id]}],recommendations:['结合完整覆盖范围核对数据。']})}}]});
 }});
-const app=express();app.get('/__e2e/stats',(_req,res)=>res.json({calls,stageCalls}));app.use(cloud);
+const app=express();app.get('/__e2e/stats',(_req,res)=>res.json({calls,stageCalls}));
+// 视觉用例需要稳定的在线态：发完响应头后保持连接，不推业务事件。
+app.get('/api/mobile/events',(req,res)=>{res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'});res.write(': connected\n\n');const timer=setInterval(()=>res.write(': ping\n\n'),30000);req.on('close',()=>clearInterval(timer));});
+app.use(cloud);
 const server=app.listen(3199,'127.0.0.1',()=>console.log('e2e ready'));
 let stopped=false;async function stop(){if(stopped)return;stopped=true;server.closeAllConnections();await new Promise(r=>server.close(r));cloud.locals.close();await rm(dir,{recursive:true,force:true});process.exit(0);}
 process.on('SIGTERM',stop);process.on('SIGINT',stop);

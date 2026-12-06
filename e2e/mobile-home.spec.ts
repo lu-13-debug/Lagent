@@ -56,6 +56,10 @@ async function open(page: Page, path: string) {
     actions.push({ url: route.request().url(), body: route.request().postDataJSON() });
     return route.fulfill({ json: { ticket: tickets[0] } });
   });
+  await page.route('**/api/mobile/push/config', route => route.fulfill({ json: { enabled: false, publicKey: '', subscriptions: 0 } }));
+  await page.route('**/api/mobile/capabilities', route => route.fulfill({
+    json: { tools: [], summary: { total: 0, enabled: 0 }, market: { listings: [], remote: { configured: false, url: '' } } }
+  }));
   await page.route('**/api/mobile/devices/**', route => {
     revokes.push(route.request().method());
     return route.fulfill({ json: { ok: true } });
@@ -85,7 +89,15 @@ test('最近对话打开会话并把 conversation 写进深链', async ({ page }
   await open(page, '/m');
   await page.locator('.mob-conv-row').filter({ hasText: '修复 CI' }).click();
   await expect(page.locator('.mob-msg.user').filter({ hasText: '修复 CI' })).toBeVisible();
+  await expect(page.locator('.mob-topbar-page')).toHaveText('对话');
   await expect.poll(() => new URL(page.url()).searchParams.get('conversation')).toBe('c1');
+});
+
+test('我的把后台通知压成开关说明与条件提示', async ({ page }) => {
+  await open(page, '/m?tab=me');
+  await expect(page.getByText('任务需要你时即使浏览器在后台也会提醒，只包含标题与摘要。')).toBeVisible();
+  await expect(page.getByText('服务端已关闭后台通知（LAGENT_WEB_PUSH=0）。')).toBeVisible();
+  await expect(page.locator('.mob-avatar svg')).toBeVisible();
 });
 
 test('退出登录只清本机凭证，不撤销设备', async ({ page }) => {

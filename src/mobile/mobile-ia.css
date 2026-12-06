@@ -122,12 +122,13 @@ html[data-theme="dark"] .mob-ia {
 .mob-ia .mob-topbar-page {
   padding-left: 8px; margin-left: 2px; border-left: 1px solid var(--sa-line-strong);
   color: var(--sa-muted); font-size: 12.5px; font-weight: 500; line-height: 1;
+  max-width: 44vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+.mob-ia .mob-brand { min-width: 0; }
 .mob-ia .mob-avatar {
   width: 44px; height: 44px; min-width: 44px; border-radius: 50%;
   display: grid; place-items: center; background: var(--sa-surface-2);
   border: 1px solid var(--sa-line); color: var(--sa-ink);
-  font-size: 13px; font-weight: 600; line-height: 1;
 }
 
 /* 底栏：56 + 安全区，active 用 accent 图标 + ink 文字 + 2px 顶部短横。 */

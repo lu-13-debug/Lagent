@@ -288,9 +288,12 @@ function MobileHome({ device, onSignOut, onExpired }: { device: MobileDevice; on
   }, [reload]);
   const online = useServerEvents(device.deviceToken, onEvent, unauthorized);
   const previousOnline = useRef<boolean | null>(null);
+  const wasOnline = useRef(false);
   useEffect(() => {
-    if (previousOnline.current === false && online) setNotice('已重新连接');
+    // 首次连上不提示；只有真的断过再连上才算重连。
+    if (wasOnline.current && previousOnline.current === false && online) setNotice('已重新连接');
     previousOnline.current = online;
+    if (online) wasOnline.current = true;
   }, [online]);
 
   useEffect(() => () => { if (reloadTimer.current !== null) window.clearTimeout(reloadTimer.current); }, []);
@@ -418,7 +421,8 @@ function MobileHome({ device, onSignOut, onExpired }: { device: MobileDevice; on
   };
   const v2 = !legacy;
   const v2Tab = v2 && isMobileTab(tab) ? tab : null;
-  const pageTitle = v2Tab ? TAB_TITLES[v2Tab] : 'Lagent';
+  // 会话里顶栏标「对话」；会话名由聊天头显示，避免同名两行。
+  const pageTitle = v2Tab ? (v2Tab === 'home' && conversationId ? '对话' : TAB_TITLES[v2Tab]) : 'Lagent';
   const needsCount = attention.length || unread;
 
   const openTab = (next: MobileTab) => {
@@ -452,7 +456,7 @@ function MobileHome({ device, onSignOut, onExpired }: { device: MobileDevice; on
         <span className={`mob-online ${online ? 'is-online' : ''}`} role="status"><span className="online-dot" />{online ? '在线' : '重连中'}</span>
         {!v2 && <button type="button" className="mob-icon" onClick={toggle} aria-label={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>}
         {!v2 && <button type="button" className="mob-icon" onClick={() => { setTab('settings'); setDetailId(''); }} aria-label="设置"><Settings2 size={17} /></button>}
-        {v2 && <button type="button" className="mob-avatar" aria-label="我的" onClick={() => openTab('me')}>{(device.name || '我').slice(0, 1)}</button>}
+        {v2 && <button type="button" className="mob-avatar" aria-label="我的" onClick={() => openTab('me')}><UserRound size={17} /></button>}
       </div>
     </header>
 
