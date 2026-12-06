@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Check, ChevronRight, Menu, MoreHorizontal, Paperclip, Plus, RefreshCw, Send, Terminal, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ChevronRight, History, Menu, MoreHorizontal, Paperclip, Plus, RefreshCw, Send, Terminal, X } from 'lucide-react';
 import { mobileApi, MobileApiError } from './mobile-api';
 import { MobileCommand } from './MobileCommand';
 import { AttachmentSheet, MobileAttachmentStrip, attachmentsMatchProject, useMobileAttachments } from './AttachmentSheet';
@@ -61,6 +61,8 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
   const [ticketStates, setTicketStates] = useState<Record<string, MobileTicketState>>({});
   const [liveSteps, setLiveSteps] = useState<Record<string, MobileThinkingStep[]>>({});
   const [drawer, setDrawer] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [chatMenu, setChatMenu] = useState(false);
   const [sheet, setSheet] = useState<'' | 'model' | 'agents' | 'project'>('');
   const [menuId, setMenuId] = useState('');
   const [tools, setTools] = useState(false);
@@ -86,6 +88,26 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // 没有会话时显示 2.0 工作台落地页；?mobile=0 仍保留 1.x 的空对话页。
   const landing = !legacy && !activeId && !conversation && !loading;
+
+  // 键盘弹起时把壳收缩到 visualViewport 高度，并让底栏让位。
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const root = document.documentElement;
+    const update = () => {
+      root.style.setProperty('--mob-vv-height', `${Math.round(viewport.height)}px`);
+      root.classList.toggle('mob-keyboard-open', viewport.height < window.innerHeight - 120);
+    };
+    update();
+    viewport.addEventListener('resize', update);
+    viewport.addEventListener('scroll', update);
+    return () => {
+      viewport.removeEventListener('resize', update);
+      viewport.removeEventListener('scroll', update);
+      root.classList.remove('mob-keyboard-open');
+      root.style.removeProperty('--mob-vv-height');
+    };
+  }, []);
 
   // 附件按当前会话/工作文件夹分桶；切换会话或项目时清空，避免把 A 项目的文件发到 B 项目。
   const attachmentsEnabled = useUiFlag('attachments');
@@ -440,21 +462,58 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
     });
   };
 
+  // 2.0 的历史是一整页，不再用侧边抽屉。
+  if (historyOpen) {
+    const groups = groupConversations(bootstrap?.conversations || []);
+    return <div className="mob-chat mob-history">
+      <header className="mob-chat-head">
+        <button type="button" className="mob-icon" aria-label="关闭会话历史" onClick={() => { setHistoryOpen(false); setMenuId(''); }}><ArrowLeft size={18} /></button>
+        <div className="mob-history-title"><strong>会话</strong><span className="mob-chip">{bootstrap?.conversations?.length || 0} 个</span></div>
+      </header>
+      <main className="mob-chat-body mob-history-body">
+        <button type="button" className="mob-history-new" onClick={() => { newConversation(); setHistoryOpen(false); }}><Plus size={15} />新对话</button>
+        {groups.length ? groups.map(group => <section className="mob-history-group" key={group.label}>
+          <p className="mob-history-group-label">{group.label}</p>
+          {group.items.map(item => <div className="mob-history-row" key={item.id}>
+            <button type="button" className="mob-history-open" onClick={() => { setActiveId(item.id); setHistoryOpen(false); setMenuId(''); }}>
+              <span className={`mob-dot mob-dot-${item.status}`} aria-hidden="true" />
+              <span className="mob-history-main"><strong>{conversationTitle(item)}</strong></span>
+              <time>{time(item.updatedAt)}</time>
+            </button>
+            <button type="button" className="mob-icon" aria-label={`操作 ${conversationTitle(item)}`} onClick={() => setMenuId(menuId === item.id ? '' : item.id)}><MoreHorizontal size={16} /></button>
+            {menuId === item.id && <div className="mob-history-menu">
+              <button type="button" className="mob-tiny" onClick={() => void renameConversation(item.id, conversationTitle(item))}>重命名</button>
+              <button type="button" className="mob-tiny ghost" onClick={() => void deleteConversation(item.id)}>删除</button>
+            </div>}
+          </div>)}
+        </section>) : <p className="mob-hint">还没有会话。发出第一条消息就会创建。</p>}
+      </main>
+    </div>;
+  }
+
   return <div className="mob-chat">
-    {!landing && <header className="mob-chat-head">
+    {!landing && (legacy ? <header className="mob-chat-head">
       <button type="button" className="mob-icon" aria-label="会话列表" onClick={() => setDrawer(true)}><Menu size={18} /></button>
       <button type="button" className="mob-chat-title" onClick={() => setSheet('model')}>
         <strong>{conversation ? conversationTitle(conversation) : '新对话'}</strong>
         <span className="mob-chip">{modelLabel}{settings?.effort && settings.effort !== 'default' ? ` · ${effortLabel(settings.effort)}` : ''}</span>
       </button>
       <button type="button" className="mob-icon" aria-label="会话操作" onClick={() => setDrawer(true)}><MoreHorizontal size={18} /></button>
-    </header>}
+    </header> : <header className="mob-chat-head">
+      <button type="button" className="mob-icon" aria-label="返回工作台" onClick={newConversation}><ArrowLeft size={18} /></button>
+      <button type="button" className="mob-icon" aria-label="会话历史" onClick={() => setHistoryOpen(true)}><History size={18} /></button>
+      <button type="button" className="mob-chat-title" aria-label="选择模型" onClick={() => setSheet('model')}>
+        <strong>{conversation ? conversationTitle(conversation) : '新对话'}</strong>
+        <span className="mob-chip">{modelLabel}{settings?.effort && settings.effort !== 'default' ? ` · ${effortLabel(settings.effort)}` : ''}</span>
+      </button>
+      <button type="button" className="mob-icon" aria-label="更多操作" onClick={() => setChatMenu(true)}><MoreHorizontal size={18} /></button>
+    </header>)}
     {modelNotice && <p className="mob-banner">{modelNotice}</p>}
     {bootstrap?.lagent && !bootstrap.lagent.ready && <p className="mob-banner">Lagent 尚未配置模型，请到电脑端设置</p>}
     <main className="mob-chat-body">
       {landing ? <HomeLanding
         bootstrap={bootstrap} onOpenTicket={onOpenTicket} onAct={onAttentionAct}
-        onOpenConversation={id => { setActiveId(id); setMenuId(''); }} onTemplate={applyTemplate}
+        onOpenConversation={id => { setActiveId(id); setMenuId(''); }} onOpenHistory={() => setHistoryOpen(true)} onTemplate={applyTemplate}
       /> : <>
       {conversation?.hasMore && <button type="button" className="mob-load-more" disabled={loadingMore} onClick={() => void loadConversation(activeId, { append: true })}>{loadingMore ? '正在加载…' : '加载更早'}</button>}
       {!conversation && !loading && <div className="mob-chat-empty"><h1>今天想让我做什么？</h1><p>选择工作文件夹，或直接开始；需要时再切换多 Agent。</p></div>}
@@ -501,7 +560,7 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
           ref={inputRef}
           value={draft} rows={1} aria-label="消息"
           onChange={input => setDraft(input.target.value)}
-          placeholder={mode === 'multi' ? '描述任务，协作 Agent 会按分工执行…' : '输入消息…'}
+          placeholder={mode === 'multi' ? '描述任务，按分工执行…' : '输入消息…'}
         />
         <button type="button" className="mob-send" aria-label="发送" disabled={!canSend} onClick={() => void send()}>
           {busy ? <RefreshCw size={17} className="mob-spin" /> : <Send size={17} />}
@@ -547,6 +606,18 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
       </aside>
     </div>}
 
+    {chatMenu && <Sheet title="会话" onClose={() => setChatMenu(false)}>
+      <button type="button" className="mob-sheet-option" onClick={() => { setChatMenu(false); if (conversation) void renameConversation(conversation.id, conversationTitle(conversation)); }}>
+        <span>重命名<small>{conversation ? conversationTitle(conversation) : '当前会话'}</small></span>
+      </button>
+      <button type="button" className="mob-sheet-option" onClick={() => { setChatMenu(false); if (activeId) void deleteConversation(activeId); }}>
+        <span>删除会话<small>只删记录，已派出的任务继续在电脑端执行</small></span>
+      </button>
+      <button type="button" className="mob-sheet-option" onClick={() => { setChatMenu(false); setTools(true); }}>
+        <span>工具指令<small>只执行一次具体操作</small></span>
+      </button>
+    </Sheet>}
+
     {sheet === 'model' && <ModelSheet
       profiles={models} settings={settings} defaultProfileId={defaultProfileId} onClose={() => setSheet('')}
       onProfile={chooseProfile} onEffort={chooseLagentEffort} running={conversation?.status === 'working'}
@@ -585,11 +656,12 @@ const HOME_TEMPLATES = [
   { label: '代码评审', prompt: '帮我评审这段代码' }
 ];
 
-function HomeLanding({ bootstrap, onOpenTicket, onAct, onOpenConversation, onTemplate }: {
+function HomeLanding({ bootstrap, onOpenTicket, onAct, onOpenConversation, onOpenHistory, onTemplate }: {
   bootstrap: MobileBootstrap | null;
   onOpenTicket: (id: string) => void;
   onAct: (ticketId: string, action: string) => Promise<void>;
   onOpenConversation: (id: string) => void;
+  onOpenHistory: () => void;
   onTemplate: (prompt: string) => void;
 }) {
   const [pending, setPending] = useState('');
@@ -641,7 +713,7 @@ function HomeLanding({ bootstrap, onOpenTicket, onAct, onOpenConversation, onTem
     </section>
 
     <section className="mob-home-section">
-      <div className="mob-home-section-head"><h2>最近对话</h2><span>最近 5 条</span></div>
+      <div className="mob-home-section-head"><h2>最近对话</h2><button type="button" className="mob-home-more" onClick={onOpenHistory}>全部</button></div>
       {conversations.length ? <div className="mob-conv-list">{conversations.map(item => <button type="button" key={item.id} className="mob-conv-row" onClick={() => onOpenConversation(item.id)}>
         <span className={`mob-dot mob-dot-${item.status}`} aria-hidden="true" />
         <strong>{conversationTitle(item)}</strong>

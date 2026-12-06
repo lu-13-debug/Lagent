@@ -545,6 +545,47 @@ html[data-theme="dark"] .mob-ia {
 .mob-ia .mob-preview-slides article { background: var(--sa-surface); border-color: var(--sa-line); }
 .mob-ia .mob-file-table th { background: var(--sa-surface-2); }
 
+/* 对话：助手不套气泡，思考卡与历史页。 */
+.mob-ia .mob-msg.assistant { max-width: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; }
+.mob-ia .mob-msg.user { background: var(--sa-accent-soft); color: var(--sa-ink); border-radius: 14px 14px 4px 14px; }
+.mob-ia .mob-md { font-size: 14.5px; line-height: 1.7; }
+.mob-ia .mob-md pre { border: 1px solid var(--sa-line); background: var(--sa-surface-2); border-radius: 10px; }
+.mob-ia .mob-md code { background: var(--sa-surface-2); color: var(--sa-ink); }
+.mob-ia .mob-think { border-color: var(--sa-line); border-radius: 12px; background: var(--sa-surface); }
+.mob-ia .mob-think-head { color: var(--sa-muted); font-size: 12px; min-height: 40px; }
+.mob-ia .mob-think-tabs button { background: var(--sa-surface-2); color: var(--sa-ink-2); }
+.mob-ia .mob-think-tabs button.active { background: var(--sa-accent-soft); color: var(--sa-ink); }
+.mob-ia .mob-history-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 2px; }
+.mob-ia .mob-history-title strong { font-size: 16px; font-weight: 600; color: var(--sa-ink); }
+.mob-ia .mob-history-body { padding-top: 8px; }
+.mob-ia .mob-history-new {
+  width: 100%; min-height: 50px; display: flex; align-items: center; justify-content: center; gap: 8px;
+  margin-bottom: 12px; border: 1px solid var(--sa-line); border-radius: 12px;
+  background: var(--sa-surface); color: var(--sa-ink); font-size: 13.5px;
+}
+.mob-ia .mob-history-group { margin-bottom: 16px; }
+.mob-ia .mob-history-group-label { margin: 0 0 2px; color: var(--sa-muted); font-family: var(--m-mono); font-size: 11px; letter-spacing: .04em; }
+.mob-ia .mob-history-row { position: relative; display: flex; align-items: center; border-bottom: 1px solid var(--sa-line); }
+.mob-ia .mob-history-open {
+  flex: 1; min-width: 0; min-height: 54px; display: flex; align-items: center; gap: 10px;
+  padding: 8px 0; border: 0; background: transparent; color: var(--sa-ink); text-align: left;
+}
+.mob-ia .mob-history-open .mob-dot { margin-top: 0; }
+.mob-ia .mob-history-main { flex: 1; min-width: 0; }
+.mob-ia .mob-history-main strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14.5px; font-weight: 500; }
+.mob-ia .mob-history-open time { flex: none; color: var(--sa-muted); font-size: 11.5px; }
+.mob-ia .mob-history-menu {
+  position: absolute; right: 40px; top: 44px; z-index: 6; display: flex; gap: 6px;
+  padding: 6px; border: 1px solid var(--sa-line); border-radius: 10px;
+  background: var(--sa-surface); box-shadow: var(--m-shadow-soft);
+}
+.mob-ia .mob-home-more { min-height: 0; padding: 0; color: var(--sa-muted); font-size: 12px; }
+
+/* 键盘弹起：壳收缩到 visualViewport，底栏让位。 */
+html.mob-keyboard-open .mob-shell { min-height: 0; height: var(--mob-vv-height, 100dvh); padding-bottom: 0; }
+html.mob-keyboard-open .mob-nav { display: none !important; }
+html.mob-keyboard-open .mob-composer-bar { padding-bottom: 8px; }
+
 @media (min-width: 700px) {
   .mob-ia .mob-nav { left: 50%; transform: translateX(-50%); max-width: 640px; border-radius: 14px 14px 0 0; }
 }
