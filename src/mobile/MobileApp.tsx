@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, ChevronRight, Inbox, ListChecks, MessageSquare, Moon, RefreshCw, Settings2, ShieldCheck, Sun, Unplug, X } from 'lucide-react';
+import { AlertTriangle, Bot, Check, ChevronRight, Inbox, LayoutGrid, ListChecks, MessageSquare, Moon, RefreshCw, Settings2, ShieldCheck, Sun, Unplug, UserRound, X } from 'lucide-react';
 import { mobileApi, mobileRequest, MobileApiError } from './mobile-api';
 import { checkMobileUpdate, checkShellUpdate, isAndroidShell, shellVersion } from './mobile-update';
 import { MobileChat } from './MobileChat';
@@ -7,10 +7,16 @@ import { MobileCapabilities } from './MobileCapabilities';
 import { MobilePushSettings } from './MobilePushSettings';
 import { TicketDetail } from './MobileTickets';
 import { statusNames, time } from './display';
-import type { MobileBootstrap, MobileDevice, MobileDetail, MobileEvent, MobileNotification, MobileTicket } from './types';
+import type { MobileAgent, MobileBootstrap, MobileDevice, MobileDetail, MobileEvent, MobileNotification, MobileTicket } from './types';
 
 const DEVICE_KEY = 'lagent:mobile:device:v1';
 const BOOT_APPEARANCE_KEY = 'lagent:appearance:boot:v1';
+
+type MobileTab = 'home' | 'runs' | 'agents' | 'me';
+type LegacyTab = 'chat' | 'inbox' | 'tickets' | 'settings';
+type ShellTab = MobileTab | LegacyTab;
+
+const TAB_TITLES: Record<MobileTab, string> = { home: '工作台', runs: '运行', agents: 'Agents', me: '我的' };
 
 function readDevice(): MobileDevice | null {
   try {
@@ -25,6 +31,20 @@ function readDevice(): MobileDevice | null {
 
 function saveDevice(device: MobileDevice) { try { localStorage.setItem(DEVICE_KEY, JSON.stringify(device)); } catch { /* 存储不可用时仅保留本次会话。 */ } }
 function clearDevice() { try { localStorage.removeItem(DEVICE_KEY); } catch { /* 忽略清理失败。 */ } }
+
+// 深链兼容旧入口：chat/inbox 并入工作台，tickets→运行，settings→我的。
+function initialTab(legacy: boolean, params: URLSearchParams): ShellTab {
+  const raw = params.get('tab') || '';
+  if (legacy) return raw === 'inbox' || raw === 'tickets' || raw === 'settings' ? raw : 'chat';
+  if (raw === 'runs' || raw === 'tickets') return 'runs';
+  if (raw === 'me' || raw === 'settings') return 'me';
+  if (raw === 'agents') return 'agents';
+  return 'home';
+}
+
+function isMobileTab(tab: ShellTab): tab is MobileTab {
+  return tab === 'home' || tab === 'runs' || tab === 'agents' || tab === 'me';
+}
 
 function useTheme() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
@@ -158,7 +178,7 @@ export function MobileApp() {
   if (capability === 'checking') return <>{notice}<main className="mob-pair mob-ia"><p className="mob-loading"><RefreshCw size={16} className="mob-spin" />正在确认指挥服务…</p></main></>;
   if (capability === 'off') return <>{notice}<main className="mob-pair mob-ia">
     <header className="mob-brand"><span className="brand-dot" /><strong>Lagent</strong><small>个人 Agent</small></header>
-    <section className="mob-pair-card"><p className="mob-eyebrow">远程指挥</p><h1>手机指挥尚未启用</h1><p>请在电脑端启用 Work 指挥服务后再打开本页。云端账号版默认提供此能力。</p><p className="mob-note"><ShieldCheck size={13} />本地服务默认启用；若被显式关闭，可设置 <code>LAGENT_WORK_ENABLED=1</code>。</p></section>
+    <section className="mob-pair-card"><p className="mob-kicker">远程指挥</p><h1>手机指挥尚未启用</h1><p>请在电脑端启用 Work 指挥服务后再打开本页。云端账号版默认提供此能力。</p><p className="mob-note"><ShieldCheck size={13} />本地服务默认启用；若被显式关闭，可设置 <code>LAGENT_WORK_ENABLED=1</code>。</p></section>
   </main></>;
   if (!device) return <>{notice}<PairScreen onPaired={device => { saveDevice(device); setDevice(device); }} /></>;
   return <>{notice}<MobileHome device={device} onSignOut={() => { clearDevice(); setDevice(null); }} /></>;
@@ -184,7 +204,7 @@ function PairScreen({ onPaired }: { onPaired: (device: MobileDevice) => void }) 
   return <main className="mob-pair mob-ia">
     <header className="mob-brand"><span className="brand-dot" /><strong>Lagent</strong><small>个人 Agent</small></header>
     <section className="mob-pair-card">
-      <p className="mob-eyebrow">远程指挥</p>
+      <p className="mob-kicker">远程指挥</p>
       <h1>连接你的指挥台</h1>
       <p>在电脑端打开「设置 → 手机指挥」生成配对码，然后在这里输入。配对后即可对话、查看任务与审批。</p>
       <form onSubmit={submit}>
@@ -199,16 +219,18 @@ function PairScreen({ onPaired }: { onPaired: (device: MobileDevice) => void }) 
 }
 
 function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: () => void }) {
+  // ?mobile=0 保留 1.x 的四 tab 界面，其余进入 2.0 的四入口。
+  const legacy = new URLSearchParams(window.location.search).get('mobile') === '0';
+  const params = new URLSearchParams(window.location.search);
+  const [tab, setTab] = useState<ShellTab>(() => initialTab(legacy, params));
+  const [focusNeeds, setFocusNeeds] = useState(() => !legacy && params.get('focus') === 'needs');
+  const [conversationId, setConversationId] = useState(() => params.get('conversation') || '');
+  // 深链：电脑上复制的 ?ticket= 链接在手机上直接落到同一个工单。
+  const [detailId, setDetailId] = useState(() => params.get('ticket') || '');
+  const [detail, setDetail] = useState<MobileDetail | null>(null);
   const [bootstrap, setBootstrap] = useState<MobileBootstrap | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState<'chat' | 'inbox' | 'tickets' | 'settings'>(() => {
-    const raw = new URLSearchParams(window.location.search).get('tab');
-    return raw === 'inbox' || raw === 'tickets' || raw === 'settings' ? raw : 'chat';
-  });
-  // 深链：电脑上复制的 ?ticket= 链接在手机上直接落到同一个工单。
-  const [detailId, setDetailId] = useState(() => new URLSearchParams(window.location.search).get('ticket') || '');
-  const [detail, setDetail] = useState<MobileDetail | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [notice, setNotice] = useState('');
   const [notifications, setNotifications] = useState<MobileNotification[]>([]);
@@ -233,13 +255,21 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
 
   useEffect(() => () => { if (reloadTimer.current !== null) window.clearTimeout(reloadTimer.current); }, []);
 
-  // 手机端深链：tab 与工单写回地址栏，刷新、分享、换设备都能落到同一处。
+  // 手机端深链：2.0 写 tab=home/runs/agents/me，旧界面保持原来的 chat/inbox/tickets/settings。
   useEffect(() => {
     const url = new URL(window.location.href);
-    if (tab === 'chat') url.searchParams.delete('tab'); else url.searchParams.set('tab', tab);
+    if (legacy) {
+      if (tab === 'chat') url.searchParams.delete('tab'); else url.searchParams.set('tab', tab);
+      url.searchParams.delete('focus');
+      url.searchParams.delete('conversation');
+    } else {
+      if (tab === 'home') url.searchParams.delete('tab'); else url.searchParams.set('tab', tab);
+      if (tab === 'home' && focusNeeds) url.searchParams.set('focus', 'needs'); else url.searchParams.delete('focus');
+      if (tab === 'home' && conversationId) url.searchParams.set('conversation', conversationId); else url.searchParams.delete('conversation');
+    }
     if (detailId) url.searchParams.set('ticket', detailId); else url.searchParams.delete('ticket');
     window.history.replaceState(null, '', url);
-  }, [tab, detailId]);
+  }, [tab, detailId, conversationId, focusNeeds, legacy]);
 
   useEffect(() => {
     let alive = true;
@@ -255,9 +285,9 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
     return () => { alive = false; };
   }, [device.deviceToken, refreshKey, onSignOut]);
 
-  // 对话页靠 SSE 与发送后刷新；其它 tab 保留 15 秒兜底轮询。
+  // 工作台对话靠 SSE 与发送后刷新；其它 tab 保留 15 秒兜底轮询。
   useEffect(() => {
-    if (tab === 'chat') return;
+    if (tab === 'home' || tab === 'chat') return;
     const timer = setInterval(() => setRefreshKey(value => value + 1), 15000);
     return () => clearInterval(timer);
   }, [tab]);
@@ -337,31 +367,58 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
   const allowed = bootstrap?.policy?.allowedExecutors || [];
   const detailTicket = detail?.ticket || tickets.find(ticket => ticket.id === detailId);
   const leaveDetail = () => setDetailId('');
+  const v2 = !legacy;
+  const v2Tab = v2 && isMobileTab(tab) ? tab : null;
+  const pageTitle = v2Tab ? TAB_TITLES[v2Tab] : 'Lagent';
+  const needsCount = attention.length || unread;
+
+  const openTab = (next: MobileTab) => {
+    setTab(next);
+    setDetailId('');
+    if (next !== 'home') setFocusNeeds(false);
+  };
+
+  const chat = <MobileChat
+    token={device.deviceToken} bootstrap={bootstrap} event={lastEvent} refreshKey={refreshKey}
+    initialConversationId={conversationId} onConversationChange={setConversationId}
+    onOpenTicket={setDetailId} onToast={setNotice} onUnauthorized={onSignOut} onReload={reload}
+  />;
+
+  const legacyContent = tab === 'chat' ? chat
+    : tab === 'inbox' ? <InboxView attention={attention} tickets={tickets} notifications={notifications} unread={unread} onOpen={setDetailId} onAct={act} onReadAll={markAllNotificationsRead} onOpenNotification={id => { void markNotificationRead(id); setDetailId(id); }} />
+      : tab === 'tickets' ? <TicketsView tickets={tickets} plans={bootstrap?.plans || []} loading={loading} onOpen={setDetailId} />
+        : <SettingsView device={device} theme={theme} onTheme={toggle} onSignOut={onSignOut} token={device.deviceToken} onToast={setNotice} />;
+
+  const v2Content = v2Tab === 'home' ? chat
+    : v2Tab === 'runs' ? <TicketsView tickets={tickets} plans={bootstrap?.plans || []} loading={loading} onOpen={setDetailId} v2 />
+      : v2Tab === 'agents' ? <AgentsView agents={agents} allowed={allowed} tickets={tickets} />
+        : <SettingsView device={device} theme={theme} onTheme={toggle} onSignOut={onSignOut} token={device.deviceToken} onToast={setNotice} v2 />;
 
   return <div className="mob-shell mob-ia">
     <header className="mob-topbar">
-      <div className="mob-brand"><span className="brand-dot" /><strong>Lagent</strong></div>
+      <div className="mob-brand"><span className="brand-dot" /><strong>Lagent</strong>{v2Tab && <span className="mob-topbar-page">{pageTitle}</span>}</div>
       <div className="mob-topbar-actions">
         <span className={`mob-online ${online ? 'is-online' : ''}`} role="status"><span className="online-dot" />{online ? '在线' : '重连中'}</span>
-        <button type="button" className="mob-icon" onClick={toggle} aria-label={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>
-        <button type="button" className="mob-icon" onClick={() => { setTab('settings'); setDetailId(''); }} aria-label="设置"><Settings2 size={17} /></button>
+        {!v2 && <button type="button" className="mob-icon" onClick={toggle} aria-label={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>}
+        {!v2 && <button type="button" className="mob-icon" onClick={() => { setTab('settings'); setDetailId(''); }} aria-label="设置"><Settings2 size={17} /></button>}
+        {v2 && <button type="button" className="mob-avatar" aria-label="我的" onClick={() => openTab('me')}>{(device.name || '我').slice(0, 1)}</button>}
       </div>
     </header>
 
     <main className="mob-content">
       {detailId ? <TicketDetail detail={detail} ticket={detailTicket} token={device.deviceToken} busy={Boolean(acting)} agents={agents} allowed={allowed} onBack={leaveDetail} onOpen={setDetailId} onAct={act} onHandoff={handoff} />
-        : tab === 'chat' ? <MobileChat
-          token={device.deviceToken} bootstrap={bootstrap} event={lastEvent} refreshKey={refreshKey}
-          onOpenTicket={setDetailId} onToast={setNotice} onUnauthorized={onSignOut} onReload={reload}
-        />
-          : tab === 'inbox' ? <InboxView attention={attention} tickets={tickets} notifications={notifications} unread={unread} onOpen={setDetailId} onAct={act} onReadAll={markAllNotificationsRead} onOpenNotification={id => { void markNotificationRead(id); setDetailId(id); }} />
-            : tab === 'tickets' ? <TicketsView tickets={tickets} plans={bootstrap?.plans || []} loading={loading} onOpen={setDetailId} />
-              : <SettingsView device={device} theme={theme} onTheme={toggle} onSignOut={onSignOut} token={device.deviceToken} onToast={setNotice} />}
-      {tab === 'chat' && error && !bootstrap && <p className="mob-error" role="alert">{error}</p>}
+        : legacy ? legacyContent : v2Content}
+      {(tab === 'chat' || v2Tab === 'home') && error && !bootstrap && <p className="mob-error" role="alert">{error}</p>}
     </main>
 
     {notice && <div className="mob-toast" role="status">{notice}</div>}
-    {!detailId && <nav className="mob-nav" aria-label="主导航">
+    {!detailId && v2 && <nav className="mob-nav" aria-label="主导航">
+      <button type="button" className={v2Tab === 'home' ? 'active' : ''} onClick={() => openTab('home')}><LayoutGrid size={20} /><span>工作台</span>{needsCount > 0 && <em>{needsCount}</em>}</button>
+      <button type="button" className={v2Tab === 'runs' ? 'active' : ''} onClick={() => openTab('runs')}><ListChecks size={20} /><span>运行</span></button>
+      <button type="button" className={v2Tab === 'agents' ? 'active' : ''} onClick={() => openTab('agents')}><Bot size={20} /><span>Agents</span></button>
+      <button type="button" className={v2Tab === 'me' ? 'active' : ''} onClick={() => openTab('me')}><UserRound size={20} /><span>我的</span></button>
+    </nav>}
+    {!detailId && !v2 && <nav className="mob-nav" aria-label="主导航">
       <button type="button" className={tab === 'chat' ? 'active' : ''} onClick={() => setTab('chat')}><MessageSquare size={19} /><span>对话</span></button>
       <button type="button" className={tab === 'inbox' ? 'active' : ''} onClick={() => setTab('inbox')}><Inbox size={19} /><span>收件箱</span>{(attention.length || unread) > 0 && <em>{attention.length || unread}</em>}</button>
       <button type="button" className={tab === 'tickets' ? 'active' : ''} onClick={() => setTab('tickets')}><ListChecks size={19} /><span>任务</span></button>
@@ -370,15 +427,35 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
   </div>;
 }
 
+// 2.0 的 Agents 只读页；M10-6 会补详情与「用它开始」。
+function AgentsView({ agents, allowed, tickets }: { agents: MobileAgent[]; allowed: string[]; tickets: MobileTicket[] }) {
+  const list = agents.filter(agent => agent.id !== 'model' && (!allowed.length || allowed.includes(agent.id)));
+  return <section className="mob-page">
+    <p className="mob-kicker">协作</p><h1>Agents</h1><p className="mob-lead">电脑端已启用的执行者，只读查看能力与最近运行。</p>
+    <ul className="mob-agent-list">{list.map(agent => {
+      const recent = tickets.find(ticket => ticket.executor === agent.id);
+      return <li key={agent.id} className="mob-card mob-agent-card">
+        <span className="mob-agent-avatar" aria-hidden="true">{agent.name.slice(0, 1)}</span>
+        <div className="mob-agent-info">
+          <strong>{agent.name}</strong>
+          <span>{agent.kind === 'cli' ? 'CLI' : agent.kind === 'model' ? '内置' : '执行器'} · <span className={`mob-status mob-status-${agent.status || 'unknown'}`}>{agent.status === 'available' ? '可用' : '不可用'}</span></span>
+          {recent && <small>最近：{recent.title || '未命名任务'} · {time(recent.updatedAt || recent.createdAt)}</small>}
+        </div>
+        <ChevronRight size={16} />
+      </li>;
+    })}</ul>
+    {!list.length && <div className="mob-empty"><Bot size={22} /><h2>电脑端还没有启用外部 Agent</h2><p>先在电脑端连接 Claude Code 或 Codex，再回来查看。</p></div>}
+  </section>;
+}
+
 function InboxView({ attention, tickets, notifications, unread, onOpen, onAct, onReadAll, onOpenNotification }: {
   attention: MobileBootstrap['attention']; tickets: MobileTicket[]; notifications: MobileNotification[]; unread: number;
   onOpen: (id: string) => void; onAct: (ticketId: string, action: string, input?: Record<string, unknown>) => Promise<void>;
   onReadAll: () => Promise<void>; onOpenNotification: (id: string) => void;
 }) {
   return <section className="mob-page">
-    <p className="mob-eyebrow">需要你</p><h1>收件箱</h1><p className="mob-lead">只有需要你决定的工单会出现在这里。</p>
+    <p className="mob-kicker">需要你</p><h1>收件箱</h1><p className="mob-lead">只有需要你决定的工单会出现在这里。</p>
     {attention.length ? <div className="mob-attention-list">{attention.map(item => {
-      const ticket = tickets.find(candidate => candidate.id === item.ticketId);
       return <article className="mob-attention" key={item.ticketId}>
         <div className="mob-attention-head"><AlertTriangle size={16} /><div><strong>{item.title || '需要确认'}</strong><p>{item.question || '请确认后继续。'}</p></div><time>{time(item.createdAt)}</time></div>
         <div className="mob-attention-actions">
@@ -400,12 +477,13 @@ function InboxView({ attention, tickets, notifications, unread, onOpen, onAct, o
   </section>;
 }
 
-function TicketsView({ tickets, plans, loading, onOpen }: { tickets: MobileTicket[]; plans: NonNullable<MobileBootstrap['plans']>; loading: boolean; onOpen: (id: string) => void }) {
+function TicketsView({ tickets, plans, loading, onOpen, v2 = false }: { tickets: MobileTicket[]; plans: NonNullable<MobileBootstrap['plans']>; loading: boolean; onOpen: (id: string) => void; v2?: boolean }) {
   if (loading && !tickets.length) return <p className="mob-loading"><RefreshCw size={16} className="mob-spin" />正在载入任务…</p>;
-  if (!tickets.length) return <section className="mob-empty"><MessageSquare size={22} /><h2>还没有任务</h2><p>在「对话」里发出第一条消息开始。</p></section>;
+  if (!tickets.length) return <section className="mob-empty"><MessageSquare size={22} /><h2>还没有任务</h2><p>在「{v2 ? '工作台' : '对话'}」里发出第一条消息开始。</p></section>;
   return <section className="mob-page">
-    <p className="mob-eyebrow">队列</p><h1>任务</h1>
-    {plans.length > 0 && <div className="mob-plan-list">{plans.slice(0, 4).map(plan => <div className="mob-plan-card" key={plan.id}><div><strong>{plan.goal}</strong><span>{plan.status === 'active' ? '进行中' : plan.status === 'completed' ? '已完成' : plan.status === 'cancelled' ? '已取消' : '已失败'} · 第 {Math.min(plan.currentStep + 1, plan.totalSteps)}/{plan.totalSteps} 步</span></div><span className="mob-plan-bar" aria-hidden="true"><i style={{ width: `${Math.round((Math.min(plan.currentStep + 1, plan.totalSteps) / Math.max(1, plan.totalSteps)) * 100)}%` }} /></span></div>)}</div>}
+    <p className="mob-kicker">队列</p><h1>{v2 ? '运行' : '任务'}</h1>
+    {v2 && <p className="mob-lead">进行中的计划与工单，按更新时间排列。</p>}
+    {plans.length > 0 && <div className="mob-plan-list">{plans.slice(0, v2 ? 2 : 4).map(plan => <div className="mob-plan-card" key={plan.id}><div><strong>{plan.goal}</strong><span>{plan.status === 'active' ? '进行中' : plan.status === 'completed' ? '已完成' : plan.status === 'cancelled' ? '已取消' : '已失败'} · 第 {Math.min(plan.currentStep + 1, plan.totalSteps)}/{plan.totalSteps} 步</span></div><span className="mob-plan-bar" aria-hidden="true"><i style={{ width: `${Math.round((Math.min(plan.currentStep + 1, plan.totalSteps) / Math.max(1, plan.totalSteps)) * 100)}%` }} /></span></div>)}</div>}
     <ul className="mob-ticket-list">{tickets.map(ticket => <li key={ticket.id}>
       <button type="button" onClick={() => onOpen(ticket.id)}>
         <span className="mob-ticket-main"><strong>{ticket.title || '未命名任务'}</strong><span>{ticket.summary || `${ticket.executor || 'Agent'} · ${ticket.source || 'manual'}`}</span><small>{ticket.planTotal ? `计划第 ${(ticket.planStep ?? 0) + 1}/${ticket.planTotal} 步 · ` : ''}{time(ticket.updatedAt || ticket.createdAt)}</small></span>
@@ -416,7 +494,7 @@ function TicketsView({ tickets, plans, loading, onOpen }: { tickets: MobileTicke
   </section>;
 }
 
-function SettingsView({ device, theme, onTheme, onSignOut, token, onToast }: { device: MobileDevice; theme: string; onTheme: () => void; onSignOut: () => void; token: string; onToast: (message: string, error?: boolean) => void }) {
+function SettingsView({ device, theme, onTheme, onSignOut, token, onToast, v2 = false }: { device: MobileDevice; theme: string; onTheme: () => void; onSignOut: () => void; token: string; onToast: (message: string, error?: boolean) => void; v2?: boolean }) {
   const [busy, setBusy] = useState(false);
   const revoke = async () => {
     if (busy) return;
@@ -425,7 +503,7 @@ function SettingsView({ device, theme, onTheme, onSignOut, token, onToast }: { d
     finally { setBusy(false); onSignOut(); }
   };
   return <section className="mob-page">
-    <p className="mob-eyebrow">偏好</p><h1>设置</h1>
+    <p className="mob-kicker">偏好</p><h1>{v2 ? '我的' : '设置'}</h1>
     <div className="mob-settings-card">
       <h2>{device.name || '我的手机'}</h2>
       <p>已与电脑端指挥台配对。设备凭证只保存在本机浏览器。</p>

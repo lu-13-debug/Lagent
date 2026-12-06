@@ -40,17 +40,19 @@ function mergeTurns(existing: MobileTurn[], incoming: MobileTurn[]): MobileTurn[
 
 type StoredModel = { profileId?: string; effort?: string; efforts?: MobileEfforts };
 
-export function MobileChat({ token, bootstrap, event, refreshKey, onOpenTicket, onToast, onUnauthorized, onReload }: {
+export function MobileChat({ token, bootstrap, event, refreshKey, initialConversationId, onConversationChange, onOpenTicket, onToast, onUnauthorized, onReload }: {
   token: string;
   bootstrap: MobileBootstrap | null;
   event: MobileEvent | null;
   refreshKey: number;
+  initialConversationId?: string;
+  onConversationChange?: (id: string) => void;
   onOpenTicket: (id: string) => void;
   onToast: (message: string) => void;
   onUnauthorized: () => void;
   onReload: () => void;
 }) {
-  const [activeId, setActiveId] = useState('');
+  const [activeId, setActiveId] = useState(initialConversationId || '');
   const [conversation, setConversation] = useState<MobileConversation | null>(null);
   const [ticketStates, setTicketStates] = useState<Record<string, MobileTicketState>>({});
   const [liveSteps, setLiveSteps] = useState<Record<string, MobileThinkingStep[]>>({});
@@ -173,6 +175,12 @@ export function MobileChat({ token, bootstrap, event, refreshKey, onOpenTicket, 
       setLoading(false); setLoadingMore(false);
     }
   }, [applyStored, conversation?.nextBefore, onToast, onUnauthorized, token]);
+
+  // 深链 ?conversation= 打开指定会话；当前会话变化时交回上层写地址栏。
+  useEffect(() => {
+    if (initialConversationId && initialConversationId !== activeId) setActiveId(initialConversationId);
+  }, [initialConversationId]);
+  useEffect(() => { onConversationChange?.(activeId); }, [activeId, onConversationChange]);
 
   useEffect(() => {
     if (!activeId) { setConversation(null); setTicketStates({}); setLiveSteps({}); loadedTickets.current.clear(); return; }

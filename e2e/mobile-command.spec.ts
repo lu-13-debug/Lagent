@@ -42,10 +42,13 @@ test('手机配对后默认可对话，并能从抽屉执行工具指令、查�
   await page.getByLabel('六位配对码').fill('123456');
   await page.getByRole('button', { name: '连接', exact: true }).click();
 
-  // 默认进入「对话」：没有会话时显示空状态。
+  // 默认进入「工作台」：没有会话时显示空状态。
   await expect(page.getByRole('heading', { name: '今天想让我做什么？' })).toBeVisible();
   await page.screenshot({ path: info.outputPath('mobile-chat.png'), fullPage: true });
 
+  // 收件箱、任务、设置仍由 ?mobile=0 的旧界面承载，先验证回退入口。
+  await page.goto('/m?mobile=0');
+  await expect(page.getByRole('heading', { name: '今天想让我做什么？' })).toBeVisible();
   await page.locator('.mob-nav').getByRole('button', { name: /收件箱/ }).click();
   await expect(page.locator('.mob-attention').getByText('检查 GitHub 仓库状态')).toBeVisible();
   await expect(page.getByText('最近提醒 · 1 条未读')).toBeVisible();

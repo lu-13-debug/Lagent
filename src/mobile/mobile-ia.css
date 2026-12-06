@@ -119,6 +119,16 @@ html[data-theme="dark"] .mob-ia {
 .mob-ia .mob-online.is-online { color: var(--sa-ink-2); }
 .mob-ia .mob-icon { width: 44px; height: 44px; border-radius: 10px; color: var(--sa-ink-2); }
 .mob-ia .mob-icon:hover { background: var(--sa-surface-2); color: var(--sa-ink); }
+.mob-ia .mob-topbar-page {
+  padding-left: 8px; margin-left: 2px; border-left: 1px solid var(--sa-line-strong);
+  color: var(--sa-muted); font-size: 12.5px; font-weight: 500; line-height: 1;
+}
+.mob-ia .mob-avatar {
+  width: 34px; height: 34px; min-width: 34px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--sa-surface-2);
+  border: 1px solid var(--sa-line); color: var(--sa-ink);
+  font-size: 13px; font-weight: 600; line-height: 1;
+}
 
 /* 底栏：56 + 安全区，active 用 accent 图标 + ink 文字 + 2px 顶部短横。 */
 .mob-ia .mob-nav {
@@ -155,6 +165,19 @@ html[data-theme="dark"] .mob-ia {
   font-family: var(--m-mono); font-size: 11px !important; letter-spacing: .04em; line-height: 1.4;
 }
 .mob-ia .mob-lead { color: var(--sa-ink-2); font-size: 13.5px; line-height: 1.6; margin: 0 0 16px; }
+.mob-ia .mob-agent-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.mob-ia .mob-card.mob-agent-card { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-top: 0; }
+.mob-ia .mob-agent-avatar {
+  width: 38px; height: 38px; flex: none; border-radius: 12px;
+  display: grid; place-items: center;
+  background: var(--sa-accent-soft); color: var(--sa-accent);
+  font-size: 15px; font-weight: 600;
+}
+.mob-ia .mob-agent-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.mob-ia .mob-agent-info strong { font-size: 14.5px; font-weight: 500; color: var(--sa-ink); }
+.mob-ia .mob-agent-info > span { display: flex; align-items: center; gap: 6px; color: var(--sa-muted); font-size: 12.5px; }
+.mob-ia .mob-agent-info small { overflow: hidden; color: var(--sa-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.mob-ia .mob-agent-card > svg { flex: none; align-self: center; color: var(--sa-muted); }
 .mob-ia .mob-section-title { font-size: 16px; line-height: 1.4; font-weight: 600; color: var(--sa-ink); margin: 24px 0 8px; }
 .mob-ia .mob-hint { color: var(--sa-muted); font-size: 12.5px; line-height: 1.6; }
 .mob-ia .mob-note { color: var(--sa-muted); font-size: 12.5px; line-height: 1.6; }
