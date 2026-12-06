@@ -40,13 +40,15 @@ function mergeTurns(existing: MobileTurn[], incoming: MobileTurn[]): MobileTurn[
 
 type StoredModel = { profileId?: string; effort?: string; efforts?: MobileEfforts };
 
-export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false, initialConversationId, onConversationChange, onOpenTicket, onAttentionAct, onToast, onUnauthorized, onReload }: {
+export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false, initialConversationId, presetAgentId, onPresetConsumed, onConversationChange, onOpenTicket, onAttentionAct, onToast, onUnauthorized, onReload }: {
   token: string;
   bootstrap: MobileBootstrap | null;
   event: MobileEvent | null;
   refreshKey: number;
   legacy?: boolean;
   initialConversationId?: string;
+  presetAgentId?: string;
+  onPresetConsumed?: () => void;
   onConversationChange?: (id: string) => void;
   onOpenTicket: (id: string) => void;
   onAttentionAct: (ticketId: string, action: string) => Promise<void>;
@@ -186,6 +188,18 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
     if (initialConversationId && initialConversationId !== activeId) setActiveId(initialConversationId);
   }, [initialConversationId]);
   useEffect(() => { onConversationChange?.(activeId); }, [activeId, onConversationChange]);
+
+  // 从 Agents 详情「用它开始」回到工作台：新会话并预选该 Agent。
+  useEffect(() => {
+    if (!presetAgentId) return;
+    setMode('multi');
+    setCollaborators([presetAgentId]);
+    setActiveId(''); setConversation(null); setTicketStates({}); setLiveSteps({});
+    setDraft(''); setError('');
+    lastLoaded.current = '';
+    window.requestAnimationFrame(() => inputRef.current?.focus());
+    onPresetConsumed?.();
+  }, [presetAgentId, onPresetConsumed]);
 
   useEffect(() => {
     if (!activeId) { setConversation(null); setTicketStates({}); setLiveSteps({}); loadedTickets.current.clear(); return; }

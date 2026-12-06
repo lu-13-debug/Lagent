@@ -178,6 +178,34 @@ html[data-theme="dark"] .mob-ia {
 .mob-ia .mob-agent-info > span { display: flex; align-items: center; gap: 6px; color: var(--sa-muted); font-size: 12.5px; }
 .mob-ia .mob-agent-info small { overflow: hidden; color: var(--sa-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .mob-ia .mob-agent-card > svg { flex: none; align-self: center; color: var(--sa-muted); }
+.mob-ia .mob-card.mob-agent-card { padding: 0; overflow: hidden; }
+.mob-ia .mob-agent-open {
+  width: 100%; min-height: 64px; display: flex; align-items: center; gap: 12px;
+  padding: 12px 14px; border: 0; background: transparent; color: inherit; text-align: left;
+}
+.mob-ia .mob-agent-card.is-off { opacity: .6; }
+.mob-ia .mob-agent-card.is-off .mob-agent-avatar { background: var(--sa-surface-3); color: var(--sa-muted); }
+.mob-ia .mob-agent-meta { display: flex; align-items: center; gap: 6px; color: var(--sa-muted); font-size: 12.5px; }
+.mob-ia .mob-agent-detail-head { display: flex; align-items: center; gap: 12px; margin: 4px 0 8px; }
+.mob-ia .mob-agent-detail-head h1 { margin: 0 0 2px; }
+.mob-ia .mob-agent-detail-head .mob-agent-avatar { width: 46px; height: 46px; border-radius: 14px; font-size: 18px; }
+.mob-ia .mob-agent-caps { display: flex; flex-wrap: wrap; gap: 6px; }
+.mob-ia .mob-agent-caps span {
+  padding: 4px 10px; border: 1px solid var(--sa-line); border-radius: 999px;
+  background: var(--sa-surface); color: var(--sa-ink-2); font-size: 12px;
+}
+.mob-ia .mob-agent-runs { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--sa-line); }
+.mob-ia .mob-agent-runs li { border-bottom: 1px solid var(--sa-line); }
+.mob-ia .mob-agent-runs button {
+  width: 100%; min-height: 52px; display: flex; align-items: center; gap: 10px;
+  padding: 9px 2px; border: 0; background: transparent; color: var(--sa-ink); text-align: left;
+}
+.mob-ia .mob-agent-run-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mob-ia .mob-agent-run-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 500; }
+.mob-ia .mob-agent-run-main small { color: var(--sa-muted); font-size: 11.5px; }
+.mob-ia .mob-agent-runs button > svg { flex: none; color: var(--sa-muted); }
+.mob-ia .mob-agent-start { width: 100%; margin-top: 16px; }
+.mob-ia .mob-agent-offline { margin: 14px 0 0; }
 .mob-ia .mob-section-title { font-size: 16px; line-height: 1.4; font-weight: 600; color: var(--sa-ink); margin: 24px 0 8px; }
 .mob-ia .mob-hint { color: var(--sa-muted); font-size: 12.5px; line-height: 1.6; }
 .mob-ia .mob-note { color: var(--sa-muted); font-size: 12.5px; line-height: 1.6; }
@@ -208,7 +236,7 @@ html[data-theme="dark"] .mob-ia {
 }
 .mob-ia .mob-status-working::before, .mob-ia .mob-status-queued::before, .mob-ia .mob-status-running::before { background: var(--sa-accent); }
 .mob-ia .mob-status-awaiting_review::before, .mob-ia .mob-status-waiting::before { background: var(--sa-warn); }
-.mob-ia .mob-status-completed::before, .mob-ia .mob-status-accepted::before { background: var(--sa-ok); }
+.mob-ia .mob-status-completed::before, .mob-ia .mob-status-accepted::before, .mob-ia .mob-status-available::before { background: var(--sa-ok); }
 .mob-ia .mob-status-failed::before, .mob-ia .mob-status-blocked::before, .mob-ia .mob-status-cancelled::before { background: var(--sa-danger); }
 .mob-ia .mob-status-working, .mob-ia .mob-status-awaiting_review, .mob-ia .mob-status-completed,
 .mob-ia .mob-status-failed, .mob-ia .mob-status-cancelled, .mob-ia .mob-status-blocked { color: var(--sa-ink-2) !important; }

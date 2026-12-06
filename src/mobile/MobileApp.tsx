@@ -3,11 +3,12 @@ import { AlertTriangle, Bot, Check, ChevronRight, Inbox, LayoutGrid, ListChecks,
 import { mobileApi, mobileRequest, MobileApiError } from './mobile-api';
 import { checkMobileUpdate, checkShellUpdate, isAndroidShell, shellVersion } from './mobile-update';
 import { MobileChat } from './MobileChat';
+import { MobileAgents } from './MobileAgents';
 import { MobileCapabilities } from './MobileCapabilities';
 import { MobilePushSettings } from './MobilePushSettings';
 import { TicketDetail, MobileRuns } from './MobileTickets';
 import { statusNames, time } from './display';
-import type { MobileAgent, MobileBootstrap, MobileDevice, MobileDetail, MobileEvent, MobileNotification, MobileTicket } from './types';
+import type { MobileBootstrap, MobileDevice, MobileDetail, MobileEvent, MobileNotification, MobileTicket } from './types';
 
 const DEVICE_KEY = 'lagent:mobile:device:v1';
 const BOOT_APPEARANCE_KEY = 'lagent:appearance:boot:v1';
@@ -237,6 +238,7 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
   const [unread, setUnread] = useState(0);
   const [lastEvent, setLastEvent] = useState<MobileEvent | null>(null);
   const [acting, setActing] = useState('');
+  const [presetAgent, setPresetAgent] = useState('');
   const { theme, toggle } = useTheme();
   const reloadTimer = useRef<number | null>(null);
   const listScroll = useRef(0);
@@ -390,7 +392,8 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
 
   const chat = <MobileChat
     token={device.deviceToken} bootstrap={bootstrap} event={lastEvent} refreshKey={refreshKey} legacy={legacy}
-    initialConversationId={conversationId} onConversationChange={setConversationId}
+    initialConversationId={conversationId} presetAgentId={presetAgent} onPresetConsumed={() => setPresetAgent('')}
+    onConversationChange={setConversationId}
     onOpenTicket={openTicket} onAttentionAct={(ticketId, action) => act(ticketId, action)} onToast={setNotice} onUnauthorized={onSignOut} onReload={reload}
   />;
 
@@ -401,7 +404,7 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
 
   const v2Content = v2Tab === 'home' ? chat
     : v2Tab === 'runs' ? <MobileRuns tickets={tickets} plans={bootstrap?.plans || []} loading={loading} onOpen={openTicket} onGoHome={() => openTab('home')} />
-      : v2Tab === 'agents' ? <AgentsView agents={agents} allowed={allowed} tickets={tickets} />
+      : v2Tab === 'agents' ? <MobileAgents agents={agents} allowed={allowed} tickets={tickets} onOpenTicket={openTicket} onStart={id => { setPresetAgent(id); openTab('home'); }} />
         : <SettingsView device={device} theme={theme} onTheme={toggle} onSignOut={onSignOut} token={device.deviceToken} onToast={setNotice} v2 />;
 
   return <div className="mob-shell mob-ia">
@@ -435,27 +438,6 @@ function MobileHome({ device, onSignOut }: { device: MobileDevice; onSignOut: ()
       <button type="button" className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}><Settings2 size={19} /><span>设置</span></button>
     </nav>}
   </div>;
-}
-
-// 2.0 的 Agents 只读页；M10-6 会补详情与「用它开始」。
-function AgentsView({ agents, allowed, tickets }: { agents: MobileAgent[]; allowed: string[]; tickets: MobileTicket[] }) {
-  const list = agents.filter(agent => agent.id !== 'model' && (!allowed.length || allowed.includes(agent.id)));
-  return <section className="mob-page">
-    <p className="mob-kicker">协作</p><h1>Agents</h1><p className="mob-lead">电脑端已启用的执行者，只读查看能力与最近运行。</p>
-    <ul className="mob-agent-list">{list.map(agent => {
-      const recent = tickets.find(ticket => ticket.executor === agent.id);
-      return <li key={agent.id} className="mob-card mob-agent-card">
-        <span className="mob-agent-avatar" aria-hidden="true">{agent.name.slice(0, 1)}</span>
-        <div className="mob-agent-info">
-          <strong>{agent.name}</strong>
-          <span>{agent.kind === 'cli' ? 'CLI' : agent.kind === 'model' ? '内置' : '执行器'} · <span className={`mob-status mob-status-${agent.status || 'unknown'}`}>{agent.status === 'available' ? '可用' : '不可用'}</span></span>
-          {recent && <small>最近：{recent.title || '未命名任务'} · {time(recent.updatedAt || recent.createdAt)}</small>}
-        </div>
-        <ChevronRight size={16} />
-      </li>;
-    })}</ul>
-    {!list.length && <div className="mob-empty"><Bot size={22} /><h2>电脑端还没有启用外部 Agent</h2><p>先在电脑端连接 Claude Code 或 Codex，再回来查看。</p></div>}
-  </section>;
 }
 
 function InboxView({ attention, tickets, notifications, unread, onOpen, onAct, onReadAll, onOpenNotification }: {
