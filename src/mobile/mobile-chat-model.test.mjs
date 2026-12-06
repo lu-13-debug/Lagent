@@ -52,6 +52,16 @@ test('会话列表始终显示工作区：未绑定的会话落到默认工作�
   assert.equal(model.conversationWorkspace({ projectId: 'gone' }, projects), '项目');
 });
 
+test('会话历史按工作区分组，组内按更新时间倒序', () => {
+  const groups = model.groupConversationsByWorkspace([
+    { id: 'a', projectId: null, updatedAt: '2026-11-25T10:00:00.000Z' },
+    { id: 'b', projectId: 'p1', updatedAt: '2026-11-24T10:00:00.000Z' },
+    { id: 'c', projectId: null, updatedAt: '2026-11-20T10:00:00.000Z' }
+  ], [{ id: 'p1', name: '销售看板' }]);
+  assert.deepEqual(groups.map(group => group.label), ['默认工作区', '销售看板']);
+  assert.deepEqual(groups[0].items.map(item => item.id), ['a', 'c']);
+});
+
 test('模型选项：Lagent 按能力过滤，协作方全档位', () => {
   assert.deepEqual(model.lagentEfforts({ efforts: ['low', 'high', 'bogus'] }), ['default', 'low', 'high']);
   assert.deepEqual(model.collaboratorEfforts(), ['default', 'low', 'medium', 'high', 'xhigh', 'max']);

@@ -34,6 +34,20 @@ export function groupConversations<T extends { updatedAt: string }>(items: T[], 
 
 const stepKey = (step: MobileActivityStep) => `${step.at || ''}|${step.kind}|${step.text || ''}`;
 
+/** 会话历史按工作区分组：默认工作区与各项目各自成段，段内按更新时间倒序。 */
+export function groupConversationsByWorkspace<T extends { projectId?: string | null; updatedAt: string }>(
+  items: T[], projects: { id: string; name: string }[]
+) {
+  const groups = new Map<string, { label: string; items: T[] }>();
+  for (const item of [...items].sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt)))) {
+    const label = conversationWorkspace(item, projects);
+    const group = groups.get(label) ?? { label, items: [] };
+    group.items.push(item);
+    groups.set(label, group);
+  }
+  return [...groups.values()];
+}
+
 export function mergeActivity(existing: MobileThinkingStep[], incoming: MobileThinkingStep[], limit = 200): MobileThinkingStep[] {
   const seen = new Set(existing.map(stepKey));
   const result = [...existing];

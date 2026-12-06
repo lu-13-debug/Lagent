@@ -7,7 +7,7 @@ import { useUiFlag } from '../ui-flags';
 import { MobileThinking } from './MobileThinking';
 import { MobileMarkdown } from './MobileMarkdown';
 import {
-  assistantReport, collaboratorEfforts, conversationTitle, conversationWorkspace, groupConversations, lagentEfforts,
+  assistantReport, collaboratorEfforts, conversationTitle, conversationWorkspace, groupConversations, groupConversationsByWorkspace, lagentEfforts,
   mergeActivity, removeEffort, sanitizeEfforts, sanitizeSettings, setEffort, thinkingGroups, ticketIdsOfTurn,
   type ThinkingGroup
 } from './mobile-chat-model';
@@ -466,7 +466,7 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
 
   // 2.0 的历史是一整页，不再用侧边抽屉。
   if (historyOpen) {
-    const groups = groupConversations(bootstrap?.conversations || []);
+    const groups = groupConversationsByWorkspace(bootstrap?.conversations || [], bootstrap?.projects || []);
     return <div className="mob-chat mob-history">
       <header className="mob-chat-head">
         <button type="button" className="mob-icon" aria-label="关闭会话历史" onClick={() => { setHistoryOpen(false); setMenuId(''); }}><ArrowLeft size={18} /></button>
@@ -729,8 +729,10 @@ function HomeLanding({ bootstrap, onOpenTicket, onAct, onOpenConversation, onOpe
       <div className="mob-home-section-head"><h2>最近对话</h2><button type="button" className="mob-home-more" onClick={onOpenHistory}>全部</button></div>
       {conversations.length ? <div className="mob-conv-list">{conversations.map(item => <button type="button" key={item.id} className="mob-conv-row" onClick={() => onOpenConversation(item.id)}>
         <span className={`mob-dot mob-dot-${item.status}`} aria-hidden="true" />
-        <strong>{conversationTitle(item)}</strong>
-        <time>{time(item.updatedAt)}</time>
+        <span className="mob-conv-main">
+          <strong className="mob-conv-title">{conversationTitle(item)}</strong>
+          <span className="mob-conv-meta"><span>{conversationWorkspace(item, bootstrap.projects || [])}</span><time>{time(item.updatedAt)}</time></span>
+        </span>
         <ChevronRight size={15} />
       </button>)}</div> : <p className="mob-hint">还没有会话。发出第一条消息就会创建。</p>}
     </section>

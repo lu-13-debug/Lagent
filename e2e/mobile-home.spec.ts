@@ -22,6 +22,11 @@ const conversation = {
   id: 'c1', title: '修复 CI', goal: '修复 CI', projectId: null, participants: ['claude-code'],
   status: 'working', turnCount: 1, lastPrompt: '修复 CI', lastMode: 'auto', createdAt: iso(day), updatedAt: iso(1000)
 };
+const project = { id: 'p1', name: '支付重构', path: 'D:\\work\\pay' };
+const projectConversation = {
+  id: 'c2', title: '支付页配色', goal: '支付页配色', projectId: 'p1', participants: ['codex'],
+  status: 'completed', turnCount: 2, lastPrompt: '支付页配色', lastMode: 'auto', createdAt: iso(day * 2), updatedAt: iso(2000)
+};
 
 async function open(page: Page, path: string) {
   const actions: { url: string; body: unknown }[] = [];
@@ -35,7 +40,9 @@ async function open(page: Page, path: string) {
       capabilities: { work: true }, tickets,
       attention: [{ ticketId: 't1', title: '修复 CI', question: '允许运行 npm test？', createdAt: iso(1000), options: [{ action: 'approve', label: '允许一次' }] }],
       agents, policy: { allowedExecutors: agents.map(agent => agent.id) },
-      conversations: [conversation], lagent: { name: 'Lagent', executorId: 'model', ready: true, configured: true }
+      projects: [project],
+      conversations: [conversation, projectConversation],
+      lagent: { name: 'Lagent', executorId: 'model', ready: true, configured: true }
     }
   }));
   await page.route('**/api/mobile/conversations/c1?**', route => route.fulfill({
@@ -83,6 +90,22 @@ test('工作台展示需要你、模板与最近对话，模板可填进输入�
   await page.getByRole('button', { name: '写测试' }).click();
   await expect(page.getByLabel('消息')).toHaveValue('为这段代码补充测试');
   await expect(page.getByLabel('消息')).toBeFocused();
+});
+
+test('最近对话逐条标出所属工作区', async ({ page }) => {
+  await open(page, '/m');
+  await expect(page.locator('.mob-conv-row').filter({ hasText: '修复 CI' }).locator('.mob-conv-meta')).toContainText('默认工作区');
+  await expect(page.locator('.mob-conv-row').filter({ hasText: '支付页配色' }).locator('.mob-conv-meta')).toContainText('支付重构');
+});
+
+test('会话历史按工作区分组，不再按日期折叠', async ({ page }) => {
+  await open(page, '/m');
+  await page.getByRole('button', { name: '全部' }).click();
+  const groups = page.locator('.mob-history-group');
+  await expect(groups).toHaveCount(2);
+  await expect(groups.filter({ hasText: '默认工作区' })).toContainText('修复 CI');
+  await expect(groups.filter({ hasText: '支付重构' })).toContainText('支付页配色');
+  await expect(page.getByText('今天', { exact: true })).toHaveCount(0);
 });
 
 test('最近对话打开会话并把 conversation 写进深链', async ({ page }) => {

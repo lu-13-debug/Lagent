@@ -31,6 +31,7 @@ const conversation = {
   id: 'c1', title: '修复 2.0 回归测试', goal: '修复 2.0 回归测试', projectId: null, participants: ['claude-code'],
   status: 'working', turnCount: 1, lastPrompt: '修复 2.0 回归测试', lastMode: 'auto', createdAt: iso(3600000), updatedAt: iso(600000)
 };
+const projects = [{ id: 'p1', name: '发布文档', path: 'D:\\work\\release-docs' }];
 const reportText = '## 结论\n\n已完成三处修复，main 上的测试全部通过。\n\n- 修正了分页游标\n- 补了两条回归测试\n- 详情返回恢复列表位置';
 
 async function install(page: Page) {
@@ -41,9 +42,10 @@ async function install(page: Page) {
       capabilities: { work: true }, tickets,
       attention: [{ ticketId: 't1', title: '修复 2.0 回归测试', question: '允许运行 npm run test 吗？', createdAt: iso(600000), options: [{ action: 'approve', label: '允许一次' }] }],
       agents, policy: { allowedExecutors: agents.map(agent => agent.id) },
+      projects,
       conversations: [
         conversation,
-        { id: 'c2', title: '整理发布说明', goal: '整理发布说明', projectId: null, participants: ['codex'], status: 'completed', turnCount: 3, createdAt: iso(day * 3), updatedAt: iso(day * 2) }
+        { id: 'c2', title: '整理发布说明', goal: '整理发布说明', projectId: 'p1', participants: ['codex'], status: 'completed', turnCount: 3, createdAt: iso(day * 3), updatedAt: iso(day * 2) }
       ],
       plans: [{ id: 'plan-1', goal: 'M10 手机版 2.0', status: 'active', currentStep: 6, totalSteps: 10 }],
       notifications: { unread: 1 },
