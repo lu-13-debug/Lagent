@@ -105,7 +105,7 @@ claude-code：   29/30 · 822359 tokens · 644466ms
   docs 6/6 · tables 6/6 · slides 5/6 · code 6/6 · approval 6/6
 
 A/B：passRate +0 · tokens 0.10× · duration 1.22×
-  mini 少失败 code-fix，Lagent 少失败 slides-theme
+  mini 唯一失败 code-fix，Lagent 唯一失败 slides-theme
 ```
 
 两边通过率相同，但失败的题目不同：mini 在 `live-code-fix` 上偶发验收失败（单条重跑通过），Lagent 在 `live-slides-theme` 上连续两次未满足严格的 `<section class="slide">` 断言。mini 的 token 只有 Lagent 的约十分之一，耗时反而多 22%，因为每步都要重新发完整上下文。失败原因与验收输出会写进记录的 `error` 字段；加 `--keep-failed` 可保留现场目录排查。
