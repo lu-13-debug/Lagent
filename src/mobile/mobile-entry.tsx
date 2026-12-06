@@ -5,6 +5,7 @@ import '@fontsource/ibm-plex-mono/500.css';
 import '../appearance.css';
 import './mobile.css';
 import './mobile-chat.css';
+import './mobile-ia.css';
 
 export default function MobileEntry() {
   return <MobileApp />;

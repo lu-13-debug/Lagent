@@ -13,7 +13,7 @@
 .mob-brand strong { font-weight: 600; }
 .mob-brand small { color: var(--text-3); font-size: 9px; letter-spacing: .16em; margin-left: 2px; }
 .mob-pair > .mob-brand { align-self: stretch; max-width: 460px; margin: 0 auto 28px; }
-.mob-pair-card { width: min(100%, 460px); border: 1px solid var(--line); background: var(--surface-1); border-radius: 22px; padding: 28px 22px 22px; box-shadow: 0 12px 34px rgb(0 0 0 / .06); }
+.mob-pair-card { width: min(100%, 460px); border: 1px solid var(--line); background: var(--surface-1); border-radius: 22px; padding: 28px 22px 22px; box-shadow: var(--m-shadow-soft); }
 .mob-pair-card h1 { font-size: 28px; line-height: 1.25; letter-spacing: -.035em; margin: 0 0 12px; font-weight: 600; }
 .mob-pair-card > p { color: var(--text-2); font-size: 14px; line-height: 1.7; margin: 0 0 20px; }
 .mob-pair-card form { display: grid; gap: 14px; }
@@ -53,12 +53,12 @@
 .mob-topbar-actions { display: flex; align-items: center; gap: 2px; }
 .mob-online { display: inline-flex; align-items: center; gap: 5px; color: var(--text-3); font-size: 13px; margin-right: 2px; }
 .mob-online .online-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); }
-.mob-online.is-online .online-dot { background: #22a06b; box-shadow: 0 0 0 3px rgb(34 160 107 / .14); }
+.mob-online.is-online .online-dot { background: var(--sa-ok); box-shadow: none; }
 .mob-content { flex: 1; width: 100%; }
 .mob-page { width: min(100%, 640px); margin: 0 auto; padding: 26px 18px 36px; }
 .mob-page h1 { font-size: 27px; line-height: 1.25; letter-spacing: -.035em; margin: 0 0 10px; font-weight: 600; }
 .mob-lead { color: var(--text-2); font-size: 14px; line-height: 1.7; margin: 0 0 18px; }
-.mob-composer { border: 1px solid var(--line); background: var(--surface-1); border-radius: 18px; padding: 14px; display: grid; gap: 12px; box-shadow: 0 8px 24px rgb(0 0 0 / .05); }
+.mob-composer { border: 1px solid var(--line); background: var(--surface-1); border-radius: 18px; padding: 14px; display: grid; gap: 12px; box-shadow: var(--m-shadow); }
 .mob-composer textarea { resize: vertical; min-height: 104px; border: 0; background: transparent; padding: 4px 2px; font-size: 16px; line-height: 1.65; }
 .mob-composer textarea:focus { box-shadow: none; }
 .mob-field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -181,7 +181,7 @@
 .mob-files .mob-icon { flex: none; }
 
 .mob-sheet-layer { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; justify-content: flex-end; }
-.mob-sheet-backdrop { position: absolute; inset: 0; border: 0; background: rgb(0 0 0 / .42); cursor: pointer; }
+.mob-sheet-backdrop { position: absolute; inset: 0; border: 0; background: var(--m-scrim); cursor: pointer; }
 .mob-sheet { position: relative; width: 100%; max-width: 760px; margin: 0 auto; max-height: 92dvh; display: flex; flex-direction: column; background: var(--surface-0); border: 1px solid var(--line); border-radius: 18px 18px 0 0; box-shadow: var(--shadow-float); padding-bottom: env(safe-area-inset-bottom); }
 .mob-sheet-head { display: flex; align-items: flex-start; gap: 10px; padding: 14px 10px 10px 16px; border-bottom: 1px solid var(--line); }
 .mob-sheet-head > div { flex: 1; min-width: 0; display: grid; gap: 3px; }
@@ -207,11 +207,11 @@
 .mob-preview-markdown table { display: block; overflow-x: auto; border-collapse: collapse; font-size: 12px; }
 .mob-preview-markdown th, .mob-preview-markdown td { border: 1px solid var(--line); padding: 5px 7px; }
 .mob-preview-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-1); font: 12px/1.7 var(--font-mono, "IBM Plex Mono", monospace); }
-.mob-preview-frame { width: 100%; height: 64dvh; border: 0; border-radius: 8px; background: #fff; }
+.mob-preview-frame { width: 100%; height: 64dvh; border: 0; border-radius: 8px; background: var(--sa-bg); }
 .mob-preview-doc { height: 70dvh; }
 .mob-preview-image { display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: 8px; }
 .mob-pdf-pages { display: grid; gap: 10px; }
-.mob-pdf-pages img { display: block; width: 100%; height: auto; border: 1px solid var(--line); background: #fff; }
+.mob-pdf-pages img { display: block; width: 100%; height: auto; border: 1px solid var(--line); background: var(--sa-bg); }
 .mob-preview-note { margin: 10px 0 0; color: var(--text-3); font-size: 12px; line-height: 1.65; }
 .mob-preview-slides { display: grid; gap: 12px; }
 .mob-preview-slides article { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-0); padding: 12px; }
