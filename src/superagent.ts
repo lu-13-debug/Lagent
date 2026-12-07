@@ -330,22 +330,24 @@ export interface WorkMemoryNote {
   provenanceRunId: string; provenanceThreadId: string | null;
   provenanceEventFrom: number; provenanceEventTo: number;
   artifactIds: string[]; confidence: number;
-  status: 'candidate' | 'confirmed' | 'rejected' | 'superseded' | string;
-  validFrom: string | null; validTo: string | null; lastVerifiedAt: string | null;
+  status: 'candidate' | 'confirmed' | 'needs_review' | 'retired' | 'rejected' | 'superseded' | string;
+  validFrom: string | null; validTo: string | null;
+  lastVerifiedAt: string | null; lastApprovedAt: string | null; staleChecks: number;
   supersedesId: string | null; contentHash: string; owner: string;
   createdAt: string; updatedAt: string;
 }
 export interface WorkMemoryStats {
-  total: number; candidate: number; confirmed: number; rejected: number; superseded: number; expired: number;
+  total: number; candidate: number; confirmed: number; needsReview: number; retired: number;
+  rejected: number; superseded: number; expired: number;
 }
 export interface WorkMemorySetting { projectId: string; enabled: boolean; updatedAt: string | null }
 export interface WorkMemorySnapshot {
   id: string; projectId: string; compiledAt: string; noteIds: string[]; pageIds: string[];
-  bytes: number; hash: string; previousSnapshotId: string | null; content?: string;
+  bytes: number; hash: string; previousSnapshotId: string | null; pinned: boolean; content?: string;
 }
 export interface WorkMemoryDream {
-  dreamRunId: string; checked: number; verified: number; stale: number;
-  report: { verified: number; stale: number };
+  dreamRunId: string; checked: number; verified: number; stale: number; needsReview: number;
+  report: { verified: number; stale: number; needsReview: number };
 }
 export interface WorkProjectChat {
   id: string; projectId: string; executorId: 'claude-code' | 'codex' | 'window' | string; title: string;

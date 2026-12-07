@@ -29,8 +29,10 @@ const latestSnapshot = {
 async function mockShell(page: any, options: { enabled?: boolean } = {}) {
   let enabled = options.enabled ?? true;
   let approved = false;
+  let retired = false;
   const decisions: any[] = [];
   const rollbacks: string[] = [];
+  const retires: string[] = [];
   await page.route('**/api/runtime', route => route.fulfill({ json: { mode: 'cloud', authRequired: true, serviceName: 'Lagent', version: '1.2.0', capabilities: { superagent: true, memory: true } } }));
   await page.route('**/api/work/events', route => route.abort());
   await page.route('**/api/work/bootstrap', route => route.fulfill({ json: {
@@ -52,16 +54,26 @@ async function mockShell(page: any, options: { enabled?: boolean } = {}) {
     return route.fulfill({ json: { projectId: 'p1', enabled, updatedAt: enabled ? '2026-12-07T09:00:00.000Z' : null } });
   });
   await page.route('**/api/work/projects/p1/memory-notes**', route => {
-    const notes = approved ? [confirmed, { ...candidate, status: 'confirmed', lastVerifiedAt: '2026-12-07T11:00:00.000Z' }] : [confirmed, candidate];
+    const rows = [confirmed, approved ? { ...candidate, status: 'confirmed', lastApprovedAt: '2026-12-07T11:00:00.000Z', lastVerifiedAt: null } : candidate]
+      .filter(note => !(retired && note.id === 'n0'));
+    const confirmedCount = rows.filter(note => note.status === 'confirmed').length;
     return route.fulfill({ json: {
-      notes,
-      stats: { total: 2, candidate: approved ? 0 : 1, confirmed: approved ? 2 : 1, rejected: 0, superseded: 0, expired: 0 }
+      notes: rows,
+      stats: {
+        total: rows.length, candidate: approved ? 0 : 1, confirmed: confirmedCount,
+        needsReview: 0, retired: retired ? 1 : 0, rejected: 0, superseded: 0, expired: 0
+      }
     } });
   });
   await page.route('**/api/work/memory-notes/n1/decision', route => {
     decisions.push(route.request().postDataJSON());
     approved = true;
     return route.fulfill({ json: { note: { ...candidate, status: 'confirmed' }, snapshot: latestSnapshot } });
+  });
+  await page.route('**/api/work/memory-notes/n0/retire', route => {
+    retires.push('n0');
+    retired = true;
+    return route.fulfill({ json: { note: { ...confirmed, status: 'retired' }, snapshot: null } });
   });
   await page.route('**/api/work/projects/p1/memory-dream', route => route.fulfill({
     json: { dream: { dreamRunId: 'd1', checked: 2, verified: 1, stale: 1, report: { verified: 1, stale: 1 } } }
@@ -75,7 +87,7 @@ async function mockShell(page: any, options: { enabled?: boolean } = {}) {
     }
     return route.fulfill({ json: { snapshots: [latestSnapshot, snapshot] } });
   });
-  return { decisions, rollbacks };
+  return { decisions, rollbacks, retires };
 }
 
 test('项目记忆页展示候选来源，可确认并回滚注入快照', async ({ page }) => {
@@ -103,6 +115,12 @@ test('项目记忆页展示候选来源，可确认并回滚注入快照', async
   await older.getByRole('button', { name: '回滚至此' }).click();
   await expect.poll(() => calls.rollbacks.length).toBe(1);
   expect(calls.rollbacks[0]).toBe('s1');
+
+  await page.locator('.pj-layer-fold summary').filter({ hasText: '已确认笔记' }).click();
+  const confirmedNote = page.locator('.pj-layer-note').filter({ hasText: '构建产物不进仓库' });
+  await confirmedNote.getByRole('button', { name: '退役' }).click();
+  await expect.poll(() => calls.retires.length).toBe(1);
+  await expect(page.locator('.pj-layer-stats')).toContainText('已退役 1');
   await page.screenshot({ path: 'artifacts/memory-layers.png', fullPage: true });
 });
 

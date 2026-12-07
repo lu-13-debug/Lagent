@@ -578,6 +578,11 @@
   background: var(--sa-surface);
 }
 
+.pj-layer-note.is-review {
+  border-color: var(--sa-warning, #b25000);
+  background: var(--sa-warning-soft, #fff4e5);
+}
+
 .pj-layer-note-head {
   display: flex;
   align-items: baseline;

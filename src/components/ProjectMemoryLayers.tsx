@@ -77,6 +77,15 @@ export function ProjectMemoryLayers({ projectId, notify, refreshToken = 0 }: Pro
     } catch (cause) { notify((cause as Error).message, true); }
     finally { setBusy(''); }
   };
+  const retire = async (note: WorkMemoryNote) => {
+    setBusy(note.id);
+    try {
+      await api.workMemoryRetireNote(note.id);
+      notify('已退役这条笔记：保留来源记录，不再注入新会话。');
+      await load();
+    } catch (cause) { notify((cause as Error).message, true); }
+    finally { setBusy(''); }
+  };
   const dream = async () => {
     setBusy('dream');
     try {
@@ -98,6 +107,7 @@ export function ProjectMemoryLayers({ projectId, notify, refreshToken = 0 }: Pro
 
   if (!available || !setting) return null;
   const candidates = notes.filter(note => note.status === 'candidate');
+  const needsReview = notes.filter(note => note.status === 'needs_review');
   const confirmed = notes.filter(note => note.status === 'confirmed');
   return <section className="pj-layer-memory">
     <div className="pj-layer-head">
@@ -115,10 +125,29 @@ export function ProjectMemoryLayers({ projectId, notify, refreshToken = 0 }: Pro
       : <>
         <div className="pj-layer-stats">
           <span>候选 {stats?.candidate ?? 0}</span>
+          <span>待复核 {stats?.needsReview ?? 0}</span>
           <span>已确认 {stats?.confirmed ?? 0}</span>
-          <span>已过期 {stats?.expired ?? 0}</span>
+          <span>已退役 {stats?.retired ?? 0}</span>
           <button type="button" className="pj-link" disabled={busy === 'dream'} onClick={() => void dream()}>{busy === 'dream' ? '核对中…' : '手动核对来源'}</button>
         </div>
+        {needsReview.length > 0 && <ul className="pj-layer-list">
+          {needsReview.map(note => <li key={note.id} className="pj-layer-note is-review">
+            <div className="pj-layer-note-head">
+              <strong>{note.title}</strong>
+              <span className="pj-layer-kind is-trap">待复核 · 连续 {note.staleChecks} 次找不到来源</span>
+            </div>
+            <pre className="pj-layer-body">{note.body}</pre>
+            <div className="pj-layer-meta">
+              <span>来源 {note.provenanceRunId} · 事件 {note.provenanceEventFrom}-{note.provenanceEventTo}</span>
+              <span>置信度 {note.confidence.toFixed(2)}</span>
+              <span>最后核对 {timeLabel(note.lastVerifiedAt)}</span>
+            </div>
+            <div className="pj-layer-actions">
+              <button type="button" className="pj-link pj-ok" disabled={Boolean(busy)} onClick={() => void decide(note, 'approve')}><Check size={12} />重新确认</button>
+              <button type="button" className="pj-link pj-danger" disabled={Boolean(busy)} onClick={() => void retire(note)}><X size={12} />退役</button>
+            </div>
+          </li>)}
+        </ul>}
         {candidates.length === 0
           ? <p className="pj-empty">没有待确认的候选笔记。</p>
           : <ul className="pj-layer-list">
@@ -132,6 +161,7 @@ export function ProjectMemoryLayers({ projectId, notify, refreshToken = 0 }: Pro
                 <span>来源 {note.provenanceRunId} · 事件 {note.provenanceEventFrom}-{note.provenanceEventTo}</span>
                 <span>置信度 {note.confidence.toFixed(2)}</span>
                 <span>最后核对 {timeLabel(note.lastVerifiedAt)}</span>
+                <span>批准于 {timeLabel(note.lastApprovedAt)}</span>
               </div>
               <div className="pj-layer-actions">
                 <button type="button" className="pj-link pj-ok" disabled={Boolean(busy)} onClick={() => void decide(note, 'approve')}><Check size={12} />确认</button>
@@ -154,6 +184,10 @@ export function ProjectMemoryLayers({ projectId, notify, refreshToken = 0 }: Pro
                   <span>来源 {note.provenanceRunId} · 事件 {note.provenanceEventFrom}-{note.provenanceEventTo}</span>
                   <span>置信度 {note.confidence.toFixed(2)}</span>
                   <span>最后核对 {timeLabel(note.lastVerifiedAt)}</span>
+                  <span>批准于 {timeLabel(note.lastApprovedAt)}</span>
+                </div>
+                <div className="pj-layer-actions">
+                  <button type="button" className="pj-link pj-danger" disabled={Boolean(busy)} onClick={() => void retire(note)}><X size={12} />退役</button>
                 </div>
               </li>)}
             </ul>}
@@ -165,7 +199,7 @@ export function ProjectMemoryLayers({ projectId, notify, refreshToken = 0 }: Pro
             : <ul className="pj-layer-snapshots">
               {snapshots.map(snapshot => <li key={snapshot.id} className="pj-layer-snapshot">
                 <div>
-                  <strong>{timeLabel(snapshot.compiledAt)}</strong>
+                  <strong>{timeLabel(snapshot.compiledAt)}{snapshot.pinned ? ' · 已固定' : ''}</strong>
                   <span>{snapshot.noteIds.length} 条笔记 · {formatFileSize(snapshot.bytes)} · {snapshot.hash.slice(0, 8)}</span>
                 </div>
                 <button type="button" className="pj-link" disabled={Boolean(busy) || snapshots[0]?.id === snapshot.id} onClick={() => void rollback(snapshot)}>

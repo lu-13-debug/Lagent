@@ -145,6 +145,7 @@ export const api = {
     return request<{ notes: WorkMemoryNote[]; stats: WorkMemoryStats }>(`/work/projects/${encodeURIComponent(projectId)}/memory-notes${params.size ? `?${params}` : ''}`);
   },
   workMemoryNoteDecision: (noteId: string, decision: 'approve' | 'reject') => request<{ note: WorkMemoryNote; snapshot?: WorkMemorySnapshot | null }>(`/work/memory-notes/${encodeURIComponent(noteId)}/decision`, { method: 'POST', body: JSON.stringify({ decision }) }),
+  workMemoryRetireNote: (noteId: string) => request<{ note: WorkMemoryNote; snapshot?: WorkMemorySnapshot | null }>(`/work/memory-notes/${encodeURIComponent(noteId)}/retire`, { method: 'POST' }),
   workMemorySnapshots: (projectId: string, limit = 20) => request<{ snapshots: WorkMemorySnapshot[] }>(`/work/projects/${encodeURIComponent(projectId)}/injected-snapshots?limit=${limit}`),
   workMemorySnapshot: (projectId: string, snapshotId: string) => request<WorkMemorySnapshot>(`/work/projects/${encodeURIComponent(projectId)}/injected-snapshots/${encodeURIComponent(snapshotId)}`),
   workRollbackMemorySnapshot: (projectId: string, snapshotId: string) => request<{ snapshot: WorkMemorySnapshot }>(`/work/projects/${encodeURIComponent(projectId)}/injected-snapshots/${encodeURIComponent(snapshotId)}/rollback`, { method: 'POST' }),
