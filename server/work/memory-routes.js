@@ -112,4 +112,13 @@ export function registerMemoryRoutes(app, { engine, enabled = false } = {}) {
       res.json({ dream: notes().dreamOnce(req.params.id, { trigger: 'manual' }) });
     } catch (error) { fail(res, error, '核对记忆来源失败'); }
   });
+
+  // 手动重编译：忽略 pin 与同 hash 复用，新建一份非固定快照；没有可注入笔记时返回 null。
+  app.post('/api/work/projects/:id/memory-recompile', (req, res) => {
+    try {
+      project(req.params.id);
+      assertEnabled(req.params.id);
+      res.json({ snapshot: injection().recompile(req.params.id) });
+    } catch (error) { fail(res, error, '重新编译注入快照失败'); }
+  });
 }

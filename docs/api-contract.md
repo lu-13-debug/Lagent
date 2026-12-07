@@ -371,7 +371,8 @@ outbox 默认关闭；`LAGENT_WORK_OUTBOX=1` 时启用，工单启动先入队�
 - `POST /api/work/memory-notes/:noteId/retire` → `{note,snapshot}`。仅 `confirmed` / `needs_review` 可退役；保留来源，`status='retired'`，不再注入；其它状态返回 409 `MEMORY_NOTE_NOT_RETIRABLE`。
 - `GET /api/work/projects/:id/injected-snapshots?limit=` → `{snapshots:[{id,compiledAt,noteIds,pageIds,bytes,hash,previousSnapshotId,pinned}]}`，列表不含正文。
 - `GET /api/work/projects/:id/injected-snapshots/:snapshotId` → 快照详情，额外含 `content`；不存在返回 404 `MEMORY_SNAPSHOT_NOT_FOUND`。
-- `POST /api/work/projects/:id/injected-snapshots/:snapshotId/rollback` → `{snapshot}`。不删历史，用目标快照内容新建当前快照（`pinned:true`），`previousSnapshotId` 指向回滚前最新快照；在用户再次批准/新增笔记前保持该内容。
+- `POST /api/work/projects/:id/injected-snapshots/:snapshotId/rollback` → `{snapshot}`。不删历史，用目标快照内容新建当前快照（`pinned:true`），`previousSnapshotId` 指向回滚前最新快照。pin 只豁免 `superseded`；快照内笔记退役、待复核、驳回、低于阈值、过期或删除时 pin 失效并重编译，没有可注入笔记则返回空、旧 digest 接管。
+- `POST /api/work/projects/:id/memory-recompile` → `{snapshot}`。强制新建一份非 `pinned` 快照（忽略同 hash 复用）；没有可注入笔记时 `snapshot:null`。
 - `POST /api/work/projects/:id/memory-dream` → `{dream:{dreamRunId,checked,verified,stale,needsReview,report}}`。手动来源复核：命中 threadId 或 runId/ticketId + owner 时更新 `lastVerifiedAt`；缺失来源置信度 -0.2，连续达到 `LAGENT_MEMORY_DREAM_STALE_LIMIT`（默认 3）次转 `needs_review`，不删除。
 
 注入上限：`LAGENT_MEMORY_INJECT_MAX_LINES`（默认 200）、`LAGENT_MEMORY_INJECT_MAX_BYTES`（默认 8192）先到者为准；`LAGENT_MEMORY_INJECT_MIN_CONFIDENCE`（默认 0.5）以下的 confirmed 不注入。没有可注入笔记时继续使用旧项目 digest。设计、数据流与回滚见 `docs/memory-layers.md`。

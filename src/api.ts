@@ -138,7 +138,7 @@ export const api = {
   // 记忆分层 P0：全局开关关闭时这些接口是 404，界面据此隐藏整块区域。
   workMemorySettings: (projectId: string) => request<WorkMemorySetting>(`/work/projects/${encodeURIComponent(projectId)}/memory-settings`),
   workSaveMemorySettings: (projectId: string, enabled: boolean) => request<WorkMemorySetting>(`/work/projects/${encodeURIComponent(projectId)}/memory-settings`, { method: 'PUT', body: JSON.stringify({ enabled }) }),
-  workMemoryNotes: (projectId: string, options: { status?: 'candidate' | 'confirmed' | 'rejected' | 'superseded'; limit?: number } = {}) => {
+  workMemoryNotes: (projectId: string, options: { status?: 'candidate' | 'confirmed' | 'needs_review' | 'retired' | 'rejected' | 'superseded'; limit?: number } = {}) => {
     const params = new URLSearchParams();
     if (options.status) params.set('status', options.status);
     if (options.limit) params.set('limit', String(options.limit));
@@ -150,6 +150,7 @@ export const api = {
   workMemorySnapshot: (projectId: string, snapshotId: string) => request<WorkMemorySnapshot>(`/work/projects/${encodeURIComponent(projectId)}/injected-snapshots/${encodeURIComponent(snapshotId)}`),
   workRollbackMemorySnapshot: (projectId: string, snapshotId: string) => request<{ snapshot: WorkMemorySnapshot }>(`/work/projects/${encodeURIComponent(projectId)}/injected-snapshots/${encodeURIComponent(snapshotId)}/rollback`, { method: 'POST' }),
   workMemoryDream: (projectId: string) => request<{ dream: WorkMemoryDream }>(`/work/projects/${encodeURIComponent(projectId)}/memory-dream`, { method: 'POST' }),
+  workMemoryRecompile: (projectId: string) => request<{ snapshot: WorkMemorySnapshot | null }>(`/work/projects/${encodeURIComponent(projectId)}/memory-recompile`, { method: 'POST' }),
   workDeleteProject: (id: string) => request<{ id: string }>(`/work/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   workRenameProject: (id: string, name: string) => request<{ project: WorkProject }>(`/work/projects/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
   workProjectSessions: (id: string, executor?: string) => request<{ sessions: WorkProjectSession[] }>(`/work/projects/${encodeURIComponent(id)}/sessions${executor ? `?executor=${encodeURIComponent(executor)}` : ''}`),

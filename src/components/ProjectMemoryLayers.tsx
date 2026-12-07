@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, RotateCcw, X } from 'lucide-react';
+import { Check, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { api } from '../api';
 import { formatFileSize } from './ProjectFilePreview';
 import type { WorkMemoryNote, WorkMemorySetting, WorkMemorySnapshot, WorkMemoryStats } from '../superagent';
@@ -90,7 +90,16 @@ export function ProjectMemoryLayers({ projectId, notify, refreshToken = 0 }: Pro
     setBusy('dream');
     try {
       const { dream: result } = await api.workMemoryDream(projectId);
-      notify(`来源核对完成：${result.verified} 条仍有事件来源，${result.stale} 条已找不到来源（只降置信度，不自动改状态）。`);
+      notify(`来源核对完成：${result.verified} 条仍有事件来源，${result.stale} 条已找不到来源${result.needsReview ? `，${result.needsReview} 条转入待复核` : ''}。`);
+      await load();
+    } catch (cause) { notify((cause as Error).message, true); }
+    finally { setBusy(''); }
+  };
+  const recompile = async () => {
+    setBusy('recompile');
+    try {
+      const { snapshot } = await api.workMemoryRecompile(projectId);
+      notify(snapshot ? '已重新编译注入快照，下一次会话使用新内容。' : '没有可注入的已确认笔记；注入内容为空，旧 digest 会接管。');
       await load();
     } catch (cause) { notify((cause as Error).message, true); }
     finally { setBusy(''); }
@@ -192,7 +201,11 @@ export function ProjectMemoryLayers({ projectId, notify, refreshToken = 0 }: Pro
             </ul>}
         </details>
         <details className="pj-layer-fold">
-          <summary>注入快照 {snapshots.length} 份</summary>
+          <summary>注入快照 {snapshots.length} 份
+            <button type="button" className="pj-link" disabled={Boolean(busy)} onClick={event => { event.preventDefault(); event.stopPropagation(); void recompile(); }}>
+              <RefreshCw size={12} />{busy === 'recompile' ? '编译中…' : '重新编译'}
+            </button>
+          </summary>
           {snapshots.length === 0
             ? <p className="pj-empty">确认至少一条笔记后会生成第一份快照。</p>
             : <ul className="pj-layer-snapshots">

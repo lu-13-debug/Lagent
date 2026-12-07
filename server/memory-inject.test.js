@@ -155,6 +155,70 @@ test('回滚快照会被固定：笔记被替换后仍保持旧注入，直到�
   assert.equal(injection.latest('p1').pinned, false);
 });
 
+test('回滚后退役快照内笔记会让 pin 失效，注入为空并让旧 digest 接管', t => {
+  const { notes, injection } = fixture(t);
+  const first = confirm(notes, 1);
+  const source = injection.compile('p1');
+  const second = confirm(notes, 2);
+  injection.compile('p1');
+  const rolled = injection.rollback('p1', source.id);
+  assert.equal(rolled.pinned, true);
+  assert.match(injection.blockFor('p1'), /规则 1/);
+  assert.doesNotMatch(injection.blockFor('p1'), /规则 2/, 'pin 期间保持回滚内容');
+
+  notes.retire(first.id);
+  const after = injection.blockFor('p1');
+  assert.doesNotMatch(after, /规则 1/, '退役后 pin 必须失效，不能继续注入旧笔记');
+  assert.match(after, /规则 2/, 'pin 失效后按当前可注入笔记重编译');
+  assert.equal(injection.latest('p1').pinned, false);
+  assert.equal(injection.ready('p1'), true);
+
+  notes.retire(second.id);
+  assert.equal(notes.listConfirmed('p1').length, 0);
+  assert.equal(injection.blockFor('p1'), '');
+  assert.equal(injection.ready('p1'), false, '没有可注入内容时应交回旧 digest');
+});
+
+test('回滚后 dreaming 把笔记降为待复核，pin 失效且不再注入', t => {
+  const { notes, injection } = fixture(t);
+  const first = notes.createCandidate(noteInput(1, { provenanceThreadId: 'missing-thread', confidence: 0.9 })).note;
+  notes.approve(first.id);
+  const source = injection.compile('p1');
+  const second = notes.createCandidate(noteInput(2, { provenanceThreadId: 'missing-thread', confidence: 0.9 })).note;
+  notes.approve(second.id);
+  injection.compile('p1');
+  injection.rollback('p1', source.id);
+  assert.match(injection.blockFor('p1'), /规则 1/);
+
+  assert.equal(notes.dreamOnce('p1').needsReview, 0);
+  assert.equal(notes.dreamOnce('p1').needsReview, 0);
+  assert.equal(notes.dreamOnce('p1').needsReview, 2);
+  assert.equal(notes.get(first.id).status, 'needs_review');
+  assert.equal(injection.blockFor('p1'), '', '待复核笔记不能继续靠 pin 注入');
+  assert.equal(injection.ready('p1'), false);
+});
+
+test('手动重编译忽略 pin，生成非固定快照；没有笔记时返回 null', t => {
+  const { notes, injection } = fixture(t);
+  const first = confirm(notes, 1);
+  const source = injection.compile('p1');
+  const second = confirm(notes, 2);
+  injection.compile('p1');
+  const rolled = injection.rollback('p1', source.id);
+  assert.equal(rolled.pinned, true);
+
+  const rebuilt = injection.recompile('p1');
+  assert.notEqual(rebuilt.id, rolled.id);
+  assert.equal(rebuilt.pinned, false);
+  assert.match(rebuilt.content, /规则 1/);
+  assert.match(rebuilt.content, /规则 2/);
+  assert.equal(injection.latest('p1').id, rebuilt.id);
+
+  notes.retire(first.id);
+  notes.retire(second.id);
+  assert.equal(injection.recompile('p1'), null);
+});
+
 test('超过细节条数的笔记在索引里仍有一行摘要，不是死链接', t => {
   const { notes, injection } = fixture(t, { detailNotes: 2 });
   for (let index = 1; index <= 8; index += 1) confirm(notes, index);

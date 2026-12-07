@@ -33,6 +33,7 @@ async function mockShell(page: any, options: { enabled?: boolean } = {}) {
   const decisions: any[] = [];
   const rollbacks: string[] = [];
   const retires: string[] = [];
+  let recompiles = 0;
   await page.route('**/api/runtime', route => route.fulfill({ json: { mode: 'cloud', authRequired: true, serviceName: 'Lagent', version: '1.2.0', capabilities: { superagent: true, memory: true } } }));
   await page.route('**/api/work/events', route => route.abort());
   await page.route('**/api/work/bootstrap', route => route.fulfill({ json: {
@@ -76,8 +77,12 @@ async function mockShell(page: any, options: { enabled?: boolean } = {}) {
     return route.fulfill({ json: { note: { ...confirmed, status: 'retired' }, snapshot: null } });
   });
   await page.route('**/api/work/projects/p1/memory-dream', route => route.fulfill({
-    json: { dream: { dreamRunId: 'd1', checked: 2, verified: 1, stale: 1, report: { verified: 1, stale: 1 } } }
+    json: { dream: { dreamRunId: 'd1', checked: 2, verified: 1, stale: 1, needsReview: 0, report: { verified: 1, stale: 1, needsReview: 0 } } }
   }));
+  await page.route('**/api/work/projects/p1/memory-recompile', route => {
+    recompiles += 1;
+    return route.fulfill({ json: { snapshot: { ...latestSnapshot, id: 's4', pinned: false, previousSnapshotId: 's2' } } });
+  });
   await page.route('**/api/work/projects/p1/injected-snapshots**', route => {
     const request = route.request();
     if (request.method() === 'POST') {
@@ -87,7 +92,7 @@ async function mockShell(page: any, options: { enabled?: boolean } = {}) {
     }
     return route.fulfill({ json: { snapshots: [latestSnapshot, snapshot] } });
   });
-  return { decisions, rollbacks, retires };
+  return { decisions, rollbacks, retires, recompiles: () => recompiles };
 }
 
 test('项目记忆页展示候选来源，可确认并回滚注入快照', async ({ page }) => {
@@ -115,6 +120,9 @@ test('项目记忆页展示候选来源，可确认并回滚注入快照', async
   await older.getByRole('button', { name: '回滚至此' }).click();
   await expect.poll(() => calls.rollbacks.length).toBe(1);
   expect(calls.rollbacks[0]).toBe('s1');
+
+  await page.getByRole('button', { name: '重新编译' }).click();
+  await expect.poll(() => calls.recompiles()).toBe(1);
 
   await page.locator('.pj-layer-fold summary').filter({ hasText: '已确认笔记' }).click();
   const confirmedNote = page.locator('.pj-layer-note').filter({ hasText: '构建产物不进仓库' });

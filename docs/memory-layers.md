@@ -77,15 +77,17 @@ P0 不包含：自动确认、定时 dreaming、多 Agent 一页一写、Wiki/re
 - 内容不含编译时间，因此同内容重复编译会复用快照；时间只存在 `injected_snapshots.compiled_at`。
 - 新快照通过 `previous_snapshot_id` 串成链。
 - 没有可注入笔记时注入块为空，`memory-context` 继续返回旧 digest / 失败教训；第一条 confirmed 出现后才切换。
-- `blockFor` 的复用条件：快照中的笔记当前仍全部存在，且快照编译时间不早于最新笔记更新时间。
+- `blockFor` 的复用条件：快照中的笔记当前仍存在且仍可注入，且快照编译时间不早于最近一次用户批准时间。
 
-### 回滚与固定
+### 回滚、固定与手动重编译
 
 回滚不删除历史，也不修改旧行：
 
 1. 取目标快照的 `content / note_ids / bytes / hash`。
 2. 新建一份「当前快照」，`previous_snapshot_id` 指向回滚前的最新快照，并标记 `pinned=1`。
-3. `blockFor` 优先返回 pinned 快照，即使其中笔记后来被 supersede/retire；只有用户再次批准/新增笔记，或手动重编译产生更新的快照后才让位。
+3. pin 只豁免 `superseded`：快照内笔记被 supersede 后旧注入仍保留。任一条笔记变为 `retired` / `needs_review` / `rejected`、低于置信度阈值、已过期或已删除，pin 立即失效，按当前可注入笔记重编译；没有可注入笔记时返回空，旧 digest 接管。
+4. 新笔记被批准（`last_approved_at` 晚于快照编译时间）时 pin 让位，新快照包含新笔记；dreaming 只更新核对时间，不解除 pin。
+5. `POST /api/work/projects/:id/memory-recompile` 强制新建一份非 pinned 快照，忽略 pin 与同 hash 复用；没有可注入笔记时返回 `{ snapshot: null }`。
 
 这样审计链完整，回滚可再次回滚。
 

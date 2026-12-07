@@ -213,3 +213,38 @@ test('已确认笔记可以人工退役，退役后不再进入注入快照', as
   assert.equal(f.engine.memoryNotes.list(f.project.id, { status: 'retired' }).length, 1);
   assert.equal(f.engine.memoryInjection.blockFor(f.project.id), '');
 });
+
+test('手动重编译忽略固定快照，生成非固定快照；没有笔记时返回空', async t => {
+  const f = fixture(t);
+  await invoke(f.app, '/api/work/projects/:id/memory-settings', {
+    method: 'PUT', params: { id: f.project.id }, body: { enabled: true }
+  });
+  const first = f.engine.memoryNotes.createCandidate(candidate(f.project.id, 1));
+  const second = f.engine.memoryNotes.createCandidate(candidate(f.project.id, 2));
+  const approved = await decide(f.app, first.note.id, 'approve');
+  await decide(f.app, second.note.id, 'approve');
+  await invoke(f.app, '/api/work/projects/:id/injected-snapshots/:snapshotId/rollback', {
+    method: 'POST', params: { id: f.project.id, snapshotId: approved.snapshot.id }
+  });
+  assert.equal(f.engine.memoryInjection.latest(f.project.id).pinned, true);
+
+  const rebuilt = await invoke(f.app, '/api/work/projects/:id/memory-recompile', {
+    method: 'POST', params: { id: f.project.id }
+  });
+  assert.equal(rebuilt.status, 200);
+  assert.equal(rebuilt.snapshot.pinned, false);
+  assert.match(rebuilt.snapshot.content, /项目规则 1/);
+  assert.match(rebuilt.snapshot.content, /项目规则 2/);
+  assert.equal(f.engine.memoryInjection.latest(f.project.id).id, rebuilt.snapshot.id);
+
+  for (const note of [first, second]) {
+    await invoke(f.app, '/api/work/memory-notes/:noteId/retire', {
+      method: 'POST', params: { noteId: note.note.id }
+    });
+  }
+  const empty = await invoke(f.app, '/api/work/projects/:id/memory-recompile', {
+    method: 'POST', params: { id: f.project.id }
+  });
+  assert.equal(empty.status, 200);
+  assert.equal(empty.snapshot, null);
+});

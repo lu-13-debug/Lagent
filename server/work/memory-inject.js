@@ -126,7 +126,7 @@ export function createMemoryInjection({
     );
   }
 
-  function compile(projectId, { at = now() } = {}) {
+  function compile(projectId, { at = now(), force = false } = {}) {
     const id = text(projectId, 100);
     if (!id) throw snapshotError('项目 id 无效');
     if (!enabledFor(id)) return null;
@@ -136,7 +136,7 @@ export function createMemoryInjection({
     if (!composed) return null;
     const hash = createHash('sha256').update(composed.content).digest('hex');
     const previous = latest(id);
-    if (previous && previous.hash === hash && JSON.stringify(previous.noteIds) === JSON.stringify(composed.noteIds)) {
+    if (!force && previous && previous.hash === hash && JSON.stringify(previous.noteIds) === JSON.stringify(composed.noteIds)) {
       return previous;
     }
     const snapshot = {
@@ -156,17 +156,40 @@ export function createMemoryInjection({
     return snapshot;
   }
 
+  // pin 只豁免 superseded；退役、待复核、驳回、低于阈值、过期或已删除都会让 pin 失效。
+  function pinStillValid(previous, notes) {
+    if (!previous?.pinned) return false;
+    const nowMs = Date.parse(now()) || Date.now();
+    for (const id of previous.noteIds) {
+      let note;
+      try { note = memoryNotes.get(id); } catch { return false; }
+      if (!note || note.projectId !== previous.projectId) return false;
+      if (note.status === 'superseded') continue;
+      if (note.status !== 'confirmed') return false;
+      if (Number(note.confidence) < limitConfidence) return false;
+      if (note.validTo && Date.parse(note.validTo) <= nowMs) return false;
+    }
+    // 用批准时间判断“是否有新的用户决定”；dreaming 只更新核对时间，不应解除 pin。
+    const newest = notes.length
+      ? Math.max(...notes.map(note => Date.parse(note.lastApprovedAt || note.validFrom || note.createdAt || '') || 0))
+      : 0;
+    return Date.parse(previous.compiledAt) >= newest;
+  }
+
   function blockFor(projectId) {
     try {
       if (!enabledFor(projectId)) return '';
       const notes = injectable(projectId);
       const previous = latest(projectId);
       if (previous) {
+        if (previous.pinned) {
+          if (pinStillValid(previous, notes)) return previous.content;
+          // pin 失效后按当前可注入笔记重编译；没有笔记就交给旧 digest。
+          return notes.length ? compile(projectId)?.content || '' : '';
+        }
         const newest = notes.length
           ? Math.max(...notes.map(note => Date.parse(note.updatedAt || note.createdAt || '') || 0))
           : 0;
-        // 回滚快照会 pinned；在用户再次批准/新增笔记或手动重编译之前，保持旧内容。
-        if (previous.pinned && Date.parse(previous.compiledAt) >= newest) return previous.content;
         if (!notes.length) return '';
         const currentIds = new Set(notes.map(note => note.id));
         const removed = previous.noteIds.some(id => !currentIds.has(id));
@@ -180,12 +203,21 @@ export function createMemoryInjection({
     }
   }
 
-  // 旧项目 digest 是否应该让位：存在可注入笔记，或当前有固定回滚快照。
+  // 手动重编译：忽略 pin 与同 hash 复用，强制生成一份新的非固定快照；没有可注入笔记返回 null。
+  function recompile(projectId) {
+    const id = text(projectId, 100);
+    if (!id) throw snapshotError('项目 id 无效');
+    return compile(id, { force: true });
+  }
+
+  // 旧项目 digest 是否应该让位：存在有效 pin，或存在可注入笔记。
   function ready(projectId) {
     try {
       if (!enabledFor(projectId)) return false;
-      if (latest(projectId)?.pinned) return true;
-      return injectable(projectId, { limit: 1 }).length > 0;
+      const notes = injectable(projectId);
+      const previous = latest(projectId);
+      if (previous?.pinned && pinStillValid(previous, notes)) return true;
+      return notes.length > 0;
     } catch {
       return false;
     }
@@ -237,6 +269,7 @@ export function createMemoryInjection({
     enabledFor,
     limits: { maxLines: limitLines, maxBytes: limitBytes, detailNotes: limitDetails, minConfidence: limitConfidence },
     compile,
+    recompile,
     blockFor,
     ready,
     latest,
