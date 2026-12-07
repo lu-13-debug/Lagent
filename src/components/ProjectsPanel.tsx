@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bot, Brain, Check, ChevronLeft, ChevronRight, ClipboardCopy, Download, File as FileIcon, Folder, FolderGit2, FolderOpen, History, Inbox, LayoutDashboard, Package, Plus, RefreshCw, RotateCcw, Save, Sparkles, Trash2, X } from 'lucide-react';
+import { Bot, Brain, ChevronLeft, ChevronRight, ClipboardCopy, Download, File as FileIcon, Folder, FolderGit2, FolderOpen, History, Inbox, LayoutDashboard, Package, Plus, RefreshCw, Save, Sparkles, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { Modal } from './ui';
 import { AsyncRegion } from './AsyncRegion';
 import { ProjectFiles } from './ProjectFiles';
+import { ProjectMemoryLayers } from './ProjectMemoryLayers';
 import { ReviewPanel } from './ReviewPanel';
 import { FileKindIcon, FILE_KIND_LABELS, FilePreviewBody, fileKindFromPath, formatFileSize, formatFileTime, useProjectFilePreview } from './ProjectFilePreview';
-import type { WorkProject, WorkProjectBrief, WorkProjectChange, WorkProjectChat, WorkProjectMemory, WorkProjectSession, WorkWorktree, WorkMemoryNote, WorkMemorySetting, WorkMemorySnapshot, WorkMemoryStats } from '../superagent';
+import type { WorkProject, WorkProjectBrief, WorkProjectChange, WorkProjectChat, WorkProjectMemory, WorkProjectSession, WorkWorktree } from '../superagent';
 import { STATUS_LABELS } from '../status';
 import { EXECUTOR_LABELS } from '../executor-label';
 import '../projects.css';
@@ -14,10 +15,6 @@ import '../projects.css';
 const WORKSPACE_STATUS: Record<string, string> = {
   ready: '待开始', working: '执行中', review: '待复核', committed: '已提交',
   merged: '已合并', released: '已释放', removed: '已删除', failed: '失败'
-};
-
-const MEMORY_KIND_LABELS: Record<string, string> = {
-  rule: '规则', trap: '陷阱', decision: '决策', constraint: '约束', fact: '事实', preference: '偏好'
 };
 
 type Props = {
@@ -74,13 +71,7 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
   const [tab, setTab] = useState<'overview' | 'chat' | 'files' | 'archive' | 'memory' | 'artifacts'>('chat');
   const [memory, setMemory] = useState<WorkProjectMemory | null>(null);
   const [memoryBusy, setMemoryBusy] = useState('');
-  // 记忆分层：接口 404 表示服务端没开，整块区域保持隐藏。
-  const [layerAvailable, setLayerAvailable] = useState(false);
-  const [layerSetting, setLayerSetting] = useState<WorkMemorySetting | null>(null);
-  const [layerNotes, setLayerNotes] = useState<WorkMemoryNote[]>([]);
-  const [layerStats, setLayerStats] = useState<WorkMemoryStats | null>(null);
-  const [layerSnapshots, setLayerSnapshots] = useState<WorkMemorySnapshot[]>([]);
-  const [layerBusy, setLayerBusy] = useState('');
+  const [memoryRefresh, setMemoryRefresh] = useState(0);
   const [brief, setBrief] = useState<WorkProjectBrief | null>(null);
   const [briefDraft, setBriefDraft] = useState({ goal: '', summary: '', keyPoints: '', decisions: '', constraints: '', openQuestions: '', nextSteps: '', verifyCommands: '' });
   const [changes, setChanges] = useState<WorkProjectChange[]>([]);
@@ -397,36 +388,6 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
   useEffect(() => {
     if ((tab === 'overview' || tab === 'artifacts') && !brief) void loadArchive();
   }, [tab, brief, activeProjectId]);
-  const loadLayers = async (projectId = activeProjectId) => {
-    if (!projectId) return;
-    setLayerBusy('load');
-    try {
-      const setting = await api.workMemorySettings(projectId);
-      setLayerSetting(setting);
-      setLayerAvailable(true);
-      if (!setting.enabled) {
-        setLayerNotes([]);
-        setLayerStats(null);
-        setLayerSnapshots([]);
-        return;
-      }
-      const [listed, snapshots] = await Promise.all([
-        api.workMemoryNotes(projectId, { limit: 100 }),
-        api.workMemorySnapshots(projectId)
-      ]);
-      setLayerNotes(listed.notes);
-      setLayerStats(listed.stats);
-      setLayerSnapshots(snapshots.snapshots);
-    } catch (cause) {
-      // 没开全局开关时接口是 404：安静地隐藏，不影响原有项目记忆。
-      if ((cause as { status?: number }).status === 404) {
-        setLayerAvailable(false);
-        setLayerSetting(null);
-        return;
-      }
-      notify((cause as Error).message, true);
-    } finally { setLayerBusy(''); }
-  };
   const loadMemory = async (projectId = activeProjectId) => {
     if (!projectId) return;
     setMemoryBusy('load');
@@ -434,53 +395,11 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
       setMemory(await api.workProjectMemory(projectId));
     } catch (cause) { notify((cause as Error).message, true); }
     finally { setMemoryBusy(''); }
-    await loadLayers(projectId);
+    setMemoryRefresh(value => value + 1);
   };
   const openMemory = () => {
     setTab('memory');
     if (!memory) void loadMemory();
-    else void loadLayers();
-  };
-  const saveLayerSetting = async (enabled: boolean) => {
-    if (!project) return;
-    setLayerBusy('toggle');
-    try {
-      const next = await api.workSaveMemorySettings(project.id, enabled);
-      setLayerSetting(next);
-      notify(enabled ? '已开启经验记忆：确认后的笔记会注入新会话。' : '已关闭经验记忆；已有笔记与快照保留。');
-      await loadLayers(project.id);
-    } catch (cause) { notify((cause as Error).message, true); }
-    finally { setLayerBusy(''); }
-  };
-  const decideLayerNote = async (note: WorkMemoryNote, decision: 'approve' | 'reject') => {
-    if (!project) return;
-    setLayerBusy(note.id);
-    try {
-      await api.workMemoryNoteDecision(note.id, decision);
-      notify(decision === 'approve' ? '已确认这条笔记，会进入下一次注入快照。' : '已驳回这条笔记。');
-      await loadLayers(project.id);
-    } catch (cause) { notify((cause as Error).message, true); }
-    finally { setLayerBusy(''); }
-  };
-  const runLayerDream = async () => {
-    if (!project) return;
-    setLayerBusy('dream');
-    try {
-      const { dream } = await api.workMemoryDream(project.id);
-      notify(`来源核对完成：${dream.verified} 条仍有事件来源，${dream.stale} 条已找不到来源（只降置信度，不自动改状态）。`);
-      await loadLayers(project.id);
-    } catch (cause) { notify((cause as Error).message, true); }
-    finally { setLayerBusy(''); }
-  };
-  const rollbackLayer = async (snapshot: WorkMemorySnapshot) => {
-    if (!project) return;
-    setLayerBusy(snapshot.id);
-    try {
-      await api.workRollbackMemorySnapshot(project.id, snapshot.id);
-      notify('已回滚到这份注入快照；之后的新会话会使用它。');
-      await loadLayers(project.id);
-    } catch (cause) { notify((cause as Error).message, true); }
-    finally { setLayerBusy(''); }
   };
   const removeMemory = async (memoryId: string) => {
     if (!project) return;
@@ -555,9 +474,6 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
     } catch { notify('复制失败，请允许浏览器访问剪贴板后重试。', true); }
     finally { setArchiveBusy(''); }
   };
-  const candidateNotes = layerNotes.filter(note => note.status === 'candidate');
-  const confirmedNotes = layerNotes.filter(note => note.status === 'confirmed');
-  const timeLabel = (value: string | null) => value ? new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '未核对';
   return <section className={`pj-page${projectMode ? ' pj-projectpage' : ''}`}>
     {projectMode && <header className="pj-head">
       <div>
@@ -767,83 +683,7 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
               <strong>项目记忆</strong>
               <button type="button" className="pj-link" onClick={() => void loadMemory()} disabled={memoryBusy === 'load'}>{memoryBusy === 'load' ? '读取中…' : '刷新'}</button>
             </div>
-            {layerAvailable && layerSetting && <section className="pj-layer-memory">
-              <div className="pj-layer-head">
-                <div>
-                  <strong>经验记忆</strong>
-                  <p className="pj-note">执行后提取候选笔记；人工确认后才注入新会话。</p>
-                </div>
-                <label className="pj-layer-toggle">
-                  <input type="checkbox" checked={layerSetting.enabled} disabled={layerBusy === 'toggle'} onChange={event => void saveLayerSetting(event.target.checked)} />
-                  启用
-                </label>
-              </div>
-              {!layerSetting.enabled
-                ? <p className="pj-empty">开启后，新会话开始时只读注入已确认的规则；候选笔记不会自动生效。</p>
-                : <>
-                  <div className="pj-layer-stats">
-                    <span>候选 {layerStats?.candidate ?? 0}</span>
-                    <span>已确认 {layerStats?.confirmed ?? 0}</span>
-                    <span>已过期 {layerStats?.expired ?? 0}</span>
-                    <button type="button" className="pj-link" disabled={layerBusy === 'dream'} onClick={() => void runLayerDream()}>{layerBusy === 'dream' ? '核对中…' : '手动核对来源'}</button>
-                  </div>
-                  {candidateNotes.length === 0
-                    ? <p className="pj-empty">没有待确认的候选笔记。</p>
-                    : <ul className="pj-layer-list">
-                      {candidateNotes.map(note => <li key={note.id} className="pj-layer-note">
-                        <div className="pj-layer-note-head">
-                          <strong>{note.title}</strong>
-                          <span className={`pj-layer-kind is-${note.kind}`}>{MEMORY_KIND_LABELS[note.kind] || note.kind}</span>
-                        </div>
-                        <pre className="pj-layer-body">{note.body}</pre>
-                        <div className="pj-layer-meta">
-                          <span>来源 {note.provenanceRunId} · 事件 {note.provenanceEventFrom}-{note.provenanceEventTo}</span>
-                          <span>置信度 {note.confidence.toFixed(2)}</span>
-                          <span>最后核对 {timeLabel(note.lastVerifiedAt)}</span>
-                        </div>
-                        <div className="pj-layer-actions">
-                          <button type="button" className="pj-link pj-ok" disabled={Boolean(layerBusy)} onClick={() => void decideLayerNote(note, 'approve')}><Check size={12} />确认</button>
-                          <button type="button" className="pj-link pj-danger" disabled={Boolean(layerBusy)} onClick={() => void decideLayerNote(note, 'reject')}><X size={12} />驳回</button>
-                        </div>
-                      </li>)}
-                    </ul>}
-                  <details className="pj-layer-fold">
-                    <summary>已确认笔记 {confirmedNotes.length} 条</summary>
-                    {confirmedNotes.length === 0
-                      ? <p className="pj-empty">还没有确认的笔记。</p>
-                      : <ul className="pj-layer-list">
-                        {confirmedNotes.map(note => <li key={note.id} className="pj-layer-note">
-                          <div className="pj-layer-note-head">
-                            <strong>{note.title}</strong>
-                            <span className={`pj-layer-kind is-${note.kind}`}>{MEMORY_KIND_LABELS[note.kind] || note.kind}</span>
-                          </div>
-                          <pre className="pj-layer-body">{note.body}</pre>
-                          <div className="pj-layer-meta">
-                            <span>来源 {note.provenanceRunId} · 事件 {note.provenanceEventFrom}-{note.provenanceEventTo}</span>
-                            <span>置信度 {note.confidence.toFixed(2)}</span>
-                            <span>最后核对 {timeLabel(note.lastVerifiedAt)}</span>
-                          </div>
-                        </li>)}
-                      </ul>}
-                  </details>
-                  <details className="pj-layer-fold">
-                    <summary>注入快照 {layerSnapshots.length} 份</summary>
-                    {layerSnapshots.length === 0
-                      ? <p className="pj-empty">确认至少一条笔记后会生成第一份快照。</p>
-                      : <ul className="pj-layer-snapshots">
-                        {layerSnapshots.map(snapshot => <li key={snapshot.id} className="pj-layer-snapshot">
-                          <div>
-                            <strong>{timeLabel(snapshot.compiledAt)}</strong>
-                            <span>{snapshot.noteIds.length} 条笔记 · {formatFileSize(snapshot.bytes)} · {snapshot.hash.slice(0, 8)}</span>
-                          </div>
-                          <button type="button" className="pj-link" disabled={Boolean(layerBusy) || layerSnapshots[0]?.id === snapshot.id} onClick={() => void rollbackLayer(snapshot)}>
-                            <RotateCcw size={12} />{layerSnapshots[0]?.id === snapshot.id ? '当前' : '回滚至此'}
-                          </button>
-                        </li>)}
-                      </ul>}
-                  </details>
-                </>}
-            </section>}
+            {activeProjectId && <ProjectMemoryLayers projectId={activeProjectId} notify={notify} refreshToken={memoryRefresh} />}
             <div className="pj-memory-subhead">
               <strong>运行记录</strong>
               <span className="pj-note">每次执行后自动记录改动与待办；新会话会先读到它。</span>
