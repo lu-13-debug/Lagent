@@ -62,7 +62,7 @@ function runGroup({ memory, dreaming }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lagent-memory-eval-'));
   const store = new Store(path.join(dir, 'data'));
   const notes = createMemoryNotes(store, { ownerId: 'eval', masterEnabled: true });
-  const injection = createMemoryInjection({ store, memoryNotes: notes });
+  const injection = createMemoryInjection({ store, memoryNotes: notes, minConfidence: threshold });
   let dreamRun = null;
   try {
     notes.saveSettings(projectId, { enabled: true });
@@ -165,7 +165,7 @@ const base = groups[0];
 const best = groups[3];
 console.log(`\n对照 ${base.id}：成功率 ${(base.successRate * 100).toFixed(0)}%，错误笔记事故 ${base.wrongNoteIncidents}`);
 console.log(`最优 ${best.id}：成功率 ${(best.successRate * 100).toFixed(0)}%，步数 ${best.steps}，人工介入 ${best.humanInterventions}，错误笔记事故 ${best.wrongNoteIncidents}`);
-console.log('说明：dreaming 列在 memory off 时不执行；P0 的 dreaming 只做来源复核并降置信度，不改状态。');
+console.log('说明：dreaming 列在 memory off 时不执行；单次 stale 只降置信度，连续达到上限才转待复核。');
 
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
 fs.writeFileSync(outPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');

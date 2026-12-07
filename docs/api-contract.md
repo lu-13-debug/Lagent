@@ -366,14 +366,15 @@ outbox 默认关闭；`LAGENT_WORK_OUTBOX=1` 时启用，工单启动先入队�
 
 - `GET /api/work/projects/:id/memory-settings` → `{projectId,enabled,updatedAt}`。
 - `PUT /api/work/projects/:id/memory-settings {enabled:boolean}` → 同上。
-- `GET /api/work/projects/:id/memory-notes?status=candidate|confirmed|rejected|superseded&limit=` → `{notes,stats}`。`notes` 为笔记数组，含来源 `provenanceRunId / provenanceThreadId / provenanceEventFrom / provenanceEventTo`、`confidence`、`status`、`lastVerifiedAt`；`stats` 按状态计数并含 `expired`。
-- `POST /api/work/memory-notes/:noteId/decision {decision:'approve'|'reject'}` → 批准返回 `{note,snapshot}`（立即编译，可能为 `null`），驳回返回 `{note}`。只有 `candidate` 可决议；重复或非候选返回 409 `MEMORY_NOTE_NOT_CANDIDATE`。
-- `GET /api/work/projects/:id/injected-snapshots?limit=` → `{snapshots:[{id,compiledAt,noteIds,pageIds,bytes,hash,previousSnapshotId}]}`，列表不含正文。
+- `GET /api/work/projects/:id/memory-notes?status=candidate|confirmed|needs_review|retired|rejected|superseded&limit=` → `{notes,stats}`。`notes` 含来源 `provenanceRunId / provenanceThreadId / provenanceEventFrom / provenanceEventTo`、`confidence`、`status`、`lastVerifiedAt`、`lastApprovedAt`、`staleChecks`；`stats` 按状态计数并含 `expired`、`needsReview`、`retired`。
+- `POST /api/work/memory-notes/:noteId/decision {decision:'approve'|'reject'}` → 批准返回 `{note,snapshot}`（立即编译，可能为 `null`），驳回返回 `{note}`。`candidate` 与 `needs_review` 可批准；重复或其它状态返回 409 `MEMORY_NOTE_NOT_CANDIDATE`。
+- `POST /api/work/memory-notes/:noteId/retire` → `{note,snapshot}`。仅 `confirmed` / `needs_review` 可退役；保留来源，`status='retired'`，不再注入；其它状态返回 409 `MEMORY_NOTE_NOT_RETIRABLE`。
+- `GET /api/work/projects/:id/injected-snapshots?limit=` → `{snapshots:[{id,compiledAt,noteIds,pageIds,bytes,hash,previousSnapshotId,pinned}]}`，列表不含正文。
 - `GET /api/work/projects/:id/injected-snapshots/:snapshotId` → 快照详情，额外含 `content`；不存在返回 404 `MEMORY_SNAPSHOT_NOT_FOUND`。
-- `POST /api/work/projects/:id/injected-snapshots/:snapshotId/rollback` → `{snapshot}`。不删历史，用目标快照内容新建当前快照，`previousSnapshotId` 指向回滚前最新快照。
-- `POST /api/work/projects/:id/memory-dream` → `{dream:{dreamRunId,checked,verified,stale,report}}`。手动来源复核：命中事件段只更新 `lastVerifiedAt`；缺失来源置信度 -0.2，状态不变。
+- `POST /api/work/projects/:id/injected-snapshots/:snapshotId/rollback` → `{snapshot}`。不删历史，用目标快照内容新建当前快照（`pinned:true`），`previousSnapshotId` 指向回滚前最新快照；在用户再次批准/新增笔记前保持该内容。
+- `POST /api/work/projects/:id/memory-dream` → `{dream:{dreamRunId,checked,verified,stale,needsReview,report}}`。手动来源复核：命中 threadId 或 runId/ticketId + owner 时更新 `lastVerifiedAt`；缺失来源置信度 -0.2，连续达到 `LAGENT_MEMORY_DREAM_STALE_LIMIT`（默认 3）次转 `needs_review`，不删除。
 
-注入上限：`LAGENT_MEMORY_INJECT_MAX_LINES`（默认 200）与 `LAGENT_MEMORY_INJECT_MAX_BYTES`（默认 8192），先到者为准。设计、数据流与回滚见 `docs/memory-layers.md`。
+注入上限：`LAGENT_MEMORY_INJECT_MAX_LINES`（默认 200）、`LAGENT_MEMORY_INJECT_MAX_BYTES`（默认 8192）先到者为准；`LAGENT_MEMORY_INJECT_MIN_CONFIDENCE`（默认 0.5）以下的 confirmed 不注入。没有可注入笔记时继续使用旧项目 digest。设计、数据流与回滚见 `docs/memory-layers.md`。
 
 ### 技能与插件（/api/work/skills · /api/work/plugins）
 

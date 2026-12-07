@@ -28,7 +28,9 @@ P0 不包含：自动确认、定时 dreaming、多 Agent 一页一写、Wiki/re
 
 - `LAGENT_MEMORY_INJECT_MAX_LINES`，默认 200。
 - `LAGENT_MEMORY_INJECT_MAX_BYTES`，默认 8192。
-- 行数与字节先到者为准；细节只放前 6 条，其余保留在索引。
+- `LAGENT_MEMORY_INJECT_MIN_CONFIDENCE`，默认 0.5；低于阈值的 confirmed 不注入。
+- `LAGENT_MEMORY_DREAM_STALE_LIMIT`，默认 3；连续这么多次找不到来源才转待复核。
+- 行数与字节先到者为准；细节只放前 6 条，其余在索引里保留一行规则摘要。
 
 ## 数据流
 
@@ -44,14 +46,15 @@ P0 不包含：自动确认、定时 dreaming、多 Agent 一页一写、Wiki/re
 
 人工审批
   └─ POST /api/work/memory-notes/:noteId/decision
-       ├─ approve：candidate → confirmed，写 last_verified_at，同内容旧笔记 superseded
+       ├─ approve：candidate/needs_review → confirmed，写 last_approved_at，同内容旧笔记 superseded
        │    └─ 立即编译注入快照
+       ├─ retire：confirmed/needs_review → retired，保留来源，不再注入
        └─ reject：candidate → rejected
 
 项目会话启动
   └─ projectExecutorInput
-       ├─ 记忆层开启：projectMemoryContext 返回空，改用 memoryInjection.blockFor
-       ├─ 记忆层关闭：沿用旧 digest/playbook
+       ├─ 存在可注入笔记：使用 memoryInjection.blockFor，旧 projectMemoryContext 让位
+       ├─ 没有可注入笔记：沿用旧 digest/playbook
        └─ 注入块进入执行器 prompt（内置模型与外部 CLI 共用同一条输入组装路径）
 ```
 
@@ -69,19 +72,20 @@ P0 不包含：自动确认、定时 dreaming、多 Agent 一页一写、Wiki/re
 
 ### 注入编译
 
-- 只读取 `status='confirmed'` 且未过期的笔记。
-- 头部是索引与 `memory://note/<id>` 链接，下面是前若干条细节。
+- 只读取 `status='confirmed'`、未过期且 `confidence >= LAGENT_MEMORY_INJECT_MIN_CONFIDENCE` 的笔记；`needs_review` / `retired` / `superseded` 永不注入。
+- 头部是索引与 `memory://note/<id>` 链接，每条索引带一行规则摘要；下面是前若干条细节。
 - 内容不含编译时间，因此同内容重复编译会复用快照；时间只存在 `injected_snapshots.compiled_at`。
 - 新快照通过 `previous_snapshot_id` 串成链。
-- `blockFor` 的复用条件：快照中的笔记当前仍全部存在，且快照编译时间不早于最新笔记更新时间。回滚产生的新快照编译时间更新，因此不会被立即重编译覆盖。
+- 没有可注入笔记时注入块为空，`memory-context` 继续返回旧 digest / 失败教训；第一条 confirmed 出现后才切换。
+- `blockFor` 的复用条件：快照中的笔记当前仍全部存在，且快照编译时间不早于最新笔记更新时间。
 
-### 回滚
+### 回滚与固定
 
 回滚不删除历史，也不修改旧行：
 
 1. 取目标快照的 `content / note_ids / bytes / hash`。
-2. 新建一份「当前快照」，`previous_snapshot_id` 指向回滚前的最新快照。
-3. 下一次会话注入读取这份新快照。
+2. 新建一份「当前快照」，`previous_snapshot_id` 指向回滚前的最新快照，并标记 `pinned=1`。
+3. `blockFor` 优先返回 pinned 快照，即使其中笔记后来被 supersede/retire；只有用户再次批准/新增笔记，或手动重编译产生更新的快照后才让位。
 
 这样审计链完整，回滚可再次回滚。
 
@@ -89,8 +93,8 @@ P0 不包含：自动确认、定时 dreaming、多 Agent 一页一写、Wiki/re
 
 DDL 在 `server/store.js` 的 `SCHEMA` 中，使用 `CREATE TABLE IF NOT EXISTS`，随 Store 打开幂等执行。
 
-- `memory_notes`：笔记主体，含 `provenance_run_id / provenance_thread_id / provenance_event_from / provenance_event_to / content_hash / status / last_verified_at / supersedes_id`。
-- `injected_snapshots`：每次注入的完整内容、笔记 id、字节数、哈希与前序快照。
+- `memory_notes`：笔记主体，含 `provenance_run_id / provenance_thread_id / provenance_event_from / provenance_event_to / content_hash / status / last_verified_at / last_approved_at / stale_checks / supersedes_id`。
+- `injected_snapshots`：每次注入的完整内容、笔记 id、字节数、哈希、前序快照与 `pinned`。
 - `dream_runs`：手动核对记录，P0 只写触发方式、输入笔记与结果。
 
 回滚方式：
@@ -124,12 +128,20 @@ node scripts/memory-migrate.mjs --down     # 删除三张表（先回退代码�
 
 ## 手动 dreaming（P0）
 
-`dreamOnce` 对每条已确认笔记检查其 `provenance_thread_id + event_from..event_to` 是否仍能命中 `run-event`：
+`dreamOnce` 对每条已确认笔记检查其来源是否仍能命中 `run-event`：
 
-- 命中：更新 `last_verified_at`。
-- 未命中：置信度 -0.2，**状态仍为 confirmed**，不自动删除或替换。
+- 有 `provenance_thread_id`：匹配 `threadId + seq 区间 + owner`。
+- 没有 `provenance_thread_id`：匹配 `runId/ticketId + seq 区间 + owner`，不允许只凭全局序号命中。
+- 命中：更新 `last_verified_at`，清零连续 stale 次数。
+- 未命中：置信度 -0.2；连续 `LAGENT_MEMORY_DREAM_STALE_LIMIT`（默认 3）次后转 `needs_review`，从注入层移除，但保留行与来源。
 
-`dream_runs` 只记录本次核对，不产生新的笔记。这样 P0 的 dreaming 是「人工复核 + 降权信号」，不是自动改写。后续 P1/P2 若引入自动确认或定时任务，必须重新评估这里的保守边界。
+`dream_runs` 只记录本次核对，不产生新的笔记。批准动作只写 `last_approved_at`，不写 `last_verified_at`；UI 分别显示「批准于」和「最后核对」。
+
+## 退役
+
+- `confirmed` / `needs_review` 可由用户手动退役为 `retired`：写 `valid_to`，保留来源与审计，不再注入。
+- `needs_review` 可以重新确认回 `confirmed`，同时清零连续 stale 次数；也可以直接退役。
+- 不自动删除任何笔记；删除只发生在删除整个项目时。
 
 ## 评测
 
@@ -145,6 +157,8 @@ node scripts/memory-migrate.mjs --down     # 删除三张表（先回退代码�
 ## 风险与边界
 
 - 确定性提取没有语义理解，只能抓住「有事件段、可复用」的短规则；更复杂的整理留给 P1/P2。
-- 注入仍以文本块进入 prompt，外部 CLI 与内置模型的实际遵守程度依赖执行器；评测只覆盖固定仿真，不等价于线上效果。
-- 回滚恢复的是注入内容，不恢复笔记状态；若需要同时回退笔记，走审批/替换流程。
+- 注入仍以文本块进入 prompt，外部 CLI 与内置模型的实际遵守程度依赖执行器；评测只覆盖固定仿真，不能拿这些数字做产品决策。
+- 回滚固定的是注入内容，不恢复笔记状态；若需要同时回退笔记，走审批/替换/退役流程。
+- `needs_review` 需要人工处理，不会自动恢复；连续 stale 的判定依赖来源事件仍被保留（run-event 有保留期）。
 - P0 不修改用户的 `CLAUDE.md` / `AGENTS.md`，也不写外部 CLI 配置文件；所有注入只发生在 Lagent 的会话输入里。
+- 上线前仍需用真实任务做 A/B；当前 2×2 脚本只是链路 smoke harness。
