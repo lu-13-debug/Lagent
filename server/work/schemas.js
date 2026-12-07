@@ -83,6 +83,24 @@ export const ThreadQuery = z.object({
   limit: z.coerce.number().int().min(1).max(2000).optional()
 });
 
+export const MemoryNoteQuery = z.object({
+  status: z.enum(['candidate', 'confirmed', 'rejected', 'superseded']).optional(),
+  limit: z.coerce.number().int().min(1).max(500).optional()
+});
+
+export const MemoryNoteDecisionBody = z.object({
+  decision: z.enum(['approve', 'reject']),
+  note: z.string().trim().max(300).optional()
+});
+
+export const MemorySettingBody = z.object({
+  enabled: z.boolean()
+});
+
+export const MemorySnapshotQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(100).optional()
+});
+
 /**
  * 解析失败时抛出带 400 状态的错误；路由捕获后会按既有约定返回 { error }。
  * 错误信息里带字段路径，前端能直接指出是哪一项不合法。

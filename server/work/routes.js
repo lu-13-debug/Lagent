@@ -7,6 +7,10 @@ import { scanHistoricalUsage } from './session-usage.js';
 import { workEvents } from './effects.js';
 import { createRunEventLog, RUN_EVENT_LIMITS } from './run-events.js';
 import { createJsonlArchive } from './run-events-archive.js';
+import { createMemoryNotes } from './memory-notes.js';
+import { createMemoryCapture } from './memory-capture.js';
+import { createMemoryInjection } from './memory-inject.js';
+import { registerMemoryRoutes } from './memory-routes.js';
 import { createApprovalService } from './approvals.js';
 import { createAttentionService } from './attention.js';
 import { createOrchestrationService } from './orchestration.js';
@@ -64,6 +68,8 @@ export function projectStateOf(workspace) {
 export function registerWork(app,store,executor,{isSessionValid,onConnect,mobileGateway,mobileOwnerId,onMobileEventConnect,planner,windowBridge,providerRegistry,workspace,brain,ownerId='local',allowFilesystemBrowser=false,mcpTokenIndex=null,webPush:webPushImpl=null,home,marketDir,marketRemoteUrl}={}) {
   // P0.1：双写 run-event，并让 SSE 带上 id/after_seq。默认开启；LAGENT_RUN_EVENTS=0 退回旧路径。
   const runEventsOn=(process.env.LAGENT_RUN_EVENTS||'').trim()!=='0';
+  // 记忆分层 P0 默认关闭；LAGENT_MEMORY_LAYERS=1 时才注册路由与注入。
+  const memoryOn=(process.env.LAGENT_MEMORY_LAYERS||'').trim()==='1';
   const positiveInt=(value,fallback)=>{const n=Number(value);return Number.isSafeInteger(n)&&n>0?n:fallback;};
   // 标准 Idempotency-Key 头映射到既有 clientRequestId：创建类接口重复提交时复用同一工单/计划。
   const idempotentBody=(req,body)=>{
@@ -263,7 +269,17 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     dataDir: path.dirname(store.dbPath),
     enabled: (process.env.LAGENT_WORKTREE || '1').trim() !== '0'
   });
-  const engine=createWorkEngine(store,executor,publish,{planner,windowBridge,workspace,brain,runEvents,approvals,checkpoints,worktrees,nodeHub:()=>app.locals.nodeHub,outboxEnabled:process.env.LAGENT_WORK_OUTBOX==='1',home,ownerId,marketDir,marketRemoteUrl});
+  // 记忆服务先于引擎创建：注入上限与总开关都从环境读取，测试可直接传替身。
+  const memoryNotes = createMemoryNotes(store, { ownerId, masterEnabled: memoryOn });
+  const memoryCapture = createMemoryCapture({ store, memoryNotes });
+  const memoryInjection = createMemoryInjection({
+    store,
+    memoryNotes,
+    maxLines: positiveInt(process.env.LAGENT_MEMORY_INJECT_MAX_LINES, 200),
+    maxBytes: positiveInt(process.env.LAGENT_MEMORY_INJECT_MAX_BYTES, 8 * 1024)
+  });
+  const engine=createWorkEngine(store,executor,publish,{planner,windowBridge,workspace,brain,runEvents,approvals,checkpoints,worktrees,memoryNotes,memoryCapture,memoryInjection,nodeHub:()=>app.locals.nodeHub,outboxEnabled:process.env.LAGENT_WORK_OUTBOX==='1',home,ownerId,marketDir,marketRemoteUrl});
+  registerMemoryRoutes(app,{engine,enabled:memoryOn});
   // 附件落在项目 .lagent/attachments 下；非项目或远端项目落到 data 目录，agent 只拿名称与提取文本。
   const attachments=createAttachmentService({dataDir:path.dirname(store.dbPath),projectOf:id=>{try{return engine.getProject(id);}catch{return null;}}});
   // 聚合遥测只统计次数与失败码，不落用户、项目、任务或附件标识。
