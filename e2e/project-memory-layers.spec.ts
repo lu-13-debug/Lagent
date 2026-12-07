@@ -103,6 +103,7 @@ test('项目记忆页展示候选来源，可确认并回滚注入快照', async
   await older.getByRole('button', { name: '回滚至此' }).click();
   await expect.poll(() => calls.rollbacks.length).toBe(1);
   expect(calls.rollbacks[0]).toBe('s1');
+  await page.screenshot({ path: 'artifacts/memory-layers.png', fullPage: true });
 });
 
 test('项目记忆默认关闭，开关打开后才请求候选笔记', async ({ page }) => {
