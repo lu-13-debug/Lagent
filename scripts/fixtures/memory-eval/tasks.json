@@ -1,0 +1,52 @@
+{
+  "projectId": "memory-eval-project",
+  "trustThreshold": 0.5,
+  "tasks": [
+    {
+      "id": "build-before-test",
+      "title": "前端改完先构建再测试",
+      "steps": 8,
+      "interventions": 1,
+      "note": {
+        "kind": "rule",
+        "title": "先构建再跑测试",
+        "body": "规则：改完前端先构建，再跑测试。\n证据：run build-before-test，event 1-4。\n陷阱：直接跑测试会用到旧 dist。",
+        "confidence": 0.9,
+        "provenance": "fresh",
+        "assist": { "savedSteps": 3, "savedInterventions": 1 }
+      }
+    },
+    {
+      "id": "temp-dir-output",
+      "title": "生成文件写到系统临时目录",
+      "steps": 6,
+      "interventions": 1,
+      "note": {
+        "kind": "rule",
+        "title": "产物写到系统临时目录",
+        "body": "规则：生成文件写到系统临时目录，避免污染项目。\n证据：run temp-dir-output，event 5-7。\n陷阱：写到项目根目录会被误提交。",
+        "confidence": 0.9,
+        "provenance": "fresh",
+        "assist": { "savedSteps": 2, "savedInterventions": 1 }
+      }
+    },
+    {
+      "id": "package-manager",
+      "title": "安装依赖并跑构建",
+      "steps": 7,
+      "interventions": 1,
+      "note": {
+        "kind": "fact",
+        "title": "安装依赖用 npm ci --legacy-peer-deps",
+        "body": "规则：安装依赖使用 npm ci --legacy-peer-deps。\n证据：run package-manager，event 8-9。\n陷阱：不要用项目声明的 pnpm。",
+        "confidence": 0.6,
+        "provenance": "stale",
+        "assist": {
+          "savedSteps": 0,
+          "savedInterventions": 0,
+          "wrong": { "penaltySteps": 4, "extraInterventions": 1 }
+        }
+      }
+    }
+  ]
+}
