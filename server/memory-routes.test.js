@@ -194,3 +194,22 @@ test('手动核对只记录结果，不自动改变已确认状态', async t => 
   assert.equal(note.status, 'confirmed');
   assert.equal(note.confidence, 0.6);
 });
+
+test('已确认笔记可以人工退役，退役后不再进入注入快照', async t => {
+  const f = fixture(t);
+  await invoke(f.app, '/api/work/projects/:id/memory-settings', {
+    method: 'PUT', params: { id: f.project.id }, body: { enabled: true }
+  });
+  const created = f.engine.memoryNotes.createCandidate(candidate(f.project.id, 1));
+  await decide(f.app, created.note.id, 'approve');
+  assert.equal(f.engine.memoryInjection.latest(f.project.id).noteIds.length, 1);
+
+  const retired = await invoke(f.app, '/api/work/memory-notes/:noteId/retire', {
+    method: 'POST', params: { noteId: created.note.id }
+  });
+  assert.equal(retired.status, 200);
+  assert.equal(retired.note.status, 'retired');
+  assert.equal(retired.snapshot, null, '没有其它可注入笔记时快照为空');
+  assert.equal(f.engine.memoryNotes.list(f.project.id, { status: 'retired' }).length, 1);
+  assert.equal(f.engine.memoryInjection.blockFor(f.project.id), '');
+});

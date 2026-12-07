@@ -6,11 +6,16 @@ import { containsSecret } from './bot-profile.js';
 export const MEMORY_NOTE_STATUS = Object.freeze({
   candidate: 'candidate',
   confirmed: 'confirmed',
+  needs_review: 'needs_review',
+  retired: 'retired',
   rejected: 'rejected',
   superseded: 'superseded'
 });
 
 export const MEMORY_NOTE_KINDS = Object.freeze(['rule', 'trap', 'decision', 'constraint', 'fact', 'preference']);
+
+// 连续多次核对都找不到来源时转 needs_review，从注入层移除，但保留审计记录。
+export const MEMORY_STALE_REVIEW_LIMIT = 3;
 
 export const MEMORY_LIMITS = Object.freeze({
   titleChars: 200,
@@ -24,11 +29,13 @@ const STATUSES = new Set(Object.values(MEMORY_NOTE_STATUS));
 const KINDS = new Set(MEMORY_NOTE_KINDS);
 
 // 带值的瞬时状态才拒绝；“余额口径”“当前目录约定”这类规则仍然保留。
+// 边界不依赖行首：capture 会把 summary 折叠成一行，换行锚点会漏掉后面的状态。
+const TRANSIENT_BOUNDARY = '(?:^|[\\s，。；;、])';
 const TRANSIENT_PATTERNS = [
-  /(?:^|\n)\s*(?:cwd|pwd|当前目录|工作目录)\s*[:=：is]+\s*\S+/i,
-  /(?:^|\n)\s*(?:pid|process\s*id|进程号)\s*[:=：]+\s*\d+/i,
-  /(?:^|\n)\s*(?:余额|balance)\s*[:=：]+\s*[\d,.]+/i,
-  /(?:^|\n)\s*(?:当前页面|页面状态|打开的文件|page\s*state)\s*[:=：]+\s*\S+/i
+  new RegExp(`${TRANSIENT_BOUNDARY}(?:cwd|pwd|当前目录|工作目录)\\s*[:=：]\\s*\\S+`, 'i'),
+  new RegExp(`${TRANSIENT_BOUNDARY}(?:pid|process\\s*id|进程号)\\s*[:=：]\\s*\\d+`, 'i'),
+  new RegExp(`${TRANSIENT_BOUNDARY}(?:余额|balance)\\s*[:=：]\\s*[\\d,.]+`, 'i'),
+  new RegExp(`${TRANSIENT_BOUNDARY}(?:当前页面|页面状态|打开的文件|page\\s*state)\\s*[:=：]\\s*\\S+`, 'i')
 ];
 
 const PRIVACY_PATTERNS = [
@@ -97,6 +104,8 @@ function rowToNote(row) {
     validFrom: row.valid_from,
     validTo: row.valid_to,
     lastVerifiedAt: row.last_verified_at,
+    lastApprovedAt: row.last_approved_at || null,
+    staleChecks: Number(row.stale_checks) || 0,
     supersedesId: row.supersedes_id,
     contentHash: row.content_hash,
     owner: row.owner,
@@ -108,31 +117,33 @@ function rowToNote(row) {
 const INSERT_SQL = `INSERT INTO memory_notes
   (id,project_id,scope,kind,title,body,provenance_run_id,provenance_thread_id,
    provenance_event_from,provenance_event_to,artifact_ids,confidence,status,
-   valid_from,valid_to,last_verified_at,supersedes_id,content_hash,owner,created_at,updated_at)
-  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`;
+   valid_from,valid_to,last_verified_at,last_approved_at,stale_checks,supersedes_id,content_hash,owner,created_at,updated_at)
+  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`;
 
 const UPDATE_SQL = `UPDATE memory_notes SET
   scope=?,kind=?,title=?,body=?,provenance_run_id=?,provenance_thread_id=?,
   provenance_event_from=?,provenance_event_to=?,artifact_ids=?,confidence=?,status=?,
-  valid_from=?,valid_to=?,last_verified_at=?,supersedes_id=?,content_hash=?,updated_at=?
+  valid_from=?,valid_to=?,last_verified_at=?,last_approved_at=?,stale_checks=?,supersedes_id=?,content_hash=?,updated_at=?
   WHERE id=? AND owner=?`;
 
 export function createMemoryNotes(store, {
   ownerId = 'local',
   masterEnabled = true,
+  staleReviewLimit = MEMORY_STALE_REVIEW_LIMIT,
   now = () => new Date().toISOString(),
   log = () => {}
 } = {}) {
   if (!store?.db) throw new TypeError('记忆笔记需要 Store');
   const owner = text(ownerId, 100) || 'local';
+  const staleLimit = Number.isSafeInteger(staleReviewLimit) && staleReviewLimit > 0 ? staleReviewLimit : MEMORY_STALE_REVIEW_LIMIT;
 
   function insertRow(note) {
     store.db.prepare(INSERT_SQL).run(
       note.id, note.projectId, note.scope, note.kind, note.title, note.body,
       note.provenanceRunId, note.provenanceThreadId, note.provenanceEventFrom, note.provenanceEventTo,
       JSON.stringify(note.artifactIds), note.confidence, note.status,
-      note.validFrom, note.validTo, note.lastVerifiedAt, note.supersedesId, note.contentHash,
-      note.owner, note.createdAt, note.updatedAt
+      note.validFrom, note.validTo, note.lastVerifiedAt, note.lastApprovedAt, note.staleChecks,
+      note.supersedesId, note.contentHash, note.owner, note.createdAt, note.updatedAt
     );
   }
 
@@ -141,8 +152,8 @@ export function createMemoryNotes(store, {
       note.scope, note.kind, note.title, note.body,
       note.provenanceRunId, note.provenanceThreadId, note.provenanceEventFrom, note.provenanceEventTo,
       JSON.stringify(note.artifactIds), note.confidence, note.status,
-      note.validFrom, note.validTo, note.lastVerifiedAt, note.supersedesId, note.contentHash,
-      note.updatedAt, note.id, note.owner
+      note.validFrom, note.validTo, note.lastVerifiedAt, note.lastApprovedAt, note.staleChecks,
+      note.supersedesId, note.contentHash, note.updatedAt, note.id, note.owner
     );
   }
 
@@ -229,6 +240,8 @@ export function createMemoryNotes(store, {
       validFrom: null,
       validTo: null,
       lastVerifiedAt: null,
+      lastApprovedAt: null,
+      staleChecks: 0,
       supersedesId: text(input.supersedesId, 100) || null,
       contentHash,
       owner,
@@ -254,25 +267,28 @@ export function createMemoryNotes(store, {
     params.push(size);
     return store.db.prepare(`SELECT * FROM memory_notes
       WHERE project_id=? AND owner=?${clause}
-      ORDER BY CASE status WHEN 'candidate' THEN 0 WHEN 'confirmed' THEN 1 ELSE 2 END, updated_at DESC
+      ORDER BY CASE status WHEN 'candidate' THEN 0 WHEN 'needs_review' THEN 1 WHEN 'confirmed' THEN 2 ELSE 3 END, updated_at DESC
       LIMIT ?`).all(...params).map(rowToNote);
   }
 
-  function listConfirmed(projectId, { at = now(), limit = 200 } = {}) {
+  function listConfirmed(projectId, { at = now(), limit = 200, minConfidence = 0 } = {}) {
     const id = text(projectId, 100);
     if (!id) throw noteError('项目 id 无效');
     const size = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 1000) : 200;
     const stamp = typeof at === 'string' ? at : new Date(at).toISOString();
+    const floor = Number.isFinite(minConfidence) ? Math.max(0, Math.min(1, minConfidence)) : 0;
     return store.db.prepare(`SELECT * FROM memory_notes
-      WHERE project_id=? AND owner=? AND status='confirmed' AND (valid_to IS NULL OR valid_to > ?)
+      WHERE project_id=? AND owner=? AND status='confirmed' AND confidence>=?
+        AND (valid_to IS NULL OR valid_to > ?)
       ORDER BY confidence DESC, COALESCE(last_verified_at,'') DESC, updated_at DESC
-      LIMIT ?`).all(id, owner, stamp, size).map(rowToNote);
+      LIMIT ?`).all(id, owner, floor, stamp, size).map(rowToNote);
   }
 
+  // 批准只代表人工接受，不代表来源已核对；last_verified_at 只由 dreaming 写。
   function approve(id, { by = 'desktop' } = {}) {
     const current = get(id);
-    if (current.status !== MEMORY_NOTE_STATUS.candidate) {
-      throw noteError(current.status === MEMORY_NOTE_STATUS.confirmed ? '这条笔记已经确认过了' : '只有候选笔记可以批准', 409, 'MEMORY_NOTE_NOT_CANDIDATE');
+    if (current.status !== MEMORY_NOTE_STATUS.candidate && current.status !== MEMORY_NOTE_STATUS.needs_review) {
+      throw noteError(current.status === MEMORY_NOTE_STATUS.confirmed ? '这条笔记已经确认过了' : '只有候选或待复核笔记可以批准', 409, 'MEMORY_NOTE_NOT_CANDIDATE');
     }
     const blocked = unsafeKind(`${current.title}\n${current.body}`);
     if (blocked) throw noteError('笔记包含敏感或瞬时内容，请驳回后重新生成', 400, 'MEMORY_NOTE_UNSAFE');
@@ -286,7 +302,8 @@ export function createMemoryNotes(store, {
       status: MEMORY_NOTE_STATUS.confirmed,
       validFrom: current.validFrom || stamp,
       validTo: null,
-      lastVerifiedAt: stamp,
+      lastApprovedAt: stamp,
+      staleChecks: 0,
       updatedAt: stamp
     };
     if (older) {
@@ -311,8 +328,25 @@ export function createMemoryNotes(store, {
     return next;
   }
 
-  function supersede(oldId, newId) {
-    const older = get(oldId);
+  // 人工退役：保留行与来源，只停止参与注入；不自动删除。
+  function retire(id, { by = 'desktop' } = {}) {
+    const current = get(id);
+    if (current.status !== MEMORY_NOTE_STATUS.confirmed && current.status !== MEMORY_NOTE_STATUS.needs_review) {
+      throw noteError('只有已确认或待复核笔记可以退役', 409, 'MEMORY_NOTE_NOT_RETIRABLE');
+    }
+    const stamp = now();
+    const next = {
+      ...current,
+      status: MEMORY_NOTE_STATUS.retired,
+      validTo: stamp,
+      updatedAt: stamp
+    };
+    updateRow(next);
+    log({ event: 'memory.note.retired', projectId: current.projectId, noteId: current.id, by: text(by, 100) || 'desktop' });
+    return next;
+  }
+
+  function supersede(oldId, newId) {    const older = get(oldId);
     const newer = get(newId);
     if (older.projectId !== newer.projectId) throw noteError('只能在同一个项目内替换笔记');
     if (newer.status !== MEMORY_NOTE_STATUS.confirmed) throw noteError('只有已确认笔记可以替换旧笔记', 409, 'MEMORY_NOTE_NOT_CONFIRMED');
@@ -326,21 +360,27 @@ export function createMemoryNotes(store, {
     });
   }
 
+  // 来源必须能对上：优先 threadId；没有 threadId 时要求 runId/ticketId 匹配。
+  // owner 一并过滤，避免别的账号同序号事件被误当成来源。
   function provenancePresent(note) {
     if (note.provenanceThreadId) {
       const row = store.db.prepare(`SELECT COUNT(*) AS n FROM entities
-        WHERE kind='run-event' AND json_extract(body,'$.threadId')=?
+        WHERE kind='run-event' AND json_extract(body,'$.ownerId')=?
+          AND json_extract(body,'$.threadId')=?
           AND json_extract(body,'$.seq') BETWEEN ? AND ?`)
-        .get(note.provenanceThreadId, note.provenanceEventFrom, note.provenanceEventTo);
+        .get(owner, note.provenanceThreadId, note.provenanceEventFrom, note.provenanceEventTo);
       return (row?.n || 0) > 0;
     }
     const row = store.db.prepare(`SELECT COUNT(*) AS n FROM entities
-      WHERE kind='run-event' AND json_extract(body,'$.seq') BETWEEN ? AND ?`)
-      .get(note.provenanceEventFrom, note.provenanceEventTo);
+      WHERE kind='run-event' AND json_extract(body,'$.ownerId')=?
+        AND (json_extract(body,'$.runId')=? OR json_extract(body,'$.ticketId')=?)
+        AND json_extract(body,'$.seq') BETWEEN ? AND ?`)
+      .get(owner, note.provenanceRunId, note.provenanceRunId, note.provenanceEventFrom, note.provenanceEventTo);
     return (row?.n || 0) > 0;
   }
 
-  // P0 的“dreaming”只做一次 provenance 复核：验证不了就降置信度，不自动改状态。
+  // P0 的“dreaming”只做 provenance 复核：连续 staleLimit 次找不到来源才转待复核，
+  // 不自动删除；单次 stale 只降置信度，状态不变。
   function dreamOnce(projectId, { trigger = 'manual' } = {}) {
     const id = text(projectId, 100);
     if (!id) throw noteError('项目 id 无效');
@@ -349,13 +389,24 @@ export function createMemoryNotes(store, {
     const stamp = now();
     let verified = 0;
     let stale = 0;
+    let needsReview = 0;
     for (const note of confirmed) {
       if (provenancePresent(note)) {
-        updateRow({ ...note, lastVerifiedAt: stamp, updatedAt: stamp });
+        updateRow({ ...note, lastVerifiedAt: stamp, staleChecks: 0, updatedAt: stamp });
         verified += 1;
       } else {
         const confidence = Math.max(0, Number((note.confidence - 0.2).toFixed(2)));
-        updateRow({ ...note, confidence, updatedAt: stamp });
+        const staleChecks = note.staleChecks + 1;
+        const demote = staleChecks >= staleLimit;
+        if (demote) needsReview += 1;
+        updateRow({
+          ...note,
+          confidence,
+          staleChecks,
+          status: demote ? MEMORY_NOTE_STATUS.needs_review : note.status,
+          validTo: demote ? stamp : note.validTo,
+          updatedAt: stamp
+        });
         stale += 1;
       }
     }
@@ -376,7 +427,7 @@ export function createMemoryNotes(store, {
       dream.id, dream.projectId, dream.trigger, JSON.stringify(dream.inputNoteIds),
       dream.tokenCost, dream.status, dream.diffPath, dream.startedAt, dream.endedAt
     );
-    return { dreamRunId: dream.id, checked: confirmed.length, verified, stale, report: { verified, stale } };
+    return { dreamRunId: dream.id, checked: confirmed.length, verified, stale, needsReview, report: { verified, stale, needsReview } };
   }
 
   function removeProject(projectId) {
@@ -403,6 +454,8 @@ export function createMemoryNotes(store, {
       total: rows.reduce((sum, row) => sum + row.n, 0),
       candidate: byStatus.candidate || 0,
       confirmed: byStatus.confirmed || 0,
+      needsReview: byStatus.needs_review || 0,
+      retired: byStatus.retired || 0,
       rejected: byStatus.rejected || 0,
       superseded: byStatus.superseded || 0,
       expired
@@ -420,6 +473,7 @@ export function createMemoryNotes(store, {
     listConfirmed,
     approve,
     reject,
+    retire,
     supersede,
     dreamOnce,
     removeProject,

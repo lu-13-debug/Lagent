@@ -68,6 +68,18 @@ export function registerMemoryRoutes(app, { engine, enabled = false } = {}) {
     } catch (error) { fail(res, error, '处理记忆笔记失败'); }
   });
 
+  // 人工退役：保留来源与审计，只从注入层移除。
+  app.post('/api/work/memory-notes/:noteId/retire', (req, res) => {
+    try {
+      const note = notes().get(req.params.noteId);
+      assertEnabled(note.projectId);
+      const retired = notes().retire(note.id, { by: 'desktop' });
+      // 退役后立刻重编译，避免当前会话继续拿到旧内容。
+      const snapshot = injection().compile(note.projectId);
+      res.json({ note: retired, snapshot });
+    } catch (error) { fail(res, error, '退役记忆笔记失败'); }
+  });
+
   app.get('/api/work/projects/:id/injected-snapshots', (req, res) => {
     try {
       project(req.params.id);

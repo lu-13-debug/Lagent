@@ -1,8 +1,8 @@
 // 会话启动时的项目记忆上下文。
-// 记忆层开启时由独立的注入块负责，这里返回空串，避免和旧 digest 双写。
+// 只有存在可注入的经验笔记时才让位；否则继续用旧 digest，避免一开开关就“记忆丢失”。
 export function createProjectMemoryContext({ memory, memoryInjection = null } = {}) {
   return (project, options = {}) => {
-    if (memoryInjection?.enabledFor?.(project.id)) return '';
+    if (memoryInjection?.ready?.(project.id)) return '';
     try {
       const digest = memory.digest(project.id, {
         limit: 6,

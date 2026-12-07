@@ -37,6 +37,8 @@ const SCHEMA = `PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
         valid_from TEXT,
         valid_to TEXT,
         last_verified_at TEXT,
+        last_approved_at TEXT,
+        stale_checks INTEGER NOT NULL DEFAULT 0,
         supersedes_id TEXT,
         content_hash TEXT NOT NULL,
         owner TEXT NOT NULL DEFAULT 'local',
@@ -54,6 +56,7 @@ const SCHEMA = `PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
         bytes INTEGER NOT NULL,
         hash TEXT NOT NULL,
         previous_snapshot_id TEXT,
+        pinned INTEGER NOT NULL DEFAULT 0,
         content TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS injected_snapshots_project ON injected_snapshots(project_id,compiled_at);
@@ -76,6 +79,17 @@ export function assertId(id) {
   }
 }
 
+// 记忆层在 2.2 之后补过列；旧库不会重新执行 CREATE TABLE，只能在这里幂等补列。
+function ensureMemoryColumns(db) {
+  const columnsOf = table => new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(row => row.name));
+  const add = (table, name, ddl) => {
+    if (!columnsOf(table).has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${ddl}`);
+  };
+  add('memory_notes', 'last_approved_at', 'TEXT');
+  add('memory_notes', 'stale_checks', 'INTEGER NOT NULL DEFAULT 0');
+  add('injected_snapshots', 'pinned', 'INTEGER NOT NULL DEFAULT 0');
+}
+
 export class Store {
   constructor(dataDir) {
     this.listeners = new Set(); this.inTransaction = false; this.pendingChange = false; this.version = 0;
@@ -85,6 +99,7 @@ export class Store {
     this.dbPath = path.join(root, 'lagent.sqlite');
     this.db = new DatabaseSync(this.dbPath);
     this.db.exec(SCHEMA);
+    ensureMemoryColumns(this.db);
     if (!this.db.prepare('SELECT 1 FROM wallet').get()) this.atomic(() => {
       this.db.prepare('INSERT INTO wallet VALUES(1,500,0,0)').run();
       this.transaction('grant', 500, undefined, '本地试用额度赠送');
@@ -222,6 +237,7 @@ export class Store {
       copyFileSync(temp, this.dbPath);
       this.db = new DatabaseSync(this.dbPath);
       this.db.exec(SCHEMA);
+      ensureMemoryColumns(this.db);
       this.inTransaction = false; this.pendingChange = false;
       this.changed();
       return { ok: true };

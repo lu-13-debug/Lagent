@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
@@ -100,7 +101,8 @@ test('批准与驳回是终态，不能重复处理', t => {
   const confirmed = notes.approve(candidate.id);
   assert.equal(confirmed.status, 'confirmed');
   assert.equal(confirmed.validFrom, '2026-12-07T10:00:00.000Z');
-  assert.equal(confirmed.lastVerifiedAt, '2026-12-07T10:00:00.000Z');
+  assert.equal(confirmed.lastApprovedAt, '2026-12-07T10:00:00.000Z');
+  assert.equal(confirmed.lastVerifiedAt, null, '批准不等于来源核对');
   assert.throws(() => notes.approve(candidate.id), /已经确认/);
   assert.throws(() => notes.reject(candidate.id), /只有候选/);
 
@@ -158,4 +160,106 @@ test('手动复核：有事件段则更新核对时间，无事件段则降置�
   assert.equal(afterVerified.lastVerifiedAt, '2026-12-07T10:00:00.000Z');
   assert.equal(afterStale.confidence, 0.6);
   assert.equal(afterStale.status, 'confirmed');
+});
+
+test('连续 3 次找不到来源转 needs_review，并从注入候选里移除', t => {
+  const { notes } = fixture(t);
+  notes.saveSettings('p1', { enabled: true });
+  const created = notes.createCandidate(noteInput({
+    title: '会失效的规则',
+    body: '规则：旧规则。\n证据：run r-old，event 9999-9999。\n陷阱：无。',
+    provenanceEventFrom: 9999,
+    provenanceEventTo: 9999,
+    confidence: 0.9
+  })).note;
+  notes.approve(created.id);
+
+  assert.equal(notes.dreamOnce('p1').needsReview, 0);
+  assert.equal(notes.dreamOnce('p1').needsReview, 0);
+  const third = notes.dreamOnce('p1');
+  assert.equal(third.needsReview, 1);
+  const after = notes.get(created.id);
+  assert.equal(after.status, 'needs_review');
+  assert.equal(after.staleChecks, 3);
+  assert.equal(notes.listConfirmed('p1').length, 0, '待复核不再注入');
+  assert.equal(notes.stats('p1').needsReview, 1);
+
+  const confirmed = notes.approve(created.id);
+  assert.equal(confirmed.status, 'confirmed');
+  assert.equal(confirmed.staleChecks, 0);
+});
+
+test('人工退役保留来源记录，但不再进入注入候选', t => {
+  const { notes } = fixture(t);
+  notes.saveSettings('p1', { enabled: true });
+  const created = notes.createCandidate(noteInput()).note;
+  notes.approve(created.id);
+  assert.equal(notes.listConfirmed('p1').length, 1);
+
+  const retired = notes.retire(created.id);
+  assert.equal(retired.status, 'retired');
+  assert.ok(retired.validTo);
+  assert.equal(notes.listConfirmed('p1').length, 0);
+  assert.equal(notes.get(created.id).provenanceRunId, 'r1', '退役不删除来源');
+  assert.equal(notes.stats('p1').retired, 1);
+  assert.throws(() => notes.retire(created.id), /只有已确认或待复核/);
+});
+
+test('来源核对要求 runId/ticketId 与 owner 匹配，不能只看全局序号', t => {
+  const { store, notes } = fixture(t);
+  notes.saveSettings('p1', { enabled: true });
+  const log = createRunEventLog(store, { ownerId: 'local' });
+  log.record({ id: 'e1', type: 'ticket', ticketId: 'tk2', runId: 'r2', payload: { id: 'tk2', conversationId: 't2' } });
+
+  const wrongRun = notes.createCandidate(noteInput({
+    title: 'runId 对不上',
+    provenanceRunId: 'r1',
+    provenanceThreadId: null,
+    provenanceEventFrom: 1,
+    provenanceEventTo: 1
+  })).note;
+  notes.approve(wrongRun.id);
+  const runResult = notes.dreamOnce('p1');
+  assert.equal(runResult.stale, 1);
+  assert.equal(notes.get(wrongRun.id).lastVerifiedAt, null);
+
+  const other = createMemoryNotes(store, { ownerId: 'other', masterEnabled: true });
+  other.saveSettings('p1', { enabled: true });
+  const otherNote = other.createCandidate(noteInput({ title: '别的 owner', provenanceThreadId: 't2' })).note;
+  other.approve(otherNote.id);
+  const otherResult = other.dreamOnce('p1');
+  assert.equal(otherResult.stale, 1, 'owner 不一致不能算命中');
+});
+
+test('旧库打开时幂等补齐 P0.1 列', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'lagent-memory-migrate-'));
+  mkdirSync(dir, { recursive: true });
+  const legacy = new DatabaseSync(join(dir, 'lagent.sqlite'));
+  legacy.exec(`CREATE TABLE memory_notes (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, scope TEXT NOT NULL DEFAULT 'project',
+    kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
+    provenance_run_id TEXT NOT NULL, provenance_thread_id TEXT,
+    provenance_event_from INTEGER NOT NULL, provenance_event_to INTEGER NOT NULL,
+    artifact_ids TEXT NOT NULL DEFAULT '[]', confidence REAL NOT NULL DEFAULT 0.8,
+    status TEXT NOT NULL DEFAULT 'candidate', valid_from TEXT, valid_to TEXT,
+    last_verified_at TEXT, supersedes_id TEXT, content_hash TEXT NOT NULL,
+    owner TEXT NOT NULL DEFAULT 'local', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  );
+  CREATE TABLE injected_snapshots (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, compiled_at TEXT NOT NULL,
+    note_ids TEXT NOT NULL, page_ids TEXT NOT NULL DEFAULT '[]', bytes INTEGER NOT NULL,
+    hash TEXT NOT NULL, previous_snapshot_id TEXT, content TEXT NOT NULL
+  );`);
+  legacy.close();
+
+  const store = new Store(dir);
+  t.after(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+  const noteColumns = new Set(store.db.prepare('PRAGMA table_info(memory_notes)').all().map(row => row.name));
+  const snapshotColumns = new Set(store.db.prepare('PRAGMA table_info(injected_snapshots)').all().map(row => row.name));
+  assert.ok(noteColumns.has('last_approved_at'));
+  assert.ok(noteColumns.has('stale_checks'));
+  assert.ok(snapshotColumns.has('pinned'));
 });

@@ -17,6 +17,10 @@ const option = (name, fallback = '') => {
 
 const TABLES = ['memory_notes', 'injected_snapshots', 'dream_runs'];
 const INDEXES = ['memory_notes_project', 'memory_notes_hash', 'injected_snapshots_project', 'dream_runs_project'];
+const COLUMNS = {
+  memory_notes: ['last_approved_at', 'stale_checks'],
+  injected_snapshots: ['pinned']
+};
 const defaultDb = process.env.LAGENT_DATA_DIR
   ? path.join(process.env.LAGENT_DATA_DIR, 'lagent.sqlite')
   : path.join('data', 'lagent.sqlite');
@@ -43,9 +47,16 @@ try {
     const indexes = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='index'").all().map(row => row.name));
     const missingTables = TABLES.filter(table => !names.has(table));
     const missingIndexes = INDEXES.filter(index => !indexes.has(index));
-    if (missingTables.length || missingIndexes.length) {
+    const missingColumns = [];
+    for (const [table, columns] of Object.entries(COLUMNS)) {
+      if (!names.has(table)) continue;
+      const present = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(row => row.name));
+      for (const column of columns) if (!present.has(column)) missingColumns.push(`${table}.${column}`);
+    }
+    if (missingTables.length || missingIndexes.length || missingColumns.length) {
       console.error(`缺少表：${missingTables.join('、') || '无'}`);
       console.error(`缺少索引：${missingIndexes.join('、') || '无'}`);
+      console.error(`缺少列：${missingColumns.join('、') || '无'}`);
       process.exitCode = 1;
     } else {
       for (const table of TABLES) {

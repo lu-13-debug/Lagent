@@ -103,3 +103,19 @@ test('密钥与瞬时状态在候选阶段被丢弃，日志不含正文', async
   assert.equal(JSON.stringify(logs).includes(secret), false);
   assert.equal(JSON.stringify(logs).includes('修复登录接口'), false);
 });
+
+test('真实捕获路径折叠换行后仍能过滤瞬时状态', async t => {
+  const { notes, events, capture } = fixture(t);
+  seeTwoEvents(events);
+  capture.afterRun(runInput({
+    status: 'completed',
+    summary: '已修复。cwd=/tmp/work pid=123 余额：42.5 当前页面：checkout',
+    files: ['src/auth.ts']
+  }));
+  await capture.flush();
+  assert.equal(notes.list('p1').length, 0, '折叠成一行后也不应写入瞬时状态');
+
+  capture.afterRun(runInput({ summary: '统一余额口径，避免展示不一致。', files: ['src/auth.ts'] }));
+  await capture.flush();
+  assert.equal(notes.list('p1').length, 1);
+});

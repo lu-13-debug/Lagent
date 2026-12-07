@@ -71,6 +71,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   // 记忆分层 P0 默认关闭；LAGENT_MEMORY_LAYERS=1 时才注册路由与注入。
   const memoryOn=(process.env.LAGENT_MEMORY_LAYERS||'').trim()==='1';
   const positiveInt=(value,fallback)=>{const n=Number(value);return Number.isSafeInteger(n)&&n>0?n:fallback;};
+  const confidenceValue=(value,fallback)=>{const n=Number(value);return Number.isFinite(n)&&n>=0&&n<=1?n:fallback;};
   // 标准 Idempotency-Key 头映射到既有 clientRequestId：创建类接口重复提交时复用同一工单/计划。
   const idempotentBody=(req,body)=>{
     const key=typeof req.get==='function'?String(req.get('idempotency-key')||'').trim():'';
@@ -270,13 +271,18 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     enabled: (process.env.LAGENT_WORKTREE || '1').trim() !== '0'
   });
   // 记忆服务先于引擎创建：注入上限与总开关都从环境读取，测试可直接传替身。
-  const memoryNotes = createMemoryNotes(store, { ownerId, masterEnabled: memoryOn });
+  const memoryNotes = createMemoryNotes(store, {
+    ownerId,
+    masterEnabled: memoryOn,
+    staleReviewLimit: positiveInt(process.env.LAGENT_MEMORY_DREAM_STALE_LIMIT, 3)
+  });
   const memoryCapture = createMemoryCapture({ store, memoryNotes });
   const memoryInjection = createMemoryInjection({
     store,
     memoryNotes,
     maxLines: positiveInt(process.env.LAGENT_MEMORY_INJECT_MAX_LINES, 200),
-    maxBytes: positiveInt(process.env.LAGENT_MEMORY_INJECT_MAX_BYTES, 8 * 1024)
+    maxBytes: positiveInt(process.env.LAGENT_MEMORY_INJECT_MAX_BYTES, 8 * 1024),
+    minConfidence: confidenceValue(process.env.LAGENT_MEMORY_INJECT_MIN_CONFIDENCE, 0.5)
   });
   const engine=createWorkEngine(store,executor,publish,{planner,windowBridge,workspace,brain,runEvents,approvals,checkpoints,worktrees,memoryNotes,memoryCapture,memoryInjection,nodeHub:()=>app.locals.nodeHub,outboxEnabled:process.env.LAGENT_WORK_OUTBOX==='1',home,ownerId,marketDir,marketRemoteUrl});
   registerMemoryRoutes(app,{engine,enabled:memoryOn});

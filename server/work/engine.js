@@ -138,12 +138,9 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
   const agentMarket = createAgentMarket({ store, profiles, listExecutors: () => { try { return executors.list().map(item => item.id); } catch { return []; } } });
   const memory = createProjectMemory(db);
   const botProfile = createBotProfileService(store);
-  const memoryNotes = options.memoryNotes || createMemoryNotes(store, {
-    ownerId: options.ownerId || 'local',
-    masterEnabled: options.memoryEnabled === true
-  });
+  const memoryNotes = options.memoryNotes || createMemoryNotes(store, { ownerId: options.ownerId || 'local', masterEnabled: options.memoryEnabled === true, staleReviewLimit: options.memoryStaleReviewLimit });
   const memoryCapture = options.memoryCapture || createMemoryCapture({ store, memoryNotes });
-  const memoryInjection = options.memoryInjection || createMemoryInjection({ store, memoryNotes });
+  const memoryInjection = options.memoryInjection || createMemoryInjection({ store, memoryNotes, minConfidence: options.memoryMinConfidence });
   const library = createLibrarySync(db, { projects, memory });
   const skillService = options.skills || createSkillService(db, { projects, home: options.home, env });
   const pluginService = options.plugins || createPluginService({ environment: env });

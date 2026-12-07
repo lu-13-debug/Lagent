@@ -84,7 +84,7 @@ export const ThreadQuery = z.object({
 });
 
 export const MemoryNoteQuery = z.object({
-  status: z.enum(['candidate', 'confirmed', 'rejected', 'superseded']).optional(),
+  status: z.enum(['candidate', 'confirmed', 'needs_review', 'retired', 'rejected', 'superseded']).optional(),
   limit: z.coerce.number().int().min(1).max(500).optional()
 });
 

@@ -120,3 +120,46 @@ test('关闭的项目不编译，不存在的快照回滚返回 404', t => {
   assert.equal(injection.blockFor('p-off'), '');
   assert.throws(() => injection.rollback('p1', 'missing'), /快照不存在/);
 });
+
+test('低于置信度阈值的 confirmed 不注入，旧 digest 仍可兜底', t => {
+  const { notes, injection } = fixture(t, { minConfidence: 0.5 });
+  const created = notes.createCandidate(noteInput(1, { confidence: 0.4 }));
+  notes.approve(created.note.id);
+  assert.equal(injection.ready('p1'), false);
+  assert.equal(injection.compile('p1'), null);
+  assert.equal(injection.blockFor('p1'), '');
+  assert.equal(injection.limits.minConfidence, 0.5);
+});
+
+test('回滚快照会被固定：笔记被替换后仍保持旧注入，直到再次批准', t => {
+  const { notes, injection } = fixture(t);
+  const first = confirm(notes, 1);
+  const source = injection.compile('p1');
+  const second = confirm(notes, 2);
+  assert.match(injection.compile('p1').content, /规则 2/);
+
+  // 模拟替换：新笔记取代旧笔记，旧笔记已经不再 confirmed。
+  notes.supersede(first.id, second.id);
+  assert.equal(notes.get(first.id).status, 'superseded');
+
+  const rolled = injection.rollback('p1', source.id);
+  assert.equal(rolled.pinned, true);
+  const kept = injection.blockFor('p1');
+  assert.match(kept, /规则 1/, '回滚后仍应保留旧注入');
+  assert.doesNotMatch(kept, /规则 2/);
+
+  // 用户再次批准新笔记后，pin 让位给新快照。
+  confirm(notes, 3);
+  const refreshed = injection.blockFor('p1');
+  assert.match(refreshed, /规则 3/);
+  assert.equal(injection.latest('p1').pinned, false);
+});
+
+test('超过细节条数的笔记在索引里仍有一行摘要，不是死链接', t => {
+  const { notes, injection } = fixture(t, { detailNotes: 2 });
+  for (let index = 1; index <= 8; index += 1) confirm(notes, index);
+  const snapshot = injection.compile('p1');
+  assert.ok(snapshot);
+  assert.match(snapshot.content, /规则 8/);
+  assert.match(snapshot.content, /第 8 条规则/, '索引应带第 8 条的一行摘要');
+});
