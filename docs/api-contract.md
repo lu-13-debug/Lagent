@@ -360,6 +360,21 @@ outbox 默认关闭；`LAGENT_WORK_OUTBOX=1` 时启用，工单启动先入队�
 - `GET /api/work/projects/:id/memory?query=&scope=&limit=` → `{digest,entries}`。带 `query`/`scope` 时按相关度检索（标题命中加权、最近更新加分），否则按时间倒序。条目新增 `scope`（默认取首个改动文件目录）、`tags`、`confidence`；同项目内「标题+摘要+文件」指纹相同的写入会合并，而不是新增流水账。
 - 失败反思：工单 `failed/blocked` 结束后写入 `kind:'reflection'` 的条目，`lesson` ≤120 字，同执行器 + 同失败类型 + 同教训只累加 `occurrences/negative`，不新增流水账；同执行器后续任务成功时给匹配目录的反思记 `positive`。`digest` 不混入反思；下一次同执行器任务的 prompt 会追加「【失败教训】」最多 3 条。反思按项目保留最近 200 条，普通记忆仍为 400 条。
 
+### 记忆分层 P0（默认关闭）
+
+全局开关 `LAGENT_MEMORY_LAYERS=1` 才注册以下路由；项目级还需 `memory-setting.enabled=true`。全局关闭返回 404，项目未启用返回 403 `MEMORY_LAYERS_DISABLED`（设置接口本身仍可读写）。
+
+- `GET /api/work/projects/:id/memory-settings` → `{projectId,enabled,updatedAt}`。
+- `PUT /api/work/projects/:id/memory-settings {enabled:boolean}` → 同上。
+- `GET /api/work/projects/:id/memory-notes?status=candidate|confirmed|rejected|superseded&limit=` → `{notes,stats}`。`notes` 为笔记数组，含来源 `provenanceRunId / provenanceThreadId / provenanceEventFrom / provenanceEventTo`、`confidence`、`status`、`lastVerifiedAt`；`stats` 按状态计数并含 `expired`。
+- `POST /api/work/memory-notes/:noteId/decision {decision:'approve'|'reject'}` → 批准返回 `{note,snapshot}`（立即编译，可能为 `null`），驳回返回 `{note}`。只有 `candidate` 可决议；重复或非候选返回 409 `MEMORY_NOTE_NOT_CANDIDATE`。
+- `GET /api/work/projects/:id/injected-snapshots?limit=` → `{snapshots:[{id,compiledAt,noteIds,pageIds,bytes,hash,previousSnapshotId}]}`，列表不含正文。
+- `GET /api/work/projects/:id/injected-snapshots/:snapshotId` → 快照详情，额外含 `content`；不存在返回 404 `MEMORY_SNAPSHOT_NOT_FOUND`。
+- `POST /api/work/projects/:id/injected-snapshots/:snapshotId/rollback` → `{snapshot}`。不删历史，用目标快照内容新建当前快照，`previousSnapshotId` 指向回滚前最新快照。
+- `POST /api/work/projects/:id/memory-dream` → `{dream:{dreamRunId,checked,verified,stale,report}}`。手动来源复核：命中事件段只更新 `lastVerifiedAt`；缺失来源置信度 -0.2，状态不变。
+
+注入上限：`LAGENT_MEMORY_INJECT_MAX_LINES`（默认 200）与 `LAGENT_MEMORY_INJECT_MAX_BYTES`（默认 8192），先到者为准。设计、数据流与回滚见 `docs/memory-layers.md`。
+
 ### 技能与插件（/api/work/skills · /api/work/plugins）
 
 - `GET /api/work/skills` → `{skills:[Skill],catalog:[CatalogEntry]}`；`Skill` 含 `{id,name,scope,projectId,enabled,missing,risk,permissions,provenance,description}`，只返回元数据，不返回文件内容。

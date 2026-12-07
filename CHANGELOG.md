@@ -1,5 +1,14 @@
 # 更新记录
 
+## 未发布
+
+- 记忆分层 P0（默认关闭）：新增可追溯的项目经验笔记 `memory_notes`、注入快照 `injected_snapshots` 与手动核对 `dream_runs`。
+- 工单结束异步提取候选笔记，必须带 run-event 来源段；密钥、隐私标识与瞬时状态会被过滤，候选不会自动确认。
+- 项目「项目记忆」页新增经验记忆区：开关、候选审批、来源/事件段/置信度/最后核对时间、注入快照与回滚。
+- 会话启动只为已确认笔记编译有界注入块（默认 200 行或 8 KB），不回写用户 `CLAUDE.md` / `AGENTS.md`。
+- 新增 `node scripts/memory-eval.mjs` 2×2 评测（memory off/on × dreaming off/on）与固定 fixtures。
+- 开关：`LAGENT_MEMORY_LAYERS=1` + 项目设置；说明见 `docs/memory-layers.md` 与 `docs/api-contract.md`。
+
 ## 2.2.0 — 2026-12-07
 
 - 评测系统落地：确定性黄金集扩到 30 条（文档 / 表格 / 幻灯片 / 代码 / 审批各 6 条），真实模型任务扩到 30 条（五类各 6 条），统一写入 `lagent.eval/v1` 记录。
