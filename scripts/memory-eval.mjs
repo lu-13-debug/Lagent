@@ -38,8 +38,8 @@ function seed(store, notes) {
     const range = eventRange(task, index);
     if (task.note.provenance === 'fresh') {
       for (let seq = range.from; seq <= range.to; seq += 1) {
-        // provenancePresent 只认 threadId + seq；事件体保持最小可读字段。
-        store.put('run-event', { id: `evt-${task.id}-${seq}`, threadId: range.threadId, seq, type: 'run.status', createdAt: at });
+        // provenancePresent 认 owner + threadId + seq；owner 必须与记忆服务一致。
+        store.put('run-event', { id: `evt-${task.id}-${seq}`, ownerId: 'eval', threadId: range.threadId, seq, type: 'run.status', createdAt: at });
       }
     }
     const created = notes.createCandidate({
@@ -136,6 +136,7 @@ function runGroup({ memory, dreaming }) {
       injectedBytes,
       dreamVerified: dreamRun?.verified ?? 0,
       dreamStale: dreamRun?.stale ?? 0,
+      dreamNeedsReview: dreamRun?.needsReview ?? 0,
       tasks: results
     };
   } finally {
@@ -152,14 +153,27 @@ const groups = [
 ];
 const report = { generatedAt: new Date().toISOString(), fixture: path.relative(root, fixturePath), trustThreshold: threshold, groups };
 
-const header = ['组', '成功率', '步数', '估算 tokens', '人工介入', '过期仍被信任', '错误笔记事故', '注入字节'];
+const header = ['组', '成功率', '步数', '估算 tokens', '人工介入', '过期仍被信任', '错误笔记事故', '注入字节', 'dream 核对(有效/失效)', 'dream 转待复核'];
 console.log('记忆分层 2×2（固定任务，不调用模型）');
 console.log(header.join(' | '));
 for (const group of groups) {
   console.log([
     group.id, `${group.passed}/${group.total}`, group.steps, group.tokens,
-    group.humanInterventions, group.staleNoteCount, group.wrongNoteIncidents, group.injectedBytes
+    group.humanInterventions, group.staleNoteCount, group.wrongNoteIncidents, group.injectedBytes,
+    `${group.dreamVerified}/${group.dreamStale}`, group.dreamNeedsReview ?? 0
   ].join(' | '));
+}
+
+// 断言 dreaming 真的命中了 fake run-event，避免 fixture 失真时报告继续“好看”。
+const expectedVerified = fixture.tasks.filter(task => task.note.provenance === 'fresh').length;
+const expectedStale = fixture.tasks.length - expectedVerified;
+const dreamOn = groups.find(group => group.memory && group.dreaming);
+const dreamOff = groups.find(group => group.memory && !group.dreaming);
+if (dreamOn && (dreamOn.dreamVerified !== expectedVerified || dreamOn.dreamStale !== expectedStale)) {
+  throw new Error(`dream-on 期望 ${expectedVerified} 条有效 / ${expectedStale} 条失效，实际 ${dreamOn.dreamVerified}/${dreamOn.dreamStale}`);
+}
+if (dreamOff && (dreamOff.dreamVerified !== 0 || dreamOff.dreamStale !== 0)) {
+  throw new Error(`dream-off 不应执行来源核对，实际 ${dreamOff.dreamVerified}/${dreamOff.dreamStale}`);
 }
 const base = groups[0];
 const best = groups[3];
