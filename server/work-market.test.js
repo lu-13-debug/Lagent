@@ -239,7 +239,9 @@ test('HTTP 路由：发布鉴权、目录、下载、安装与卸载', async t =
     await new Promise(resolve => server.close(resolve));
     app.locals.close();
     delete process.env.LAGENT_MARKET_ADMIN_TOKEN;
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    // Windows 上杀毒/索引偶尔会短暂占用临时目录；清理失败不影响用例结论。
+    try { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+    catch (error) { if (error?.code !== 'EPERM') throw error; }
   });
   const call = async (path, { method = 'GET', body, headers = {} } = {}) => {
     const response = await fetch(base + path, { method, headers, ...(body ? { body } : {}) });
