@@ -32,6 +32,8 @@ import { createPluginService } from './skills/plugins.js';
 import { createMarketBridge, enabledSkillNames, mergedSkillDetails, mergedSkillIndex } from './market/engine-bridge.js';
 import { createTeamRoomService } from './team-room.js';
 import { createBotProfileService } from './bot-profile.js';
+import { createMemoryNotes } from './memory-notes.js';
+import { createMemoryCapture } from './memory-capture.js';
 import { conversationStatus, createConversationService } from './conversations.js';
 import { agentEffort, isEffort, normalizeEfforts } from './efforts.js';
 import { reportTextOfReport } from './report-text.js';
@@ -134,6 +136,11 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
   const agentMarket = createAgentMarket({ store, profiles, listExecutors: () => { try { return executors.list().map(item => item.id); } catch { return []; } } });
   const memory = createProjectMemory(db);
   const botProfile = createBotProfileService(store);
+  const memoryNotes = options.memoryNotes || createMemoryNotes(store, {
+    ownerId: options.ownerId || 'local',
+    masterEnabled: options.memoryEnabled === true
+  });
+  const memoryCapture = options.memoryCapture || createMemoryCapture({ store, memoryNotes });
   const library = createLibrarySync(db, { projects, memory });
   const skillService = options.skills || createSkillService(db, { projects, home: options.home, env });
   const pluginService = options.plugins || createPluginService({ environment: env });
@@ -266,6 +273,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       if ((projectId && room.projectId === projectId) || (room.planId && planIds.has(room.planId))) db.delete('team-room', room.id);
     }
     if (projectId) for (const row of db.list('project-memory')) if (row.projectId === projectId) db.delete('project-memory', row.id);
+    if (projectId) memoryNotes.removeProject(projectId);
     return planIds.size;
   };
   // 删掉文件夹或对话时，挂在它上面的编排记录也要一起清掉：
@@ -926,6 +934,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         if (scopes.length) memory.reinforce(project.id, { executorId, success: true, scopes });
       }
     } catch { /* 反思写入失败不影响工单。 */ }
+    // P0 经验笔记：异步抽候选，不阻塞工单收尾；没有事件段时 capture 自己跳过。
+    memoryCapture.afterRun({ project, ticket, status, summary, files, executorId, projectChatId, threadId: ticket.conversationId || projectChatId || ticket.id });
     // 记忆只留「关键改动」：真的动了文件，或者留下了能复用的结论。
     // 只读排查、纯问答不写，否则同一个项目的其他对话会被这些过程噪声淹没。
     if (!isKeyChange({ summary, files, status })) return null;
@@ -2841,6 +2851,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     updatePlugin(name){return pluginService.update(name);},
     uninstallPlugin(name){return pluginService.uninstall(name);},
     projectMemory(id,limit){projects.getProject(id);return memory.list(id,limit||20);},
+    memoryNotes,
+    memoryCapture,
     projectMemorySearch(id,options){projects.getProject(id);return memory.search(id,options||{});},
     projectMemoryDigest(id,options){
       projects.getProject(id);
