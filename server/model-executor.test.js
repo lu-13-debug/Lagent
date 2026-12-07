@@ -796,3 +796,61 @@ test('搜索正则拒绝灾难性回溯写法，普通关键字照常可用', ()
   }
   assert.throws(() => safeSearchExpression('a'.repeat(201)), { status: 400 });
 });
+
+test('显式关闭工具的步骤不执行工具调用，只根据材料出结论', async () => {
+  const store = memoryStore();
+  const hub = fakeModelHub([
+    '{"tool":"list_files","args":{"path":"."}}',
+    '{"final":{"summary":"只根据材料汇总","files":[]}}',
+  ]);
+  const executor = modelExecutor({ store, cwd: process.cwd(), context: () => hub.context(), fetchImpl: fakeFetch(hub) });
+  executor.start({ command: '汇总' }, { id: 'assign-notools' }, {
+    executorInput: { prompt: '汇总一下材料', workspace: process.cwd(), write: false, role: 'synthesis', noTools: true },
+  });
+  const done = await settle(executor, 'assign-notools');
+  assert.equal(done.status, 'completed', done.error || '');
+  assert.equal(done.activity.some(item => item.kind === 'tool'), false, '不应真的执行工具');
+  assert.match(done.artifacts.cli.summary, /只根据材料汇总/);
+});
+
+test('模型接口瞬时 5xx 会重试一次，不把整段任务判死', async () => {
+  const store = memoryStore();
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    if (calls === 1) {
+      return { ok: false, status: 503, headers: { get: () => null }, async text() { return 'gateway unavailable'; } };
+    }
+    const content = '{"final":{"summary":"重试后完成","files":[]}}';
+    const body = { choices: [{ message: { content } }], usage: { prompt_tokens: 10, completion_tokens: 5 } };
+    return { ok: true, status: 200, headers: { get: () => null }, async json() { return body; }, async text() { return JSON.stringify(body); } };
+  };
+  const hub = fakeModelHub([]);
+  const executor = modelExecutor({ store, cwd: process.cwd(), context: () => hub.context(), fetchImpl });
+  executor.start({ command: '汇总' }, { id: 'assign-retry' }, {
+    executorInput: { prompt: '汇总一下材料', workspace: process.cwd(), write: false },
+  });
+  const done = await settle(executor, 'assign-retry', 8000);
+  assert.equal(done.status, 'completed', done.error || '');
+  assert.equal(calls, 2, '503 后应再试一次');
+  assert.match(done.artifacts.cli.summary, /重试后完成/);
+});
+
+test('模型凭据错误给出可直接照做的提示，不做无意义重试', async () => {
+  const store = memoryStore();
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    return { ok: false, status: 401, headers: { get: () => null }, async text() { return '{"error":"invalid credential"}'; } };
+  };
+  const hub = fakeModelHub([]);
+  const executor = modelExecutor({ store, cwd: process.cwd(), context: () => hub.context(), fetchImpl });
+  executor.start({ command: '汇总' }, { id: 'assign-401' }, {
+    executorInput: { prompt: '汇总一下材料', workspace: process.cwd(), write: false },
+  });
+  const done = await settle(executor, 'assign-401');
+  assert.equal(done.status, 'failed');
+  assert.match(done.error, /HTTP 401/);
+  assert.match(done.error, /设置 → 规划设置/);
+  assert.equal(calls, 1, '401 重试也没用，不应该重复调用');
+});

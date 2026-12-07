@@ -29,7 +29,10 @@ const invoke = async (app, path, req = {}) => {
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'lagent-checkpoint-routes-'));
-  const store = new Store(join(dir, 'data'));
+  // 应用自己的数据库不能放在被检查点的项目目录里：回滚时会把还在使用的 sqlite/-shm
+  // 当成项目文件覆盖，Windows 上直接报 UNKNOWN copyfile 错误。
+  const storeDir = mkdtempSync(join(tmpdir(), 'lagent-checkpoint-store-'));
+  const store = new Store(storeDir);
   git(dir, ['init']);
   git(dir, ['config', 'user.email', 'test@example.com']);
   git(dir, ['config', 'user.name', 'Test']);
@@ -47,13 +50,14 @@ function fixture(t) {
   const app = express();
   app.use(express.json());
   const close = registerWork(app, store, createExecutorRegistry([executor]), { workspace: dir, ownerId: 'local' });
-  t.after(() => { close(); store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+  t.after(() => { close(); store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); rmSync(storeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
   return { dir, store, app };
 }
 
 test('检查点路由：列表 → 预览拿令牌 → 带令牌二次确认回滚', async t => {
   const { dir, store, app } = fixture(t);
-  const service = createCheckpointService(store, { dataDir: join(dir, 'data') });
+  // 不传 dataDir：和路由里的服务一样，默认落在数据库目录，两边读同一份存档。
+  const service = createCheckpointService(store);
   writeFileSync(join(dir, 'a.txt'), 'two\n');
   const checkpoint = service.capture({ projectPath: dir, threadId: 'th-1', ticketId: 't-1' });
   writeFileSync(join(dir, 'a.txt'), 'three\n');

@@ -715,12 +715,23 @@ export function projectService(db, { environment = process.env, home = os.homedi
   // 以临时目录为 cwd（用 git -C 指定项目），避免子进程锁住项目目录导致删除/清理失败。
   const parsePorcelain = stdout => {
     const files = [];
-    for (const line of stdout.split(/\r?\n/)) {
-      const raw = line.trim().slice(3).trim();
+    const push = value => {
+      const raw = value.trim().replace(/^"|"$/g, '').replaceAll('\\', '/');
+      if (raw && !files.includes(raw)) files.push(raw);
+    };
+    // porcelain 每行固定是「XY + 空格 + 路径」。不能先 trim：状态码第一位可能就是空格
+    // （` M a.txt`），trim 后再 slice(3) 会把文件名切掉两个字符。
+    for (const line of `${stdout}`.split(/\r?\n/)) {
+      if (!line || line.length < 4) continue;
+      const raw = line.slice(3).trim();
       if (!raw) continue;
-      files.push(raw.replace(/^"|"$/g, '').replaceAll('\\', '/'));
+      if (raw.startsWith('"') && raw.endsWith('"')) { push(raw.slice(1, -1)); continue; }
+      // 重命名/复制：`old -> new`，两个路径都记，否则旧文件名回滚后会凭空消失。
+      const arrow = raw.indexOf(' -> ');
+      if (arrow > 0) { push(raw.slice(0, arrow)); push(raw.slice(arrow + 4)); continue; }
+      push(raw);
     }
-    return [...new Set(files)].slice(0, CHANGE_LIMITS.maxFiles);
+    return files.slice(0, CHANGE_LIMITS.maxFiles);
   };
   function gitChangedFiles(projectPath, callback) {
     if (typeof projectPath !== 'string' || !projectPath) { callback([]); return; }

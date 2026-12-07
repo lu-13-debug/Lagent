@@ -127,6 +127,43 @@ test('整条会话回滚：以最早的检查点为基线', t => {
   assert.equal(readFileSync(join(dir, 'a.txt'), 'utf8'), 'before-first\n');
 });
 
+test('计划检查点：干净仓库也留基线，收尾补进的改动可按 HEAD 回滚', t => {
+  const { dir, service } = repoFixture(t);
+  const checkpoint = service.capture({ projectPath: dir, threadId: 'th-plan', reason: 'plan', force: true });
+  assert.ok(checkpoint, '干净仓库在 force 下也留下检查点');
+  assert.equal(checkpoint.files.length, 0);
+  assert.deepEqual(checkpoint.baseline, []);
+
+  // 模拟一轮运行：改 a、新建 c。
+  writeFileSync(join(dir, 'a.txt'), 'after-run\n');
+  writeFileSync(join(dir, 'c.txt'), 'new\n');
+  const attached = service.attach(checkpoint.id, ['a.txt', 'c.txt', 'a.txt']);
+  assert.deepEqual(attached.files.map(file => file.path), ['a.txt', 'c.txt'], '重复路径只记一次');
+  assert.ok(attached.files.every(file => file.before === 'head'));
+
+  const preview = service.preview({ checkpointId: checkpoint.id, scope: 'workspace' });
+  assert.deepEqual(preview.files.map(file => file.path).sort(), ['a.txt', 'c.txt']);
+  const result = service.restore({
+    checkpointId: checkpoint.id, scope: 'workspace', paths: preview.files.map(file => file.path), token: preview.token, confirm: true
+  });
+  assert.equal(readFileSync(join(dir, 'a.txt'), 'utf8').replace(/\r\n/g, '\n'), 'one\n');
+  assert.equal(existsSync(join(dir, 'c.txt')), false, '运行中新建的文件被删除');
+  assert.equal(result.counts.reverted, 1);
+  assert.equal(result.counts.deleted, 1);
+});
+
+test('补改动时跳过执行前就有未提交改动的文件', t => {
+  const { dir, service } = repoFixture(t);
+  writeFileSync(join(dir, 'a.txt'), 'user-edit\n');
+  const checkpoint = service.capture({ projectPath: dir, threadId: 'th-plan', reason: 'plan', force: true });
+  assert.equal(checkpoint.files.length, 1);
+  assert.deepEqual(checkpoint.baseline, ['a.txt']);
+  const attached = service.attach(checkpoint.id, ['a.txt', 'b.txt']);
+  assert.deepEqual(attached.files.map(file => file.path), ['a.txt', 'b.txt']);
+  assert.equal(attached.files[0].before, 'saved', '用户原有改动保留存档，不会被当成这次改的');
+  assert.equal(attached.files[1].before, 'head');
+});
+
 test('非 git 目录与无改动时不留检查点', t => {
   const dir = mkdtempSync(join(tmpdir(), 'lagent-checkpoint-plain-'));
   const dataDir = mkdtempSync(join(tmpdir(), 'lagent-checkpoint-plain-data-'));

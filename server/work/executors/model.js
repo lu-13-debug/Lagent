@@ -142,6 +142,9 @@ export function normalizeModelInput(input, { maxPromptBytes = 16 * 1024 } = {}) 
     prompt,
     maxSteps: steps,
     permission,
+    // 汇总/拆解这类「只根据材料写报告」的步骤可以显式关掉工具：
+    // 项目文件在另一台电脑上时，模型看不到文件，放任它列目录只会耗尽步数。
+    ...(input.noTools === true ? { noTools: true } : {}),
     ...(workspace ? { workspace: path.resolve(workspace) } : {}),
     ...(profileId ? { profileId } : {}),
     ...(effort ? { effort } : {}),
@@ -591,7 +594,7 @@ export function foldContextMessages(messages, { budgetBytes = CONTEXT_BUDGET_BYT
   return { folded, bytes };
 }
 
-export function modelSystemPrompt({ maxSteps, write, permission = write ? 'workspace' : 'read', roots = [], mcpTools = [], skills = [] }) {
+export function modelSystemPrompt({ maxSteps, write, permission = write ? 'workspace' : 'read', roots = [], mcpTools = [], skills = [], noTools = false }) {
   const mode = PERMISSIONS.includes(permission) ? permission : 'workspace';
   const extra = roots.length ? `已获得长期授权的其它目录：${roots.join('、')}。` : '';
   const skillLines = skills.length
@@ -608,7 +611,7 @@ export function modelSystemPrompt({ maxSteps, write, permission = write ? 'works
     '· 结束任务：{"final":{"done":true,"summary":"做了什么、结论是什么","files":["改动过的文件"]}}',
     '· 只有确实全部做完才写 done:true；没做完、缺东西、需要人接手，写 done:false 并在 summary 里说清还差什么。',
     '',
-    `可用工具：list_files{path?}、read_file{path,offset?,limit?}、read_office{path}、search_code{pattern,path?}${write ? '、write_file{path,content,append?}、replace_in_file{path,find,replace,all?}、move_path{from,to}、delete_path{path,recursive?,dryRun?}' : ''}、run_command{command,shell?}、project_changes{}${skills.length ? '、read_skill{name}' : ''}${mcpTools.length ? `；外部 MCP 工具：${mcpTools.join('、')}` : ''}。`,
+    `${noTools ? '本步骤不能调用任何工具：不要列目录、不要读文件、不要运行命令，直接依据材料输出 final。以下是工具说明，仅供你判断材料来源：' : '可用工具：'}list_files{path?}、read_file{path,offset?,limit?}、read_office{path}、search_code{pattern,path?}${write ? '、write_file{path,content,append?}、replace_in_file{path,find,replace,all?}、move_path{from,to}、delete_path{path,recursive?,dryRun?}' : ''}、run_command{command,shell?}、project_changes{}${skills.length ? '、read_skill{name}' : ''}${mcpTools.length ? `；外部 MCP 工具：${mcpTools.join('、')}` : ''}。`,
     ...skillLines,
     // 用户描述模糊时先选技能再动手，避免一上来就反问导致「初版迟迟出不来」。
     ...(skills.length ? ['用户描述模糊、只说了「做好看一点」「弄个 PPT」「怎么弄」这类话时：先按任务类型从上面挑 1–2 个最接近的技能 read_skill，再动手；都不匹配就按通用最佳实践先做一版可看的初稿，不要停下来反复追问。'] : []),
@@ -636,7 +639,7 @@ export function modelSystemPrompt({ maxSteps, write, permission = write ? 'works
         ? 'run_command：直接执行，注意不要做不可逆的危险操作。'
         : 'run_command：只读的 git 命令（status/diff/log/show/branch）与 node --check 直接执行；其它命令会先弹窗让用户确认，被拒绝就不要绕道。',
     '规则：不要编造文件、函数或结论；读不懂就先 list_files / search_code。',
-    `最多 ${maxSteps} 步，步数用完必须给出 final。`,
+    noTools ? '本步骤不需要任何工具调用：直接输出一次 final 即可。' : `最多 ${maxSteps} 步，步数用完必须给出 final。`,
   ].join('\n');
 }
 
@@ -883,7 +886,14 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
   if (!store || typeof cwd !== 'string' || !cwd) throw new TypeError('model 执行器需要 store 和 cwd');
   const workspace = path.resolve(cwd);
   const running = new Map();
-  const persist = task => { store.put('task', task); return task; };
+  // 服务关闭时还有任务在收尾是正常现象：此时数据库已经关闭，写入失败不该再抛成
+  // 未处理拒绝，否则进程退出前会多一条吓人的错误。其它写入错误照常抛出。
+  const persist = task => {
+    try { store.put('task', task); } catch (error) {
+      if (error?.message !== 'database is not open') throw error;
+    }
+    return task;
+  };
 
   const pushActivity = (task, entry) => {
     const list = Array.isArray(task.activity) ? task.activity : [];
@@ -907,7 +917,7 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
     const toolOptions = task.noTools ? {} : { tools: [...baseSchemas, ...declaredMcp] };
     const protocolOf = settings => settings.protocol || (new URL(settings.baseUrl).hostname === 'api.anthropic.com' ? 'anthropic' : 'chat-completions');
     // 一次模型调用：单 Key 直接 fetch；Key 池由 pool.execute 逐 Key 切换并记录路由。
-    const call = async (settings, extra = {}, budgetValue = budget) => {
+    const callOnce = async (settings, extra = {}, budgetValue = budget) => {
       const merged = { ...ctx.settings, ...settings, ...extra, sessionId: task.projectChatId || task.id };
       if (ctx.pool && ctx.poolId) {
         const executed = await ctx.pool.execute(ctx.poolId, ({ key, settings: pooled }) => {
@@ -934,6 +944,30 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
         signal,
         redirect: 'error',
       });
+    };
+    const sleepForRetry = ms => new Promise(resolve => {
+      const timer = setTimeout(resolve, ms);
+      if (typeof timer.unref === 'function') timer.unref();
+    });
+    // 网关抖动很常见：429/5xx 与连接错误各重试一次，别让一次瞬时失败把整段拆解或汇总判死。
+    const call = async (settings, extra = {}, budgetValue = budget) => {
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          const response = await callOnce(settings, extra, budgetValue);
+          if (attempt === 0 && [429, 500, 502, 503, 504].includes(response.status) && !task.cancelled) {
+            await sleepForRetry(700);
+            continue;
+          }
+          return response;
+        } catch (error) {
+          // 只重试真正的网络层抖动（fetch 抛 TypeError / 连接被重置），
+          // 用户停止、本步超时、请求构造错误都立即抛出，不再多等一次。
+          const network = error instanceof TypeError
+            || ['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_SOCKET'].includes(error?.cause?.code || error?.code);
+          if (attempt > 0 || !network || error?.name === 'AbortError' || signal.aborted || task.cancelled) throw error;
+          await sleepForRetry(700);
+        }
+      }
     };
     let response;
     try {
@@ -985,7 +1019,15 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
         try { detail = (await third.text()).replace(/\s+/g, ' ').trim().slice(0, 300); } catch { /* 同上 */ }
         throw statusError(`模型接口返回 HTTP ${third.status}${detail ? `：${detail}` : ''}`, 502);
       }
-      throw statusError(`模型接口返回 HTTP ${response.status}${detail ? `：${detail}` : ''}`, 502);
+      // 认证/订阅问题不是「任务没做完」，给一句能直接照做的提示，别让人反复重试同一把 Key。
+      const hint = response.status === 401
+        ? '。模型凭据无效或已过期，请到「设置 → 规划设置」重新填写 Key。'
+        : response.status === 403
+          ? '。模型拒绝了这个请求：请检查 Key 的权限、订阅是否有效、模型名是否可用。'
+          : response.status === 429
+            ? '。模型接口限流，请稍后重试或换一个模型。'
+            : '';
+      throw statusError(`模型接口返回 HTTP ${response.status}${detail ? `：${detail}` : ''}${hint}`, 502);
     }
     let payload;
     try {
@@ -1260,7 +1302,7 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
       pushActivity(task, { kind: 'note', text: `MCP 工具较多，已按任务选取 ${mcpSchemas.length}/${allMcpSchemas.length} 个` });
     }
     const messages = [
-      { role: 'system', content: modelSystemPrompt({ maxSteps: input.maxSteps, write: input.write, permission: input.permission, roots: guard.extras, mcpTools: mcpSchemas.map(row => row.function.name), skills: Array.isArray(task.skills) ? task.skills : [] }) },
+      { role: 'system', content: modelSystemPrompt({ maxSteps: input.maxSteps, write: input.write, permission: input.permission, roots: guard.extras, mcpTools: mcpSchemas.map(row => row.function.name), skills: Array.isArray(task.skills) ? task.skills : [], noTools: task.noTools === true }) },
       { role: 'user', content: `任务：${input.prompt}\n\n工作目录：${runWorkspace}` },
     ];
     const usage = {};
@@ -1321,6 +1363,11 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
       }
       // 原生工具调用（可能一次给多个）：直接执行，结果按协议回填，省掉一整层文本解析。
       if (envelope.calls.length) {
+        // 显式禁用的步骤即使模型硬要调用也不执行，只提醒它直接给结论。
+        if (task.noTools) {
+          messages.push({ role: 'user', content: '本步骤不允许调用工具（也没有工具可用）。请直接输出 {"final":{"done":true,"summary":"..."}}。' });
+          continue;
+        }
         const chat = task.protocol === 'chat-completions';
         if (chat) {
           messages.push({
@@ -1375,6 +1422,10 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
         return { summary, detail, files, usage, steps: step + 1, ...(refused ? { failed: `任务没有完成：${summary.slice(0, 300)}` } : {}) };
       }
       messages.push({ role: 'assistant', content: reply.slice(0, 4000) });
+      if (task.noTools) {
+        messages.push({ role: 'user', content: '本步骤不允许调用工具，请直接输出 {"final":{...}}。' });
+        continue;
+      }
       const duplicate = guardCall(parsed.tool, parsed.args);
       if (duplicate) {
         messages.push({ role: 'user', content: `工具错误（${parsed.tool}）：\n${duplicateContent(parsed.tool, duplicate)}` });
@@ -1502,6 +1553,7 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
         createdAt: stamp,
         updatedAt: stamp,
         workspace: runWorkspace,
+        ...(normalized.noTools ? { noTools: true } : {}),
         activity: [],
         artifacts: {},
         ...(normalized.profileId ? { profileId: normalized.profileId } : {}),
@@ -1518,7 +1570,8 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
         let bridge = null;
         try {
           // MCP 服务器按项目动态加载：连不上只记录在过程里，不让整个模型任务因此失败。
-          if (typeof mcpServers === 'function') {
+          // 不允许工具的步骤也不加载 MCP：既用不上，也避免把服务器侧工具暴露给只写报告的步骤。
+          if (typeof mcpServers === 'function' && !normalized.noTools) {
             try {
               const configs = await mcpServers(runWorkspace);
               if (Array.isArray(configs) && configs.length) {

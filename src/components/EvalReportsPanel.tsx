@@ -15,7 +15,7 @@ export function EvalReportsPanel() {
   const [rows, setRows] = useState<WorkEvalReportMeta[]>([]);
   const [detail, setDetail] = useState<WorkEvalReport | null>(null);
   const [openId, setOpenId] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
@@ -34,6 +34,10 @@ export function EvalReportsPanel() {
     try { setDetail((await api.workEvalReport(id)).report); }
     catch (cause) { setError((cause as Error).message || '读取评测详情失败'); }
   };
+
+  // 云端连的是服务器自己的数据目录，评测报告只会生成在跑评测的那台机器上；
+  // 没有报告时不要把一张空卡片留在运行页占位。
+  if (!rows.length && !loading && !error) return null;
 
   return <section className="sa-card sa-eval-reports" aria-label="评测结果">
     <div className="sa-section-head">

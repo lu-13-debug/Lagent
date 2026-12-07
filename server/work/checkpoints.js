@@ -99,13 +99,15 @@ export function createCheckpointService(store, {
   }
 
   // 执行前拍检查点：只读 git，不修改工作区；失败时返回 null，绝不影响工单创建。
-  function capture({ projectPath, projectId = '', threadId = '', ticketId = '', reason = 'ticket' } = {}) {
+  // force 用于「计划开始」：仓库干净也留一条空基线，收尾时用 attach 补上本次改动的文件，
+  // 否则干净项目跑完一轮后「本轮改动」永远是空的。
+  function capture({ projectPath, projectId = '', threadId = '', ticketId = '', reason = 'ticket', force = false } = {}) {
     const project = typeof projectPath === 'string' && projectPath.trim() ? path.resolve(projectPath.trim()) : '';
     if (!project || !existsSync(project) || !isGitRepo(project)) return null;
     let status = '';
     try { status = git(project, ['status', '--porcelain']); } catch { return null; }
     const entries = parseStatus(status);
-    if (!entries.length) return null;
+    if (!entries.length && !force) return null;
     const id = randomUUID();
     const dir = path.join(root, id);
     mkdirSync(path.join(dir, 'files'), { recursive: true });
@@ -150,6 +152,9 @@ export function createCheckpointService(store, {
       ...(text(ticketId, 120) ? { ticketId: text(ticketId, 120) } : {}),
       reason: text(reason, 30) || 'ticket',
       head,
+      // 执行前就已经脏掉的文件（含因上限没归档的）：收尾补文件时跳过，
+      // 避免把用户自己未提交的改动标成「本次改动」并在回滚时退回 HEAD。
+      baseline: entries.map(entry => entry.path).slice(0, maxFiles),
       createdAt: now(),
       files,
       stats: { files: files.length, bytes }
@@ -159,10 +164,40 @@ export function createCheckpointService(store, {
     return checkpoint;
   }
 
+  // 运行结束后把本次真正改动的文件补进检查点：执行前干净的仓库（force 留下的空基线）
+  // 也能在「本轮改动」里预览，并按 HEAD 退回。已有记录或执行前就脏的文件不覆盖，
+  // 保留执行前的原始内容。
+  function attach(checkpointId, files = []) {
+    const row = store.get('checkpoint', text(checkpointId, 100));
+    if (!row) return null;
+    const known = new Set([...(row.baseline || []), ...row.files.map(file => file.path)]);
+    const extra = [];
+    for (const raw of Array.isArray(files) ? files : []) {
+      const safe = safeRelativePath(raw);
+      if (!safe || known.has(safe)) continue;
+      // 目录不是可回滚的文件；.lagent 是代理自己的运行存档，回滚时不能删。
+      if (safe === '.lagent' || safe.startsWith('.lagent/')) continue;
+      const full = withinRoot(row.projectPath, safe);
+      if (!full) continue;
+      try { if (statSync(full).isDirectory()) continue; } catch { /* 执行中被删掉的文件仍可记，回滚时从 HEAD 找回。 */ }
+      known.add(safe);
+      extra.push({ path: safe, state: 'changed-by-run', before: 'head' });
+    }
+    if (!extra.length) return row;
+    const next = {
+      ...row,
+      files: [...row.files, ...extra],
+      stats: { ...(row.stats || {}), files: row.files.length + extra.length }
+    };
+    store.put('checkpoint', next);
+    return next;
+  }
+
   function list({ projectId = '', threadId = '', limit = 30 } = {}) {
     const cap = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 100) : 30;
     return store.list('checkpoint')
-      .filter(item => (!projectId || item.projectId === projectId) && (!threadId || item.threadId === threadId))
+      // 没有文件的检查点回滚不了任何东西（计划刚起步的空基线），不在列表里占位。
+      .filter(item => item.files.length > 0 && (!projectId || item.projectId === projectId) && (!threadId || item.threadId === threadId))
       .sort((left, right) => String(right.createdAt || '').localeCompare(String(left.createdAt || '')))
       .slice(0, cap);
   }
@@ -345,5 +380,5 @@ export function createCheckpointService(store, {
       .slice(0, limit);
   }
 
-  return { capture, list, get, preview, restore, restores, reviewDiff, prune, remove, root: () => root };
+  return { capture, attach, list, get, preview, restore, restores, reviewDiff, prune, remove, root: () => root };
 }

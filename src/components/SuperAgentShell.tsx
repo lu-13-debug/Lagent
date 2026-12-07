@@ -523,6 +523,15 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       .catch(() => { if (alive) setProjectChanges([]); });
     return () => { alive = false; };
   }, [artifactProjectId, activeTicketId]);
+  // 打开「本轮改动」时重取一次项目变更：会话里的改动通常在上一次进入会话之后才产生。
+  useEffect(() => {
+    if (chatPage !== 'changes' || !artifactProjectId) return;
+    let alive = true;
+    api.workProjectChanges(artifactProjectId)
+      .then(result => { if (alive) setProjectChanges(result.changes); })
+      .catch(() => { /* 取不到就保留上一份。 */ });
+    return () => { alive = false; };
+  }, [chatPage, artifactProjectId]);
   const [runs, setRuns] = useState<WorkRun[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [runDetail, setRunDetail] = useState<WorkRun | null>(null);
@@ -2471,6 +2480,24 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     }
     return [...seen.values()].sort((left, right) => right.at.localeCompare(left.at));
   }, [artifactProjectId, projectChanges, activeTicketId, activeConversation]);
+  // 「本轮改动」没有回滚检查点时（远程项目 / 非 Git 项目）退回执行器回报的改动文件：
+  // 只看这条会话最近一轮的工单，避免把历史几轮的改动混进来。
+  const roundFiles = useMemo(() => {
+    const turnTickets = new Set((activeConversation?.turns.at(-1)?.runs || []).map(run => run.ticketId));
+    const ticketIds = turnTickets.size ? turnTickets : new Set(activeConversation?.ticketIds || []);
+    if (!ticketIds.size) return [] as { path: string; at: string }[];
+    const seen = new Map<string, { path: string; at: string }>();
+    for (const change of projectChanges) {
+      if (!ticketIds.has(change.ticketId)) continue;
+      for (const file of change.files) {
+        const key = file.replace(/\\/g, '/');
+        const previous = seen.get(key);
+        if (!previous || change.createdAt > previous.at) seen.set(key, { path: file, at: change.createdAt });
+      }
+    }
+    return [...seen.values()].sort((left, right) => right.at.localeCompare(left.at));
+  }, [projectChanges, activeConversation]);
+  const roundProject = activeConversation?.projectId ? folderState.projects.find(item => item.id === activeConversation.projectId) : undefined;
   const { preview: artifactPreview, loading: artifactLoading, error: artifactError } = useProjectFilePreview(artifactProjectId, artifactPath);
   // 实时过程优先用 SSE 推送的那份；刷新后从详情里补回来。
   // result 这一步就是下面的「结果」块，不在这里重复一遍。
@@ -2798,7 +2825,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         { id: 'chat', label: '对话', count: 0 },
         { id: 'run', label: '运行', count: tickets.filter(ticket => ticket.status === 'working').length },
         { id: 'timeline', label: '时间线', count: threadTimeline.length },
-        { id: 'changes', label: '本轮改动', count: checkpoints.length },
+        { id: 'changes', label: '本轮改动', count: checkpoints.length || roundFiles.length },
       ] as const).map(tab => <button key={tab.id} type="button" role="tab" aria-selected={chatPage === tab.id} className={chatPage === tab.id ? 'active' : ''} onClick={() => setChatPage(tab.id)}>
         {tab.label}{tab.count ? <span className="sa-tab-count">{tab.count}</span> : null}
       </button>)}
@@ -2871,7 +2898,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
             : '逐行批注本轮改动，一次发回 Agent；下方保留执行前的文件快照用于回滚。'}</p>
       </header>
       <div className="sa-chat-panel-body">
-        {chatPage === 'changes' && (activeConversationId || activeTicket?.worktreeId) && <section className="sa-review-block">
+        {chatPage === 'changes' && (activeTicket?.worktreeId || checkpoints.length > 0) && <section className="sa-review-block">
           <header className="sa-review-block-head"><strong>改动与评审</strong><span>批注跟随行内容；发送后新建工单，未解决的意见会留在下一批。</span></header>
           <ReviewPanel
             threadId={activeConversationId || ''}
@@ -2920,7 +2947,19 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
               </div>
             </> : null}
           </article>)}</div>
-          : <p className="sa-inspector-empty">没有可回滚的检查点。只有 Git 项目在「开始前已有未提交改动」时才会存档；执行器没有改动文件时也不会产生。</p>)}
+          : roundFiles.length
+            ? <div className="sa-changes">
+              <p className="sa-inspector-empty">{roundProject?.remote
+                ? '这个工作文件夹在另一台电脑上：下面是执行器回报的改动文件。预览与回滚请在那台电脑上打开项目后进行。'
+                : '这次运行没有留下可用于回滚的检查点（项目不是 Git 仓库，或执行前没有可存档的改动）。下面是执行器回报的改动文件。'}</p>
+              <ul className="sa-changes-files">
+                {roundFiles.slice(0, 60).map(file => <li key={file.path}>
+                  <code>{file.path}</code>
+                  <span className="sa-changes-state">{time(file.at)}</span>
+                </li>)}
+              </ul>
+            </div>
+            : <p className="sa-inspector-empty">没有可回滚的检查点，执行器也没有报告改动文件。Git 项目会在执行前存档、结束后补上本次改动的文件。</p>)}
       </div>
     </section> : activeConversationId && !activeConversation ? <div className="sa-thread">
       <div className="sa-thread-inner"><p className="sa-empty"><RefreshCw size={14} className="sa-spin" /> 正在载入会话…</p></div>

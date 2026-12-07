@@ -18,6 +18,7 @@ import { createProjectFileAccess } from './project-file-access.js';
 import { createProjectMemory, deriveFailureLesson, summarizeExecution } from './project-memory.js';
 import { isKeyChange, normalizePrompts, refineLocal } from './prompt-refiner.js';
 import { buildPreview, previewQuestion } from './risk.js';
+import { coordinatorPrompt, crossTestPrompt, synthesisPrompt } from './managed-prompts.js';
 import { normalizeVerify, runVerify } from './verify.js';
 import { critiqueResult } from '../critic.js';
 import { contractBrief, missingDeliverables, normalizeContract } from './contract.js';
@@ -40,6 +41,7 @@ import { handoffBrief, normalizeHandoff } from './handoff.js';
 import { buildSheetMarkdown } from './sheet.js';
 import { isExternalSource, wrapUntrusted } from './untrusted.js';
 import { compensationPlan, listCompensations, markCompensation, normalizeCompensation, recordCheckpoint, rememberCompensations } from './transaction.js';
+import { attachPlanChanges, capturePlanCheckpoint } from './plan-checkpoints.js';
 import { analyzeTask } from './task-analyzer.js';
 import { buildLibraryContext, forAgent } from './agent-context.js';
 import { recordTicketUsage, summarizeUsage, checkTokenBudget, ticketTokensUsed } from './usage.js';
@@ -475,6 +477,12 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     if (project.remote === true && !remoteCoordinator && executor.nodeId !== project.nodeId) {
       throw workError('这是第二台电脑上的项目，请选择那台电脑上的执行器', 409);
     }
+    // 项目路径在本机不存在（云端收到 Windows 路径、移动硬盘没插）时，模型没有文件可读。
+    // 按「只写报告的主控」处理：不挂工作区、不给工具，否则它会反复列目录直到把步数/时限耗光。
+    const offlineProject = executor?.id === 'model' && project.remote !== true
+      && typeof project.path === 'string' && project.path.trim() !== ''
+      && !fs.existsSync(project.path);
+    const coordinatorOnly = remoteCoordinator || offlineProject;
     const requestedTurns = Number(options?.maxTurns);
     // 项目内的一次真实改动常常要读十来个文件、改几处、再验证一次；
     // 12 个回合会在「刚开始动手」时就被 error_max_turns 掐断。默认值和 CLI 执行器共用一套，
@@ -505,7 +513,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     const permission = chatPermission || (PERMISSIONS.includes(profilePermission) ? profilePermission : (PERMISSIONS.includes(policy.permission) ? policy.permission : 'workspace'));
     const isModel = executor?.id === 'model';
     // 主控只负责组织任务，远程项目里连服务器侧工作区也不写。
-    const write = !remoteCoordinator && chat.writable !== false && permission !== 'read';
+    const write = !coordinatorOnly && chat.writable !== false && permission !== 'read';
     // 计划步骤可以带一份已经写好的任务书（协作派单就是这么给的）；
     // 有就用它当正文，别再退回到一句标题。
     const body = typeof options?.prompt === 'string' && options.prompt.trim() ? options.prompt.trim() : text;
@@ -514,8 +522,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     const libraryBlock = buildLibraryContext(activeLibrary(project.id), { executorId });
     const botBlock = botProfile.block(executorId);
     // 主控看不到远程文件，要明确告诉它边界，否则会假装读过文件或自己写交付物。
-    const remoteNote = remoteCoordinator
-      ? '【远程工作文件夹】这个项目在用户另一台电脑上，你读不到也改不了其中的文件；你只负责拆解任务、把步骤派给那台电脑上的 Agent、并汇总它们的结果。不要声称自己查看或修改了文件。'
+    const remoteNote = coordinatorOnly
+      ? '【远程工作文件夹】这个项目的文件不在这台机器上（可能在用户另一台电脑上），你读不到也改不了其中的文件；不要列目录、不要读服务器上的文件、不要运行命令去找。你只负责拆解任务、把步骤派给文件所在的 Agent、并根据材料汇总，不要声称自己查看或修改了文件。'
       : '';
     const prompt = [context, libraryBlock, botBlock, remoteNote, body].filter(Boolean).join('\n');
     const skillIndex = isModel ? modelSkillIndex(project.id) : [];
@@ -529,7 +537,9 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       maxTurns,
       ...(timeoutMs ? { timeoutMs } : {}),
       // 主控没有远程路径概念：给它服务器侧工作区，别把另一台电脑的绝对路径塞进模型文件工具。
-      ...(remoteCoordinator ? (workspace ? { workspace } : {}) : { workspace: remoteWorkspace || project.path }),
+      ...(coordinatorOnly ? (workspace ? { workspace } : {}) : { workspace: remoteWorkspace || project.path }),
+      // 文件不在本机时，模型没有可核对的东西；关掉工具，只根据材料写结论，避免耗到超时。
+      ...(coordinatorOnly ? { noTools: true } : {}),
       write,
       // CLI 执行器按档位决定确认策略：full 才完全放行，read/workspace 保持各自限制。
       ...(['cli', 'model'].includes(executor.kind) ? { permission } : {}),
@@ -940,6 +950,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     } catch { /* 记忆写入失败不影响工单。 */ }
     if (entry) autoSyncLibrary(project);
     if (!entry || !brain) return entry;
+    // 摘要能力可能没注入（精简部署/测试替身）：直接跳过，不能让它抛错打断工单收尾与计划推进。
+    if (typeof brain.summarize !== 'function') return entry;
     const availability = brain.availability?.();
     if (!availability?.ok) return entry;
     void brain
@@ -1149,6 +1161,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
           const changedFiles = project
             ? [...new Set([...gitFiles, ...reported, ...touched])].slice(0, 100)
             : [];
+          // 把本次改动补进计划开始时的检查点：执行前干净的仓库也能预览与按 HEAD 回滚。
+          if (!isolated) attachPlanChanges(checkpoints, id => db.get('plan', id), ticket, changedFiles);
           if (project && status !== 'cancelled') {
             try {
               projects.recordChange(project.id, {
@@ -1522,6 +1536,12 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       audit(planId, 'plan/create', 'plan', 'created');
       return publicPlan(plan);
     });
+    // 计划一开始就拍检查点：以前只有单工单命令会拍，「本轮改动」对多步计划/受管回合永远是空的。
+    if (created?.id === planId && projectRecord?.remote !== true
+      && typeof projectRecord?.path === 'string' && fs.existsSync(projectRecord.path)) {
+      const checkpoint = capturePlanCheckpoint(checkpoints, { projectPath: projectRecord.path, projectId: projectRecord.id, threadId: managedConversation?.id || projectChat?.chat?.conversationId || parentChat?.conversationId || '' });
+      if (checkpoint) db.put('plan', { ...db.get('plan', planId), checkpointId: checkpoint.id });
+    }
     // 受管回合要先把握手信息（conversationId/turnId）写到工单上，再启动执行；
     // 否则执行器第一次写工单时会把还没挂上的会话字段覆盖掉。
     if (autoRun && created?.id === planId && input.deferLaunch !== true) {
@@ -1585,8 +1605,13 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
           && !cooling;
         if (ticket.status !== 'waiting' && !blockedRecovery) continue;
         const deps = (step.dependsOn || []).map(index => tickets[index]);
+        // 汇总步骤不该因为一位协作方失败就什么也不产：只要还有人完成了，就让它带着
+        // 「哪些步骤没完成、原因是什么」跑一次，用户至少能拿到有效结论与失败交代。
+        // 全部失败、或还有步骤在跑时，仍按原来的等待/阻塞处理。
+        const depsTerminal = deps.length > 0 && deps.every(dep => dep && ['completed', 'failed', 'blocked', 'cancelled'].includes(dep.status));
+        const partialSynthesis = step.role === 'synthesis' && depsTerminal && deps.some(dep => dep.status === 'completed');
         const failedDep = deps.findIndex(dep => dep && ['failed', 'blocked', 'cancelled'].includes(dep.status));
-        if (failedDep >= 0) {
+        if (failedDep >= 0 && !partialSynthesis) {
           const summary = `依赖步骤 ${(step.dependsOn[failedDep] ?? 0) + 1} 未完成`;
           if (ticket.status === 'blocked' && ticket.summary === summary) continue;
           const blocked = { ...ticket, status: 'blocked', attention: undefined, summary, updatedAt: now() };
@@ -1595,7 +1620,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
           audit(planId, 'plan/block', ticket.executor, 'blocked');
           continue;
         }
-        if (!deps.every(dep => dep?.status === 'completed')) continue;
+        if (!deps.every(dep => dep?.status === 'completed') && !partialSynthesis) continue;
         // 冲突控制：要改同一批文件的步骤，等前一个写文件的步骤跑完再上，避免互相覆盖。
         const scope = Array.isArray(step.scope) ? step.scope : [];
         if (scope.length) {
@@ -1620,8 +1645,19 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         // 前序材料要写进 control（执行器真正读取的输入），票面 publicTicket 不保留 executorInput。
         const control = transaction.get('control', ticket.id);
         const baseInput = control?.executorInput;
-        if (context && typeof baseInput?.prompt === 'string' && !baseInput.prompt.includes('【前序步骤材料')) {
-          transaction.put('control', { ...control, executorInput: { ...baseInput, prompt: context + baseInput.prompt } });
+        const controlPrompt = typeof baseInput?.prompt === 'string' ? baseInput.prompt : '';
+        if (controlPrompt) {
+          // 有步骤没完成时，把失败清单放进汇总的任务书，否则模型只能从缺失的材料里猜。
+          const failedNote = partialSynthesis
+            ? `【未完成步骤】${deps.map((dep, index) => (dep && dep.status !== 'completed')
+              ? `第 ${step.dependsOn[index] + 1} 步「${stored.steps[step.dependsOn[index]]?.title || ''}」：${dep.summary || dep.status}`
+              : '').filter(Boolean).join('；')}。请明确写出哪些部分没有做成、原因是什么，不要把未完成的步骤算作已完成。\n\n`
+            : '';
+          const prefix = [
+            controlPrompt.includes('【前序步骤材料') ? '' : context,
+            controlPrompt.includes('【未完成步骤】') ? '' : failedNote
+          ].join('');
+          if (prefix) transaction.put('control', { ...control, executorInput: { ...baseInput, prompt: prefix + controlPrompt } });
         }
         const preview = ticket.preview && typeof ticket.preview === 'object'
           ? ticket.preview
@@ -1978,58 +2014,9 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
 
   // 目标里明确要求只读时，团队分工不能安排写文件或造交付物；这条判断优先于项目模板。
   const readOnlyGoal = text => /(只读|不要修改|不许修改|不得修改|不要改动|禁止修改|不要写文件|不要创建文件|不运行构建|不要运行构建|不跑构建|不要跑构建|不执行构建|不要执行构建|不跑测试|不要运行测试|不要跑测试)/.test(String(text || ''));
-  // 协调者的任务书：只分工，不下场改文件，避免把步数烧光。
-  function coordinatorPrompt(goal, collaborators) {
-    const others = collaborators.map(id => `${id}（协作 Agent）`).join('、');
-    return [
-      '你是 Lagent，多 Agent 团队的主控，负责先把任务想清楚再分派。这一步不要修改任何文件。',
-      `目标：${goal}`,
-      `接下来会交给：${others}。`,
-      '原始目标里的限制优先于任何分工建议：目标要求只读、不要修改文件或不要构建时，分工里就不许安排写文件，也不要把创建脚本、报告当成交付物；此时每个协作 Agent 的产出就是检查结论。',
-      '请先用两三句话说明你如何理解这个任务，再逐条写清每个协作 Agent 要做什么、交付什么、验收标准是什么。',
-      '每个协作 Agent 都要独立完成一份实际执行工作，不能把其中某个人只安排成验收方；交叉验收由后续单独的步骤完成。',
-      '需要写文件时才写清每个人负责的文件，避免两个人抢同一个文件；简单任务不要硬拆成多份。',
-      '给每个协作 Agent 留一条可被另一位 Agent 独立验收的标准（能跑什么命令、该看到什么结果）。',
-      '这一步只做分工：最多翻目录、看一两个关键文件确认结构，工具调用不要超过 4 次，然后直接写结论。'
-    ].join('\n\n');
-  }
-
-  function synthesisPrompt(goal, collaborators, { crossTested = false } = {}) {
-    return [
-      '你是 Lagent，这次协作的主控。前面几位协作 Agent 已经把结果交回给你（见上方材料）。',
-      `原始目标：${goal}`,
-      `参与者：${collaborators.join('、')}。`,
-      crossTested
-        ? '材料里包含执行结果和交叉验收记录：先看验收方指出的问题，判断哪些必须修、哪些只是建议。'
-        : '',
-      '请写一份团队汇总：每个人做了什么、结果是否达成目标、还有什么没做完或不可靠。',
-      crossTested
-        ? '明确写出每一路验收的结论（通过 / 有条件通过 / 不通过），以及仍未解决的冲突和风险。'
-        : '',
-      '这一步是汇总，不要重新执行整个任务：材料已经足够，只在必须核对关键事实时做一两次只读检查；不要为了凑齐格式反复翻目录。',
-      '如果原始目标要求只读、不要修改文件，就不要因为“没有生成脚本/报告文件”判失败，结论本身就是交付物。',
-      '如果目标里点名了具体文件，先列目录确认它们都在，缺了必须写明缺哪个，不要笼统说“完成了”。',
-      '最后明确「下一步建议交给谁、做什么」。只依据给定材料，不要编造。'
-    ].filter(Boolean).join('\n');
-  }
-
-  // 交叉验收：让执行者去检查另一位执行者的产出，而不是再独立答一遍题。
-  function crossTestPrompt(goal, reviewer, target) {
-    return [
-      `你是 ${reviewer}，这次协作里的交叉验收方。你要验收 ${target} 的工作，不要重写他的产出。`,
-      `原始目标：${goal}`,
-      `你负责验收：${target} 的交付。`,
-      '先在前序材料里找到对方做了什么、声称怎么验证的；能跑就跑一遍测试或构建，能看就看一遍关键文件。',
-      '重点核对：是否满足 Lagent 分工里的验收标准、有没有把没做完的部分说成完成。原始目标要求只读时，不要以“没有生成文件”为由判不通过。',
-      '只有原始目标或分工明确要求产出文件时，才检查交付文件是否真实存在；分工里的文件清单与原始目标冲突时，以原始目标为准。',
-      '不要替对方改文件；发现问题时写清文件、复现方式、期望结果和建议修法。',
-      '最后给出明确结论：「通过」「有条件通过」或「不通过」，并列出必须修的问题。'
-    ].join('\n\n');
-  }
-
   // 把模型/权限设置翻译成单个步骤的 executorInput；不同执行器只认识自己的字段。
   // efforts 是按 Agent 的强度映射：没有映射时沿用全局 effort，保持桌面旧行为。
-  function managedExecutorInput(executorId, { settings, models, efforts, executorInputs, prompt, maxSteps = 6, role = '' }) {
+  function managedExecutorInput(executorId, { settings, models, efforts, executorInputs, prompt, maxSteps = 6, role = '', noTools = false }) {
     const base = executorInputs?.[executorId] && typeof executorInputs[executorId] === 'object' && !Array.isArray(executorInputs[executorId])
       ? { ...executorInputs[executorId] }
       : {};
@@ -2045,6 +2032,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         ...(settings?.permission ? { permission: settings.permission } : {}),
         ...(prompt ? { prompt } : {}),
         ...(role ? { role } : {}),
+        ...(noTools ? { noTools: true } : {}),
         maxSteps
       };
     }
@@ -2067,7 +2055,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
    * - 有协作 Agent：Lagent 分工 → 协作方并行 → Lagent 汇总；
    * - 计划模式：Lagent 先拆步骤，再把整体收进同一轮会话。
    */
-  function buildManagedSteps({ goal: inputGoal, collaborators, mode, settings, models, efforts, executorInputs, suggestedSteps = [], commandContext = '' }) {
+  function buildManagedSteps({ goal: inputGoal, collaborators, mode, settings, models, efforts, executorInputs, suggestedSteps = [], commandContext = '', offlineProject = false }) {
     // 技能/连接提示作为任务前置上下文进入每一步；会话气泡仍只显示用户原话。
     const goal = commandContext ? `${commandContext}\n\n${inputGoal}` : inputGoal;
     // 多 Agent 模式：Lagent 拆解分发 → 各自执行 → 互相验收 → Lagent 汇总。
@@ -2078,7 +2066,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
           executorId: LAGENT_EXECUTOR_ID,
           text: `理解并拆解：${goal}`,
           role: 'coordination',
-          executorInput: managedExecutorInput(LAGENT_EXECUTOR_ID, { settings, models, efforts, executorInputs, prompt: coordinatorPrompt(goal, others), maxSteps: 8, role: 'coordination' })
+          executorInput: managedExecutorInput(LAGENT_EXECUTOR_ID, { settings, models, efforts, executorInputs, prompt: coordinatorPrompt(goal, others, { offline: offlineProject }), maxSteps: 8, role: 'coordination', noTools: offlineProject })
         }];
         const workIndices = [];
         others.forEach((executorId, index) => {
@@ -2139,9 +2127,10 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
             models,
             efforts,
             executorInputs,
-            prompt: synthesisPrompt(goal, others, { crossTested: testIndices.length > 0 }),
+            prompt: synthesisPrompt(goal, others, { crossTested: testIndices.length > 0, offline: offlineProject }),
             maxSteps: 10,
-            role: 'synthesis'
+            role: 'synthesis',
+            noTools: offlineProject
           })
         });
         return steps;
@@ -2152,7 +2141,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         .filter(step => step && step.executorId && step.executorId !== LAGENT_EXECUTOR_ID)
         .slice(0, 5);
       if (body.length) {
-        const steps = [{ executorId: LAGENT_EXECUTOR_ID, text: `理解并拆解：${goal}`, role: 'coordination', executorInput: managedExecutorInput(LAGENT_EXECUTOR_ID, { settings, models, efforts, executorInputs, prompt: coordinatorPrompt(goal, body.map(step => step.executorId)), maxSteps: 8, role: 'coordination' }) }];
+        const steps = [{ executorId: LAGENT_EXECUTOR_ID, text: `理解并拆解：${goal}`, role: 'coordination', executorInput: managedExecutorInput(LAGENT_EXECUTOR_ID, { settings, models, efforts, executorInputs, prompt: coordinatorPrompt(goal, body.map(step => step.executorId), { offline: offlineProject }), maxSteps: 8, role: 'coordination', noTools: offlineProject }) }];
         body.forEach((step, index) => {
           const dependsOn = Array.isArray(step.dependsOn) && step.dependsOn.length
             ? [...new Set([0, ...step.dependsOn.map(item => Number(item) + 1).filter(item => item > 0 && item <= body.length)])]
@@ -2181,7 +2170,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
           text: '汇总结果与下一步',
           role: 'synthesis',
           dependsOn: body.map((_, index) => index + 1),
-          executorInput: managedExecutorInput(LAGENT_EXECUTOR_ID, { settings, models, efforts, executorInputs, prompt: synthesisPrompt(goal, body.map(step => step.executorId)), maxSteps: 10, role: 'synthesis' })
+          executorInput: managedExecutorInput(LAGENT_EXECUTOR_ID, { settings, models, efforts, executorInputs, prompt: synthesisPrompt(goal, body.map(step => step.executorId), { offline: offlineProject }), maxSteps: 10, role: 'synthesis', noTools: offlineProject })
         });
         return steps;
       }
@@ -2192,7 +2181,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       executorId: LAGENT_EXECUTOR_ID,
       text: `理解并拆解：${goal}`,
       role: 'coordination',
-      executorInput: managedExecutorInput(LAGENT_EXECUTOR_ID, { settings, models, efforts, executorInputs, prompt: coordinatorPrompt(goal, others), maxSteps: 8, role: 'coordination' })
+      executorInput: managedExecutorInput(LAGENT_EXECUTOR_ID, { settings, models, efforts, executorInputs, prompt: coordinatorPrompt(goal, others, { offline: offlineProject }), maxSteps: 8, role: 'coordination', noTools: offlineProject })
     }];
     others.forEach((executorId, index) => {
       steps.push({
@@ -2219,7 +2208,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       text: '汇总结果与下一步',
       role: 'synthesis',
       dependsOn: others.map((_, index) => index + 1),
-      executorInput: managedExecutorInput(LAGENT_EXECUTOR_ID, { settings, models, efforts, executorInputs, prompt: synthesisPrompt(goal, others), maxSteps: 10, role: 'synthesis' })
+      executorInput: managedExecutorInput(LAGENT_EXECUTOR_ID, { settings, models, efforts, executorInputs, prompt: synthesisPrompt(goal, others, { offline: offlineProject }), maxSteps: 10, role: 'synthesis', noTools: offlineProject })
     });
     return steps;
   }
@@ -2254,7 +2243,14 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       for (const run of runs) linkConversationTicket(run, conversation.id, turnId, run.agentId, run.role);
       return { conversation: conversationSummary(conversations.getRaw(conversation.id)), turn, tickets: [get(ticket.id)] };
     }
-    const steps = buildManagedSteps({ goal: text, collaborators, mode, settings, models, efforts, executorInputs, suggestedSteps, commandContext });
+    // 项目文件不在本机（远程项目 / 路径不可达）时，Lagent 的拆解与汇总只写报告：
+    // 不再让它拿着服务器工作区去找并不存在的文件，否则会空转十分钟直到超时。
+    const turnProject = conversation.projectId ? db.get('project', conversation.projectId) : null;
+    const offlineProject = Boolean(turnProject && (
+      turnProject.remote === true
+      || (typeof turnProject.path === 'string' && turnProject.path.trim() !== '' && !fs.existsSync(turnProject.path))
+    ));
+    const steps = buildManagedSteps({ goal: text, collaborators, mode, settings, models, efforts, executorInputs, suggestedSteps, commandContext, offlineProject });
     const plan = startPlan({
       goal: text,
       steps,
