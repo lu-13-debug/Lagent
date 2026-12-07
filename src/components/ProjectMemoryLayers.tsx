@@ -161,7 +161,6 @@ export function ProjectMemoryLayers({ projectId, notify, refreshToken = 0 }: Pro
                 <span>来源 {note.provenanceRunId} · 事件 {note.provenanceEventFrom}-{note.provenanceEventTo}</span>
                 <span>置信度 {note.confidence.toFixed(2)}</span>
                 <span>最后核对 {timeLabel(note.lastVerifiedAt)}</span>
-                <span>批准于 {timeLabel(note.lastApprovedAt)}</span>
               </div>
               <div className="pj-layer-actions">
                 <button type="button" className="pj-link pj-ok" disabled={Boolean(busy)} onClick={() => void decide(note, 'approve')}><Check size={12} />确认</button>
