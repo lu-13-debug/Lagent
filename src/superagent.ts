@@ -322,6 +322,31 @@ export interface WorkProjectMemoryEntry {
 }
 
 export interface WorkProjectMemory { digest: string; entries: WorkProjectMemoryEntry[] }
+
+// 记忆分层 P0：候选笔记必须人工确认后才进入注入快照。
+export interface WorkMemoryNote {
+  id: string; projectId: string; scope: string; kind: 'rule' | 'trap' | 'decision' | 'constraint' | 'fact' | 'preference' | string;
+  title: string; body: string;
+  provenanceRunId: string; provenanceThreadId: string | null;
+  provenanceEventFrom: number; provenanceEventTo: number;
+  artifactIds: string[]; confidence: number;
+  status: 'candidate' | 'confirmed' | 'rejected' | 'superseded' | string;
+  validFrom: string | null; validTo: string | null; lastVerifiedAt: string | null;
+  supersedesId: string | null; contentHash: string; owner: string;
+  createdAt: string; updatedAt: string;
+}
+export interface WorkMemoryStats {
+  total: number; candidate: number; confirmed: number; rejected: number; superseded: number; expired: number;
+}
+export interface WorkMemorySetting { projectId: string; enabled: boolean; updatedAt: string | null }
+export interface WorkMemorySnapshot {
+  id: string; projectId: string; compiledAt: string; noteIds: string[]; pageIds: string[];
+  bytes: number; hash: string; previousSnapshotId: string | null; content?: string;
+}
+export interface WorkMemoryDream {
+  dreamRunId: string; checked: number; verified: number; stale: number;
+  report: { verified: number; stale: number };
+}
 export interface WorkProjectChat {
   id: string; projectId: string; executorId: 'claude-code' | 'codex' | 'window' | string; title: string;
   sessionId: string; writable: boolean; source: 'manual' | 'imported' | string;
