@@ -19,7 +19,56 @@ const SCHEMA = `PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
       CREATE INDEX IF NOT EXISTS run_event_seq ON entities(json_extract(body,'$.seq')) WHERE kind='run-event';
       CREATE INDEX IF NOT EXISTS run_event_thread ON entities(json_extract(body,'$.threadId'),json_extract(body,'$.seq')) WHERE kind='run-event';
       CREATE INDEX IF NOT EXISTS run_event_owner ON entities(json_extract(body,'$.ownerId'),json_extract(body,'$.seq')) WHERE kind='run-event';
-      INSERT OR IGNORE INTO event_seq VALUES(1,(SELECT COALESCE(MAX(json_extract(body,'$.seq')),0) FROM entities WHERE kind='run-event'));`;
+      INSERT OR IGNORE INTO event_seq VALUES(1,(SELECT COALESCE(MAX(json_extract(body,'$.seq')),0) FROM entities WHERE kind='run-event'));
+      CREATE TABLE IF NOT EXISTS memory_notes (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        scope TEXT NOT NULL DEFAULT 'project',
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        provenance_run_id TEXT NOT NULL,
+        provenance_thread_id TEXT,
+        provenance_event_from INTEGER NOT NULL,
+        provenance_event_to INTEGER NOT NULL,
+        artifact_ids TEXT NOT NULL DEFAULT '[]',
+        confidence REAL NOT NULL DEFAULT 0.8,
+        status TEXT NOT NULL DEFAULT 'candidate',
+        valid_from TEXT,
+        valid_to TEXT,
+        last_verified_at TEXT,
+        supersedes_id TEXT,
+        content_hash TEXT NOT NULL,
+        owner TEXT NOT NULL DEFAULT 'local',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS memory_notes_project ON memory_notes(project_id,status,updated_at);
+      CREATE INDEX IF NOT EXISTS memory_notes_hash ON memory_notes(project_id,content_hash);
+      CREATE TABLE IF NOT EXISTS injected_snapshots (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        compiled_at TEXT NOT NULL,
+        note_ids TEXT NOT NULL,
+        page_ids TEXT NOT NULL DEFAULT '[]',
+        bytes INTEGER NOT NULL,
+        hash TEXT NOT NULL,
+        previous_snapshot_id TEXT,
+        content TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS injected_snapshots_project ON injected_snapshots(project_id,compiled_at);
+      CREATE TABLE IF NOT EXISTS dream_runs (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        trigger TEXT NOT NULL,
+        input_note_ids TEXT NOT NULL DEFAULT '[]',
+        token_cost INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL,
+        diff_path TEXT,
+        started_at TEXT NOT NULL,
+        ended_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS dream_runs_project ON dream_runs(project_id,started_at);`;
 
 export function assertId(id) {
   if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) {

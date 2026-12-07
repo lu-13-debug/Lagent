@@ -16,12 +16,18 @@ function profileError(message, status = 400, code = 'BOT_PROFILE_INVALID') {
   return Object.assign(new Error(message), { status, code });
 }
 
+/** 供记忆笔记等模块复用：一句话里是否疑似包含密钥/令牌/私钥。 */
+export function containsSecret(value) {
+  const text = typeof value === 'string' ? value : '';
+  return SECRET_PATTERNS.some(pattern => pattern.test(text));
+}
+
 function clean(value, max, label) {
   if (value === undefined || value === null) return '';
   if (typeof value !== 'string') throw profileError(`${label}必须是文本`);
   if (value.length > max) throw profileError(`${label}超过 ${max} 字符`);
   const trimmed = value.trim();
-  if (SECRET_PATTERNS.some(pattern => pattern.test(trimmed))) throw profileError(`${label}里疑似包含密钥，请移除后再保存`);
+  if (containsSecret(trimmed)) throw profileError(`${label}里疑似包含密钥，请移除后再保存`);
   return trimmed;
 }
 
