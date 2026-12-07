@@ -34,6 +34,8 @@ import { createTeamRoomService } from './team-room.js';
 import { createBotProfileService } from './bot-profile.js';
 import { createMemoryNotes } from './memory-notes.js';
 import { createMemoryCapture } from './memory-capture.js';
+import { createMemoryInjection } from './memory-inject.js';
+import { createProjectMemoryContext } from './memory-context.js';
 import { conversationStatus, createConversationService } from './conversations.js';
 import { agentEffort, isEffort, normalizeEfforts } from './efforts.js';
 import { reportTextOfReport } from './report-text.js';
@@ -141,6 +143,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     masterEnabled: options.memoryEnabled === true
   });
   const memoryCapture = options.memoryCapture || createMemoryCapture({ store, memoryNotes });
+  const memoryInjection = options.memoryInjection || createMemoryInjection({ store, memoryNotes });
   const library = createLibrarySync(db, { projects, memory });
   const skillService = options.skills || createSkillService(db, { projects, home: options.home, env });
   const pluginService = options.plugins || createPluginService({ environment: env });
@@ -325,24 +328,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     if (!project) throw workError('项目文件夹已不存在，请重新导入', 409);
     return { chat, project };
   };
-  const projectMemoryContext = (project, options = {}) => {
-    try {
-      const digest = memory.digest(project.id, { limit: 6, ...(options.goal ? { goal: options.goal } : {}), ...(options.scopes ? { scopes: options.scopes } : {}) });
-      // 同执行器的失败教训优先于泛化历史：上次怎么失败的，下次先避开。
-      const lessons = memory.playbookDigest(project.id, {
-        executorId: options.executorId,
-        goal: options.goal,
-        scopes: options.scopes,
-        limit: 3,
-      });
-      return [
-        digest ? `【项目关键改动 · 之前会话留下的结论与待办】\n${digest}` : '',
-        lessons,
-      ].filter(Boolean).join('\n\n');
-    } catch {
-      return '';
-    }
-  };
+  const projectMemoryContext = createProjectMemoryContext({ memory, memoryInjection });
   // 当前生效的配置档 Library：项目级优先，没有就回退全局。
   // 之前它只被存进配置档，没有任何执行器读取；现在统一从这里取，注入提示词与 Library 同步。
   const activeLibrary = projectId => {
@@ -514,6 +500,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     const scopes = Array.isArray(options?.scope) ? options.scope : (typeof options?.scope === 'string' && options.scope.trim() ? [options.scope] : []);
     const contextOptions = { executorId, goal: typeof options?.goal === 'string' && options.goal.trim() ? options.goal : text, ...(scopes.length ? { scopes } : {}) };
     const context = resuming ? projectMemoryContext(project, contextOptions) : projectBriefContext(project, contextOptions);
+    // P0 记忆层：开启时用编译后的经验块，旧 digest 已在 projectMemoryContext 里让位。
+    const memoryBlock = memoryInjection.enabledFor(project.id) ? memoryInjection.blockFor(project.id) : '';
     // 权限模式决定能不能写：会话自己设了档位就用它，否则跟随全局策略；仅查看一律只读。
     const chatPermission = PERMISSIONS.includes(chat.permission) ? chat.permission : '';
     // 会话自己的档位 > 项目配置档 > 全局策略。
@@ -533,7 +521,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     const remoteNote = coordinatorOnly
       ? '【远程工作文件夹】这个项目的文件不在这台机器上（可能在用户另一台电脑上），你读不到也改不了其中的文件；不要列目录、不要读服务器上的文件、不要运行命令去找。你只负责拆解任务、把步骤派给文件所在的 Agent、并根据材料汇总，不要声称自己查看或修改了文件。'
       : '';
-    const prompt = [context, libraryBlock, botBlock, remoteNote, body].filter(Boolean).join('\n');
+    const prompt = [context, memoryBlock, libraryBlock, botBlock, remoteNote, body].filter(Boolean).join('\n');
     const skillIndex = isModel ? modelSkillIndex(project.id) : [];
     // 绑定到第二台电脑的项目：派给该节点上的执行器时，工作目录换成那台电脑的路径。
     // 本机执行器仍用 project.path，避免把 /home/... 之类路径塞给本机 CLI。
@@ -2853,6 +2841,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     projectMemory(id,limit){projects.getProject(id);return memory.list(id,limit||20);},
     memoryNotes,
     memoryCapture,
+    memoryInjection,
     projectMemorySearch(id,options){projects.getProject(id);return memory.search(id,options||{});},
     projectMemoryDigest(id,options){
       projects.getProject(id);

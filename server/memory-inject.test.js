@@ -1,0 +1,122 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Store } from './store.js';
+import { createMemoryNotes } from './work/memory-notes.js';
+import { createMemoryInjection } from './work/memory-inject.js';
+
+function fixture(t, injectOptions = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'lagent-memory-inject-'));
+  const store = new Store(dir);
+  let tick = 0;
+  const now = () => new Date(Date.parse('2026-12-07T10:00:00.000Z') + (tick++) * 1000).toISOString();
+  const notes = createMemoryNotes(store, { ownerId: 'local', masterEnabled: true, now });
+  notes.saveSettings('p1', { enabled: true });
+  const injection = createMemoryInjection({ store, memoryNotes: notes, now, ...injectOptions });
+  t.after(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return { store, notes, injection };
+}
+
+const noteInput = (index, overrides = {}) => ({
+  projectId: 'p1',
+  kind: 'rule',
+  title: `规则 ${index}`,
+  body: `规则：第 ${index} 条规则。\n证据：run r${index}，event ${index}-${index + 1}。\n陷阱：无。`,
+  provenanceRunId: `r${index}`,
+  provenanceThreadId: 't1',
+  provenanceEventFrom: index,
+  provenanceEventTo: index + 1,
+  ...overrides
+});
+
+function confirm(notes, index, overrides = {}) {
+  const created = notes.createCandidate(noteInput(index, overrides));
+  assert.equal(created.created, true, `第 ${index} 条应创建成功`);
+  return notes.approve(created.note.id);
+}
+
+test('没有已确认笔记时不编译、不注入', t => {
+  const { notes, injection } = fixture(t);
+  assert.equal(injection.compile('p1'), null);
+  assert.equal(injection.blockFor('p1'), '');
+  const candidate = notes.createCandidate(noteInput(1));
+  assert.equal(candidate.created, true);
+  assert.equal(injection.compile('p1'), null, '候选不能进入注入层');
+});
+
+test('只编译 confirmed，头部索引在前、细节在后', t => {
+  const { notes, injection } = fixture(t);
+  confirm(notes, 1);
+  confirm(notes, 2);
+  const snapshot = injection.compile('p1');
+  assert.ok(snapshot);
+  assert.equal(snapshot.noteIds.length, 2);
+  assert.equal(snapshot.previousSnapshotId, null);
+  assert.equal(snapshot.bytes, Buffer.byteLength(snapshot.content, 'utf8'));
+  assert.equal(snapshot.hash.length, 64);
+  assert.match(snapshot.content, /^# 项目经验记忆/);
+  assert.match(snapshot.content, /## 索引/);
+  assert.match(snapshot.content, /## 细节/);
+  assert.ok(snapshot.content.indexOf('## 索引') < snapshot.content.indexOf('## 细节'));
+  assert.match(snapshot.content, /规则 1/);
+  assert.match(snapshot.content, /证据：run r1/);
+});
+
+test('行数与字节上限先到者为准', t => {
+  const { notes, injection } = fixture(t, { maxLines: 8, maxBytes: 420 });
+  for (let index = 1; index <= 5; index += 1) {
+    confirm(notes, index, { body: `规则：第 ${index} 条。\n证据：run r${index}，event ${index}-${index + 1}。\n陷阱：${'很长的陷阱'.repeat(40)}` });
+  }
+  const snapshot = injection.compile('p1');
+  assert.ok(snapshot);
+  assert.ok(snapshot.bytes <= 420, `bytes ${snapshot.bytes} 应不超过 420`);
+  assert.ok(snapshot.content.split('\n').length <= 8);
+  assert.match(snapshot.content, /^# 项目经验记忆/);
+});
+
+test('同内容复用快照，新增笔记生成新快照并指向前一份', t => {
+  const { notes, injection } = fixture(t);
+  confirm(notes, 1);
+  const first = injection.compile('p1');
+  const again = injection.compile('p1');
+  assert.equal(again.id, first.id, '同内容不重复写快照');
+  assert.equal(injection.list('p1').length, 1);
+
+  confirm(notes, 2);
+  const second = injection.compile('p1');
+  assert.notEqual(second.id, first.id);
+  assert.equal(second.previousSnapshotId, first.id);
+  assert.equal(injection.list('p1').length, 2);
+});
+
+test('回滚用旧快照内容新建当前快照，blockFor 不会立即重编译', t => {
+  const { notes, injection } = fixture(t);
+  confirm(notes, 1);
+  const first = injection.compile('p1');
+  confirm(notes, 2);
+  const second = injection.compile('p1');
+  assert.match(second.content, /规则 2/);
+  assert.match(injection.blockFor('p1'), /规则 2/);
+
+  const rolled = injection.rollback('p1', first.id);
+  assert.notEqual(rolled.id, second.id);
+  assert.equal(rolled.previousSnapshotId, second.id);
+  assert.equal(rolled.content, first.content);
+  assert.equal(rolled.hash, first.hash);
+  assert.equal(injection.latest('p1').id, rolled.id);
+  assert.doesNotMatch(injection.blockFor('p1'), /规则 2/, '回滚后应保持旧快照，而不是马上重编译');
+  assert.equal(injection.list('p1').length, 3);
+});
+
+test('关闭的项目不编译，不存在的快照回滚返回 404', t => {
+  const { notes, injection } = fixture(t);
+  notes.saveSettings('p-off', { enabled: false });
+  assert.equal(injection.compile('p-off'), null);
+  assert.equal(injection.blockFor('p-off'), '');
+  assert.throws(() => injection.rollback('p1', 'missing'), /快照不存在/);
+});
