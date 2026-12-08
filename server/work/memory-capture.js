@@ -8,6 +8,41 @@ const fileList = (files, max = 60) => (Array.isArray(files)
   ? files.filter(file => typeof file === 'string' && file.trim()).slice(0, max).map(file => file.trim())
   : []);
 
+// V2 降噪：工单标题里的通用词说明它是一次过程步骤，而不是可复用结论。
+const GENERIC_TITLE = /理解并拆解|汇总结果与下一步|执行任务第\s*\d+\s*部分|完成情况|下一步/;
+// 「本次改了什么」的写法：命中越多越像变更流水，而不是结论。
+const CHANGELOG_SIGNAL = /新建|创建|新增|更新|追加|改动如下|已核验|落盘|完成情况|同步更新|修改了|删除了/g;
+// 可复用结论的痕迹：原因、边界、教训。有它就不能只按「通用标题」一刀切。
+const CONCLUSION_HINT = /原因|由于|因为|注意|否则|必须|不要|避免|教训|结论|取舍|边界|约定|约束|规则|导致/;
+
+function changelogSignals(summary) {
+  return new Set(String(summary || '').match(CHANGELOG_SIGNAL) || []).size;
+}
+
+function renameTitle(summary, fallback) {
+  const first = String(summary || '').split(/[。！？!?\n]/).map(line => line.trim()).find(Boolean) || '';
+  const title = first.replace(/^[-*#\s]+/, '').replace(/\s+/g, ' ').slice(0, 40).trim();
+  return title || fallback;
+}
+
+/**
+ * V2 候选判定（纯函数，便于用真实候选 replay）。
+ * 规则 1：非失败工单里，coordination / synthesis 只是一次 run 的分工与汇总，不产生记忆。
+ * 规则 2+3：通用标题或正文像变更流水时丢弃；失败工单保留，但通用标题从正文首句重命名。
+ */
+export function assessCapture({ role = '', status = '', title = '', summary = '' } = {}) {
+  const failed = status === 'failed' || status === 'blocked';
+  if (!failed && (role === 'coordination' || role === 'synthesis')) return { keep: false, reason: 'stage' };
+  const generic = GENERIC_TITLE.test(String(title || ''));
+  const signals = changelogSignals(summary);
+  if (!failed) {
+    const conclusion = CONCLUSION_HINT.test(String(summary || ''));
+    if (generic && (signals >= 2 || !conclusion)) return { keep: false, reason: 'changelog' };
+    if (!generic && signals >= 2 && !conclusion) return { keep: false, reason: 'changelog' };
+  }
+  return { keep: true, title: generic ? renameTitle(summary, String(title || '')) : String(title || '') };
+}
+
 function provenanceOf(store, ticketId) {
   const id = text(ticketId, 100);
   if (!id) return null;
@@ -45,13 +80,26 @@ function whereOf(files, project) {
   return text(project?.name, 80) || '本项目';
 }
 
-function buildNote({ project, ticket, status, summary, files, provenance }) {
+// V2：只在全部文件同属一个一级目录时才写目录，否则退到项目名——不拿第一个文件猜。
+function whereOfStrict(files, project) {
+  const tops = new Set(files.map(file => {
+    const parts = String(file).replaceAll('\\', '/').split('/').filter(Boolean);
+    return parts.length > 1 ? parts[0] : '';
+  }));
+  if (tops.size === 1) {
+    const [top] = tops;
+    if (top) return top;
+  }
+  return text(project?.name, 80) || '本项目';
+}
+
+function buildNote({ project, ticket, status, summary, files, provenance, v2 = false, titleOverride = '' }) {
   const changed = fileList(files);
   const failed = status === 'failed' || status === 'blocked';
-  const title = text(ticket?.title, 200) || '一次执行';
+  const title = text(titleOverride, 200) || text(ticket?.title, 200) || '一次执行';
   const body = text(summary, 2400).replace(/\s+/g, ' ').trim();
   const excerpt = body.replace(/[。！？!?]+$/, '').slice(0, 240);
-  const where = whereOf(changed, project);
+  const where = v2 ? whereOfStrict(changed, project) : whereOf(changed, project);
   const rule = failed
     ? `在 ${where} 做「${title}」时，先避开上次的失败路径${excerpt ? `：${excerpt}` : ''}。`
     : `在 ${where} 做「${title}」时，采用这次验证过的做法${excerpt ? `：${excerpt}` : ''}。`;
@@ -75,19 +123,39 @@ export function createMemoryCapture({
   store,
   memoryNotes,
   scheduler = fn => setImmediate(fn),
-  log = () => {}
+  log = () => {},
+  captureV2 = process.env.LAGENT_MEMORY_CAPTURE_V2 === '1'
 } = {}) {
   if (!store?.db) throw new TypeError('候选抽取需要 Store');
   const pending = new Set();
+
+  // 同一会话最多留 2 条；trap 单独占一个名额，避免教训被规则挤掉。
+  function threadFull(projectId, threadId, kind) {
+    if (typeof memoryNotes?.threadCandidateCount !== 'function') return false;
+    const counts = memoryNotes.threadCandidateCount(projectId, threadId);
+    return counts.total >= 2 && !(kind === 'trap' && counts.traps === 0);
+  }
 
   function capture(input = {}) {
     const project = input.project;
     if (!project?.id || !memoryNotes?.enabledFor?.(project.id)) return null;
     if (!['completed', 'failed', 'blocked'].includes(input.status)) return null;
     if (!isKeyChange({ summary: input.summary || '', files: input.files || [], status: input.status })) return null;
+    const role = text(input.role || input.ticket?.role, 40);
+    const verdict = captureV2
+      ? assessCapture({ role, status: input.status, title: input.ticket?.title || '', summary: input.summary || '' })
+      : { keep: true, title: '' };
+    if (!verdict.keep) {
+      log({ event: 'memory.capture.skipped', projectId: project.id, reason: verdict.reason, role });
+      return null;
+    }
     const provenance = provenanceOf(store, input.ticket?.id);
     if (!provenance) return null;
-    const note = buildNote({ ...input, provenance });
+    const note = buildNote({ ...input, provenance, v2: captureV2, titleOverride: verdict.title || '' });
+    if (captureV2 && note.provenanceThreadId && threadFull(project.id, note.provenanceThreadId, note.kind)) {
+      log({ event: 'memory.capture.skipped', projectId: project.id, reason: 'thread-limit', role });
+      return null;
+    }
     const result = memoryNotes.createCandidate(note);
     if (result?.created) {
       // 日志只记录标识与体积，不打印笔记正文。
@@ -112,5 +180,5 @@ export function createMemoryCapture({
     while (pending.size) await new Promise(resolve => setImmediate(resolve));
   }
 
-  return { afterRun, capture, flush };
+  return { afterRun, capture, flush, v2: captureV2 };
 }

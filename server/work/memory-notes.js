@@ -271,6 +271,19 @@ export function createMemoryNotes(store, {
       LIMIT ?`).all(...params).map(rowToNote);
   }
 
+  // 同一会话里已落了哪些候选：抽取层用它把每会话候选压在 2 条以内，trap 不占规则名额。
+  function threadCandidateCount(projectId, threadId) {
+    const id = text(projectId, 100);
+    const thread = text(threadId, 100);
+    if (!id || !thread) return { total: 0, traps: 0 };
+    const row = store.db.prepare(`SELECT COUNT(*) AS total,
+        SUM(CASE WHEN kind='trap' THEN 1 ELSE 0 END) AS traps
+      FROM memory_notes
+      WHERE project_id=? AND owner=? AND provenance_thread_id=? AND status IN ('candidate','confirmed')`)
+      .get(id, owner, thread);
+    return { total: Number(row?.total) || 0, traps: Number(row?.traps) || 0 };
+  }
+
   function listConfirmed(projectId, { at = now(), limit = 200, minConfidence = 0 } = {}) {
     const id = text(projectId, 100);
     if (!id) throw noteError('项目 id 无效');
@@ -471,6 +484,7 @@ export function createMemoryNotes(store, {
     get,
     list,
     listConfirmed,
+    threadCandidateCount,
     approve,
     reject,
     retire,

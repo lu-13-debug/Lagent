@@ -1156,6 +1156,11 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
           const changedFiles = project
             ? [...new Set([...gitFiles, ...reported, ...touched])].slice(0, 100)
             : [];
+          // V2 记忆只认本次 diff：执行器自报与 mtime 扫描只在没有 diff 时兜底，
+          // 否则工作区里原有的未提交改动会被算进这一次 run。
+          const memoryFiles = memoryCapture?.v2 && project
+            ? [...new Set(gitFiles.length ? gitFiles : reported.length ? reported : touched)].slice(0, 100)
+            : changedFiles;
           // 把本次改动补进计划开始时的检查点：执行前干净的仓库也能预览与按 HEAD 回滚。
           if (!isolated) attachPlanChanges(checkpoints, id => db.get('plan', id), ticket, changedFiles);
           if (project && status !== 'cancelled') {
@@ -1184,7 +1189,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
               ticket,
               status,
               summary: cliSummary,
-              files: changedFiles,
+              files: memoryFiles,
               executorId: activeId,
               projectChatId: chat.id
             });

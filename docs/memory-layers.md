@@ -30,6 +30,7 @@ P0 不包含：自动确认、定时 dreaming、多 Agent 一页一写、Wiki/re
 - `LAGENT_MEMORY_INJECT_MAX_BYTES`，默认 8192。
 - `LAGENT_MEMORY_INJECT_MIN_CONFIDENCE`，默认 0.5；低于阈值的 confirmed 不注入。
 - `LAGENT_MEMORY_DREAM_STALE_LIMIT`，默认 3；连续这么多次找不到来源才转待复核。
+- `LAGENT_MEMORY_CAPTURE_V2=1`，默认关闭；候选抽取降噪（只从最终执行阶段取、过滤变更流水与通用标题、只用本次 diff 归因、每会话最多 2 条且 trap 独占名额）。关闭时行为与旧版一致。
 - 行数与字节先到者为准；细节只放前 6 条，其余在索引里保留一行规则摘要。
 
 ## 数据流

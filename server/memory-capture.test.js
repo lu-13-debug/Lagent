@@ -8,7 +8,7 @@ import { createRunEventLog } from './work/run-events.js';
 import { createMemoryNotes } from './work/memory-notes.js';
 import { createMemoryCapture } from './work/memory-capture.js';
 
-function fixture(t) {
+function fixture(t, { captureV2 = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'lagent-memory-capture-'));
   const store = new Store(dir);
   const notes = createMemoryNotes(store, {
@@ -19,7 +19,7 @@ function fixture(t) {
   notes.saveSettings('p1', { enabled: true });
   const events = createRunEventLog(store, { ownerId: 'local' });
   const logs = [];
-  const capture = createMemoryCapture({ store, memoryNotes: notes, log: entry => logs.push(entry) });
+  const capture = createMemoryCapture({ store, memoryNotes: notes, captureV2, log: entry => logs.push(entry) });
   t.after(() => {
     events.close();
     store.close();
@@ -118,4 +118,99 @@ test('真实捕获路径折叠换行后仍能过滤瞬时状态', async t => {
   capture.afterRun(runInput({ summary: '统一余额口径，避免展示不一致。', files: ['src/auth.ts'] }));
   await capture.flush();
   assert.equal(notes.list('p1').length, 1);
+});
+
+test('V2 开关关闭时通用标题照旧入库（行为不变）', async t => {
+  const { notes, events, capture } = fixture(t);
+  seeTwoEvents(events);
+  capture.afterRun(runInput({
+    ticket: { id: 'tk1', title: '执行任务第 1 部分', runId: 'r1' },
+    status: 'completed',
+    summary: '新建了说明页，更新了索引。'
+  }));
+  await capture.flush();
+  assert.equal(notes.list('p1').length, 1);
+  assert.equal(notes.list('p1')[0].title, '执行任务第 1 部分');
+});
+
+function v2Events(events, ticketId, threadId = 't1') {
+  events.record({ id: `${ticketId}-1`, type: 'ticket', ticketId, payload: { id: ticketId, conversationId: threadId, status: 'working' } });
+  events.record({ id: `${ticketId}-2`, type: 'run', ticketId, runId: `run-${ticketId}`, payload: { conversationId: threadId, status: 'completed' } });
+}
+
+test('V2 阶段过滤：coordination / synthesis 不落候选，失败工单照常记', async t => {
+  const { notes, events, capture } = fixture(t, { captureV2: true });
+  v2Events(events, 'tk-c');
+  v2Events(events, 'tk-s');
+  v2Events(events, 'tk-a');
+  v2Events(events, 'tk-f');
+  capture.afterRun(runInput({ ticket: { id: 'tk-c', title: '理解并拆解', role: 'coordination' }, status: 'completed', summary: '决定先拆成三步。' }));
+  capture.afterRun(runInput({ ticket: { id: 'tk-s', title: '汇总结果与下一步', role: 'synthesis' }, status: 'completed', summary: '结论是先做注入。' }));
+  capture.afterRun(runInput({ ticket: { id: 'tk-a', title: '实现注入上限', role: 'answer' }, status: 'completed', summary: '注入块超过 8 KB 会被截断，原因是编译期只取前 6 条。' }));
+  capture.afterRun(runInput({ ticket: { id: 'tk-f', title: '汇总结果与下一步', role: 'synthesis' }, status: 'failed', summary: '超过回合上限，必须先拆小任务。' }));
+  await capture.flush();
+  const titles = notes.list('p1').map(note => note.title);
+  assert.deepEqual(titles.sort(), ['实现注入上限', '超过回合上限，必须先拆小任务'].sort());
+});
+
+test('V2 标题与流水过滤，trap 通用标题从正文重命名', async t => {
+  const { notes, events, capture } = fixture(t, { captureV2: true });
+  for (const id of ['tk-1', 'tk-2', 'tk-3', 'tk-4']) v2Events(events, id);
+  // 通用标题 + 变更流水：丢弃。
+  capture.afterRun(runInput({ ticket: { id: 'tk-1', title: '执行任务第 1 部分' }, status: 'completed', summary: '新建了页面，更新了索引，已核验双链。' }));
+  // 通用标题 + 有结论：保留并重命名。
+  capture.afterRun(runInput({ ticket: { id: 'tk-2', title: '执行任务第 1 部分' }, status: 'completed', summary: '单步超过 8 步会触发 error_max_turns，原因是回合上限固定。' }));
+  // 非通用标题 + 纯流水：丢弃。
+  capture.afterRun(runInput({ ticket: { id: 'tk-3', title: '调整登录页' }, status: 'completed', summary: '新建了组件，更新了样式，落盘完毕。' }));
+  // 失败 + 通用标题：保留并改名。
+  capture.afterRun(runInput({ ticket: { id: 'tk-4', title: '执行任务第 1 部分' }, status: 'failed', summary: '命令超时，需要先拆小任务再重跑。' }));
+  await capture.flush();
+  const titles = notes.list('p1').map(note => note.title);
+  assert.equal(titles.includes('调整登录页'), false);
+  assert.equal(titles.filter(title => title === '执行任务第 1 部分').length, 0);
+  assert.ok(titles.some(title => title.startsWith('单步超过 8 步')));
+  assert.ok(titles.some(title => title.startsWith('命令超时')));
+  assert.equal(titles.length, 2);
+});
+
+test('V2 归属：同一一级目录才写目录，混合目录退到项目名', async t => {
+  const { notes, events, capture } = fixture(t, { captureV2: true });
+  v2Events(events, 'tk-1');
+  v2Events(events, 'tk-2');
+  capture.afterRun(runInput({
+    ticket: { id: 'tk-1', title: '调整注入编译' },
+    status: 'completed',
+    summary: '注入块按字节截断，原因是多行拼接后超限。',
+    files: ['server/work/inject.js', 'server/work/memory-notes.js']
+  }));
+  capture.afterRun(runInput({
+    ticket: { id: 'tk-2', title: '补记忆文档' },
+    status: 'completed',
+    summary: '文档里写清开关顺序，避免误开。',
+    files: ['docs/memory-layers.md', 'server/work/routes.js']
+  }));
+  await capture.flush();
+  const rows = notes.list('p1');
+  const single = rows.find(note => note.title === '调整注入编译');
+  const mixed = rows.find(note => note.title === '补记忆文档');
+  assert.match(single.body, /在 server 做「调整注入编译」/);
+  assert.match(mixed.body, /在 Lagent 做「补记忆文档」/);
+});
+
+test('V2 每会话最多 2 条候选，trap 独占名额', async t => {
+  const { notes, events, capture } = fixture(t, { captureV2: true });
+  v2Events(events, 'tk-1');
+  v2Events(events, 'tk-2');
+  v2Events(events, 'tk-trap');
+  v2Events(events, 'tk-3');
+  capture.afterRun(runInput({ ticket: { id: 'tk-1', title: '统一时间格式' }, status: 'completed', summary: '时间统一存 ISO，原因是跨时区比较会错。' }));
+  capture.afterRun(runInput({ ticket: { id: 'tk-2', title: '统一错误码' }, status: 'completed', summary: '错误码统一用大写常量，避免前端分支漏判。' }));
+  capture.afterRun(runInput({ ticket: { id: 'tk-3', title: '补测试' }, status: 'completed', summary: '补了状态转换用例，边界条件是空列表。' }));
+  await capture.flush();
+  assert.equal(notes.list('p1').length, 2);
+
+  capture.afterRun(runInput({ ticket: { id: 'tk-trap', title: '跑回归' }, status: 'failed', summary: '并发写同一文件会互相覆盖，必须先串行。' }));
+  await capture.flush();
+  assert.equal(notes.list('p1').length, 3);
+  assert.equal(notes.list('p1').filter(note => note.kind === 'trap').length, 1);
 });
