@@ -7,7 +7,7 @@ import { useUiFlag } from '../ui-flags';
 import { MobileThinking } from './MobileThinking';
 import { MobileMarkdown } from './MobileMarkdown';
 import {
-  assistantReport, collaboratorEfforts, conversationTitle, conversationWorkspace, groupConversations, groupConversationsByWorkspace, lagentEfforts,
+  assistantReport, collaboratorEfforts, conversationTitle, conversationWorkspace, groupConversationsByWorkspace, lagentEfforts,
   mergeActivity, removeEffort, sanitizeEfforts, sanitizeSettings, setEffort, thinkingGroups, ticketIdsOfTurn,
   type ThinkingGroup
 } from './mobile-chat-model';
@@ -63,7 +63,6 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
   const [ticketStates, setTicketStates] = useState<Record<string, MobileTicketState>>({});
   const [liveSteps, setLiveSteps] = useState<Record<string, MobileThinkingStep[]>>({});
   const [drawer, setDrawer] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
   const [chatMenu, setChatMenu] = useState(false);
   const [sheet, setSheet] = useState<'' | 'model' | 'agents' | 'project'>('');
   const [menuId, setMenuId] = useState('');
@@ -464,35 +463,6 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
     });
   };
 
-  // 2.0 的历史是一整页，不再用侧边抽屉。
-  if (historyOpen) {
-    const groups = groupConversationsByWorkspace(bootstrap?.conversations || [], bootstrap?.projects || []);
-    return <div className="mob-chat mob-history">
-      <header className="mob-chat-head">
-        <button type="button" className="mob-icon" aria-label="关闭会话历史" onClick={() => { setHistoryOpen(false); setMenuId(''); }}><ArrowLeft size={18} /></button>
-        <div className="mob-history-title"><strong>会话</strong><span className="mob-chip">{bootstrap?.conversations?.length || 0} 个</span></div>
-      </header>
-      <main className="mob-chat-body mob-history-body">
-        <button type="button" className="mob-history-new" onClick={() => { newConversation(); setHistoryOpen(false); }}><Plus size={15} />新对话</button>
-        {groups.length ? groups.map(group => <section className="mob-history-group" key={group.label}>
-          <p className="mob-history-group-label">{group.label}</p>
-          {group.items.map(item => <div className="mob-history-row" key={item.id}>
-            <button type="button" className="mob-history-open" onClick={() => { setActiveId(item.id); setHistoryOpen(false); setMenuId(''); }}>
-              <span className={`mob-dot mob-dot-${item.status}`} aria-hidden="true" />
-              <span className="mob-history-main"><strong>{conversationTitle(item)}</strong></span>
-              <time>{time(item.updatedAt)}</time>
-            </button>
-            <button type="button" className="mob-icon" aria-label={`操作 ${conversationTitle(item)}`} onClick={() => setMenuId(menuId === item.id ? '' : item.id)}><MoreHorizontal size={16} /></button>
-            {menuId === item.id && <div className="mob-history-menu">
-              <button type="button" className="mob-tiny" onClick={() => void renameConversation(item.id, conversationTitle(item))}>重命名</button>
-              <button type="button" className="mob-tiny ghost" onClick={() => void deleteConversation(item.id)}>删除</button>
-            </div>}
-          </div>)}
-        </section>) : <p className="mob-hint">还没有会话。发出第一条消息就会创建。</p>}
-      </main>
-    </div>;
-  }
-
   return <div className="mob-chat">
     {!landing && (legacy ? <header className="mob-chat-head">
       <button type="button" className="mob-icon" aria-label="会话列表" onClick={() => setDrawer(true)}><Menu size={18} /></button>
@@ -503,7 +473,7 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
       <button type="button" className="mob-icon" aria-label="会话操作" onClick={() => setDrawer(true)}><MoreHorizontal size={18} /></button>
     </header> : <header className="mob-chat-head">
       <button type="button" className="mob-icon" aria-label="返回工作台" onClick={newConversation}><ArrowLeft size={18} /></button>
-      <button type="button" className="mob-icon" aria-label="会话历史" onClick={() => setHistoryOpen(true)}><History size={18} /></button>
+      <button type="button" className="mob-icon" aria-label="会话列表" onClick={() => setDrawer(true)}><History size={18} /></button>
       <button type="button" className="mob-chat-title" aria-label="选择模型" onClick={() => setSheet('model')}>
         <strong>{conversation ? conversationTitle(conversation) : '新对话'}</strong>
         <span className="mob-chip">{modelLabel}{settings?.effort && settings.effort !== 'default' ? ` · ${effortLabel(settings.effort)}` : ''}</span>
@@ -515,7 +485,7 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
     <main className="mob-chat-body">
       {landing ? <HomeLanding
         bootstrap={bootstrap} onOpenTicket={onOpenTicket} onAct={onAttentionAct}
-        onOpenConversation={id => { setActiveId(id); setMenuId(''); }} onOpenHistory={() => setHistoryOpen(true)} onTemplate={applyTemplate}
+        onOpenConversation={id => { setActiveId(id); setMenuId(''); }} onOpenHistory={() => setDrawer(true)} onTemplate={applyTemplate}
         focusNeeds={focusNeeds} onFocusNeedsConsumed={onFocusNeedsConsumed}
       /> : <>
       {conversation?.hasMore && <button type="button" className="mob-load-more" disabled={loadingMore} onClick={() => void loadConversation(activeId, { append: true })}>{loadingMore ? '正在加载…' : '加载更早'}</button>}
@@ -579,7 +549,7 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
         <header className="mob-sheet-head"><div><strong>会话</strong><span>最近的对话</span></div><button type="button" className="mob-icon" aria-label="关闭" onClick={() => { setDrawer(false); setMenuId(''); }}><X size={18} /></button></header>
         <div className="mob-drawer-body">
           <button type="button" className="mob-primary mob-drawer-new" onClick={newConversation}><Plus size={15} />新对话</button>
-          {groupConversations(bootstrap?.conversations || []).map(group => <div key={group.label}>
+          {groupConversationsByWorkspace(bootstrap?.conversations || [], bootstrap?.projects || []).map(group => <div key={group.label}>
             <p className="mob-drawer-group">{group.label}</p>
             {group.items.map(item => <div key={item.id}>
               <div className={`mob-drawer-item ${item.id === activeId ? 'active' : ''}`}>
@@ -588,7 +558,6 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
                   <span className="mob-drawer-main">
                     <span className="mob-drawer-title">{conversationTitle(item)}</span>
                     <span className="mob-drawer-meta">
-                      <small className="mob-drawer-workspace" title={item.projectId ? projects.find(project => project.id === item.projectId)?.path || workspaceLabel(item.projectId) : '未绑定项目，使用默认工作区'}>{workspaceLabel(item.projectId)}</small>
                       <time>{time(item.updatedAt)}</time>
                     </span>
                   </span>

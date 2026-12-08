@@ -98,14 +98,19 @@ test('最近对话逐条标出所属工作区', async ({ page }) => {
   await expect(page.locator('.mob-conv-row').filter({ hasText: '支付页配色' }).locator('.mob-conv-meta')).toContainText('支付重构');
 });
 
-test('会话历史按工作区分组，不再按日期折叠', async ({ page }) => {
+test('会话历史从左侧滑出，并按工作区分组', async ({ page }) => {
   await open(page, '/m');
   await page.getByRole('button', { name: '全部' }).click();
-  const groups = page.locator('.mob-history-group');
+  const drawer = page.getByRole('dialog', { name: '会话列表' });
+  await expect(drawer).toBeVisible();
+  const groups = drawer.locator('.mob-drawer-group');
   await expect(groups).toHaveCount(2);
-  await expect(groups.filter({ hasText: '默认工作区' })).toContainText('修复 CI');
-  await expect(groups.filter({ hasText: '支付重构' })).toContainText('支付页配色');
-  await expect(page.getByText('今天', { exact: true })).toHaveCount(0);
+  await expect(drawer.locator('.mob-drawer-group').filter({ hasText: '默认工作区' })).toHaveCount(1);
+  await expect(drawer.locator('.mob-drawer-group').filter({ hasText: '支付重构' })).toHaveCount(1);
+  await expect(drawer.getByText('修复 CI')).toBeVisible();
+  await expect(drawer.getByText('支付页配色')).toBeVisible();
+  await drawer.getByRole('button', { name: '关闭', exact: true }).click();
+  await expect(drawer).toHaveCount(0);
 });
 
 test('最近对话打开会话并把 conversation 写进深链', async ({ page }) => {
