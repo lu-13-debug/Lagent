@@ -154,6 +154,31 @@ test('更新到新版本并保留旧目录备份', async () => {
   }
 });
 
+test('插件更新改变 MCP 命令时列出变化', async () => {
+  const { root, source, db, service } = fixture();
+  try {
+    await publishPackage(service, source);
+    const installed = await service.install({ name: 'demo-pack', scope: 'project', projectId: 'p1' });
+    const manifest = JSON.parse(readFileSync(join(source, 'lagent-plugin.json'), 'utf8'));
+    await publishPackage(service, source, {
+      version: '1.0.1',
+      components: {
+        ...manifest.components,
+        mcp: [{ name: 'demo-mcp', command: 'npx', args: ['-y', 'demo-mcp', '--changed'], envKeys: ['DEMO_KEY'] }],
+      },
+    });
+
+    const updated = await service.update(installed.plugin.id);
+    assert.ok(updated.warnings?.some(warning => /MCP「demo-mcp」.*已变化/.test(warning)), '更新结果要显式列出 MCP 配置变化');
+    assert.match(updated.warnings.join(' '), /--changed/);
+    const row = db.config('mcp-servers-v1:local').find(item => item.name === 'demo-mcp');
+    assert.deepEqual(row.args, ['-y', 'demo-mcp', '--changed']);
+  } finally {
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('全局安装、同名技能冲突与显式覆盖', async () => {
   const { root, home, projectPath, source, db, service } = fixture();
   try {

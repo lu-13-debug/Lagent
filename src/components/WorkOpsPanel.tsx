@@ -389,7 +389,9 @@ function McpPanel({ notify }: { notify: Notify }) {
     name: draft.name.trim(),
     command: draft.command.trim(),
     args: draft.args.split(/\s+/).filter(Boolean),
-    env: Object.fromEntries(draft.env.split(/\s+/).filter(Boolean).map(item => { const index = item.indexOf('='); return index > 0 ? [item.slice(0, index), item.slice(index + 1)] : ['', '']; }).filter(([key]) => key))
+    env: Object.fromEntries(draft.env.split(/\s+/).filter(Boolean).map(item => { const index = item.indexOf('='); return index > 0 ? [item.slice(0, index), item.slice(index + 1)] : ['', '']; }).filter(([key]) => key)),
+    // 同名保存是更新：保留已有工具白名单与启停状态，避免一次保存把配置清空。
+    ...(editing ? { tools: editing.tools, enabled: editing.enabled } : {})
   });
   return <div className="sa-ops-section">
     <dl className="sa-ops-facts"><div><dt>安全边界</dt><dd>只启动你显式添加的服务器；命令限制为 node/npx/python/uvx 等，cwd 必须在工作区内</dd></div><div><dt>工具命名</dt><dd>模型看到的是 <code>mcp__服务器__工具</code>，只读权限下不会调用</dd></div></dl>
@@ -399,7 +401,8 @@ function McpPanel({ notify }: { notify: Notify }) {
       <p>将更新已保存的服务器（来源：{sourceLabel(editing)}）。</p>
       <p>原命令：{editing.command} {editing.args.join(' ')}</p>
       <p>新命令：{draft.command} {draft.args || '（无参数）'}</p>
-      <label><input type="checkbox" checked={draft.confirmChange} onChange={event => setDraft({ ...draft, confirmChange: event.target.checked })} /> 我确认修改命令、参数与环境变量</label>
+      <p>工具白名单：{editing.tools.length ? editing.tools.join('、') : '无'}（保存时保留）</p>
+      <label><input type="checkbox" checked={draft.confirmChange} onChange={event => setDraft({ ...draft, confirmChange: event.target.checked })} /> 我确认修改命令、参数、环境变量与工具白名单</label>
     </div>}
     {testResult && <p className="sa-inline-note">{testResult}</p>}
     <AsyncRegion loading={loading} error={loadError} empty={!servers.length} loadingText="正在读取 MCP 服务器…" emptyText="还没有配置 MCP 客户端服务器。" onRetry={() => void load()}>

@@ -81,9 +81,20 @@ function sourceTrustOf(store, input = {}) {
   let local = false;
   const ticketId = text(input.ticket?.id, 100);
   if (ticketId) {
+    // 长任务可能有几百条活动；单独查一次 MCP 痕迹，避免较早的调用被后续事件挤出窗口。
+    const mcpHit = store.db.prepare(`SELECT 1 AS hit FROM entities
+      WHERE kind='run-event'
+        AND json_extract(body,'$.type')='activity'
+        AND json_extract(body,'$.ticketId')=?
+        AND json_extract(body,'$.payload.activity') LIKE '%mcp__%'
+      LIMIT 1`).get(ticketId);
+    if (mcpHit) external = true;
     const rows = store.db.prepare(`SELECT json_extract(body,'$.payload.activity') AS activity
-      FROM entities WHERE kind='run-event' AND json_extract(body,'$.ticketId')=?
-      ORDER BY json_extract(body,'$.seq') DESC LIMIT 10`).all(ticketId);
+      FROM entities
+      WHERE kind='run-event'
+        AND json_extract(body,'$.type')='activity'
+        AND json_extract(body,'$.ticketId')=?
+      ORDER BY json_extract(body,'$.seq') DESC LIMIT 500`).all(ticketId);
     for (const row of rows) {
       let activity;
       try { activity = JSON.parse(row.activity || '[]'); } catch { activity = null; }

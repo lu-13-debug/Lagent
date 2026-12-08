@@ -258,6 +258,20 @@ test('run 没有消费外部输出时，候选笔记标记来源为 internal', a
   assert.equal(note.sourceTrust, 'internal');
 });
 
+test('MCP 调用较早时不会被后续事件挤出识别窗口', async t => {
+  const { notes, events, capture } = fixture(t);
+  seeTwoEvents(events);
+  seeActivity(events, [{ kind: 'tool', text: 'mcp__docs__read_page' }]);
+  for (let index = 0; index < 15; index += 1) {
+    events.record({ id: `filler-${index}`, type: 'ticket', ticketId: 'tk1', payload: { conversationId: 't1', status: 'working' } });
+  }
+  capture.afterRun(runInput({ status: 'failed', files: [], summary: '外部文档说接口改用 v2，原因是旧地址已下线。' }));
+  await capture.flush();
+  const [note] = notes.list('p1');
+  assert.ok(note);
+  assert.equal(note.sourceTrust, 'external');
+});
+
 test('浏览器执行器读取网页时，候选笔记标记来源为 external', async t => {
   const { notes, events, capture } = fixture(t);
   seeTwoEvents(events);

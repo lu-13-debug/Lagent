@@ -184,6 +184,107 @@ test('已完成步骤不进入新计划，只作为摘要进入规划上下文',
   assert.equal(next.steps.some(step => /写 a\.txt|写 b\.txt/.test(step.title)), false);
 });
 
+test('已经重规划过的计划不能再次重规划', async t => {
+  const f = fixture(t, { planner: async () => ({ steps: replannedSteps() }) });
+  const first = threeStepPlan(f.engine);
+  f.engine.cancelPlan(first.id);
+  const next = (await f.engine.replanPlan(first.id)).plan;
+  await assert.rejects(
+    () => f.engine.replanPlan(first.id),
+    error => error.status === 409 && error.code === 'PLAN_ALREADY_REPLANNED',
+  );
+  assert.equal(f.store.get('work-plan', first.id).replannedTo, next.id);
+  assert.equal(f.store.list('work-plan').length, 2, '不能生成第二个后继计划');
+});
+
+test('并发重规划只保留一个后继计划', async t => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let calls = 0;
+  const f = fixture(t, {
+    planner: async () => {
+      calls += 1;
+      if (calls === 2) release();
+      await gate;
+      return { steps: replannedSteps() };
+    },
+  });
+  const plan = threeStepPlan(f.engine);
+  f.engine.cancelPlan(plan.id);
+  const results = await Promise.allSettled([
+    f.engine.replanPlan(plan.id),
+    f.engine.replanPlan(plan.id),
+  ]);
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  const rejected = results.find(result => result.status === 'rejected');
+  assert.equal(rejected.reason.code, 'PLAN_ALREADY_REPLANNED');
+  assert.equal(f.store.list('work-plan').length, 2, '落败方创建的计划与工单应被清理');
+});
+
+test('第二次重规划会合并前一计划的已完成步骤', async t => {
+  const inputs = [];
+  const f = fixture(t, {
+    planner: async input => { inputs.push(input); return { steps: replannedSteps() }; },
+  });
+  const first = threeStepPlan(f.engine);
+  await completeWork(f, first.steps[0].ticketId);
+  await failWork(f, first.steps[1].ticketId, 'b.txt 写入失败');
+  const second = (await f.engine.replanPlan(first.id)).plan;
+
+  await completeWork(f, second.steps[0].ticketId);
+  await failWork(f, second.steps[1].ticketId, 'c.txt 再次失败');
+  const third = (await f.engine.replanPlan(second.id)).plan;
+
+  assert.equal(third.replanCount, 2);
+  assert.deepEqual(inputs[1].context.completed.map(item => item.title).sort(), ['写 a.txt', '重试写 b.txt'].sort());
+  assert.match(third.goal, /第 1 步「写 a\.txt」/);
+  assert.match(third.goal, /重试写 b\.txt/);
+});
+
+test('开关开启时重规划路由返回后继计划', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'lagent-plan-replan-route-on-'));
+  const previous = process.env.LAGENT_PLAN_REPLAN;
+  process.env.LAGENT_PLAN_REPLAN = '1';
+  const app = createApp({
+    dataDir: dir,
+    cloud: true,
+    workEnabled: true,
+    serveStatic: false,
+    workPlanner: async () => ({ steps: [
+      { executorId: 'terminal', text: '重试写 a.txt', executorInput: { program: 'pwd', args: [] } },
+      { executorId: 'terminal', text: '写 b.txt', dependsOn: [0], executorInput: { program: 'pwd', args: [] } },
+    ] }),
+  });
+  t.after(() => {
+    app.locals.close();
+    rmSync(dir, { recursive: true, force: true });
+    if (previous === undefined) delete process.env.LAGENT_PLAN_REPLAN;
+    else process.env.LAGENT_PLAN_REPLAN = previous;
+  });
+  const engine = app.locals.workEngine;
+  engine.updatePolicy({ requireApproval: true, allowedExecutors: ['terminal'] });
+  const plan = engine.plan({
+    goal: '原始目标',
+    steps: [
+      { executorId: 'terminal', text: '写 a.txt', executorInput: { program: 'pwd', args: [] } },
+      { executorId: 'terminal', text: '写 b.txt', executorInput: { program: 'pwd', args: [] } },
+    ],
+  });
+  engine.cancelPlan(plan.id);
+
+  const response = await callRoute(app, '/api/work/plans/:id/replan', {
+    params: { id: plan.id },
+    body: { reason: '接口变了' },
+  });
+  assert.equal(response.status, 201);
+  assert.equal(response.body.previousPlanId, plan.id);
+  assert.equal(response.body.plan.replanOf, plan.id);
+  assert.equal(response.body.plan.replanFromStep, 0);
+  assert.equal(response.body.plan.replanCount, 1);
+  assert.equal(response.body.plan.autoRun, false);
+  assert.deepEqual(response.body.plan.steps.map(step => step.title), ['重试写 a.txt', '写 b.txt']);
+});
+
 test('开关关闭时重规划接口返回 404，引擎行为不变', async t => {
   const f = fixture(t, { replan: false });
   const plan = threeStepPlan(f.engine);

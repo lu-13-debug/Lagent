@@ -246,7 +246,11 @@ function MarketPanel({ market, installed, projects, notify, busy, setBusy, reloa
   };
   const act = async (key: string, action: () => Promise<unknown>, message: string) => {
     setBusy(key);
-    try { await action(); notify(message); await reload(query); }
+    try {
+      const result = await action() as { warnings?: string[] } | undefined;
+      notify(result?.warnings?.length ? `${message} ${result.warnings.join('；')}` : message);
+      await reload(query);
+    }
     catch (cause) { notify((cause as Error).message || '操作失败', true); }
     finally { setBusy(''); }
   };

@@ -20,10 +20,12 @@ export function mcpConfigHash(row = {}) {
     .digest('hex');
 }
 
-// 命令、参数或环境变化后必须由用户再确认一次；首次保存没有旧哈希时只建立基线。
+// 命令、参数或环境变化后必须由用户再确认一次；旧配置没有哈希时按现有字段补算，
+// 不能把升级后的第一次修改当成基线而绕过确认。
 export function mcpChangeRequiresConfirmation(existing, next, confirmChange = false) {
-  if (!existing?.configHash) return false;
-  return existing.configHash !== mcpConfigHash(next) && confirmChange !== true;
+  if (!existing) return false;
+  const previousHash = existing.configHash || mcpConfigHash(existing);
+  return previousHash !== mcpConfigHash(next) && confirmChange !== true;
 }
 
 export function listMcpConfig(store, ownerId) {
