@@ -8,6 +8,9 @@ const inside = (root, relative) => {
   return resolved === root || resolved.startsWith(root + path.sep);
 };
 
+// 绝对值判定要跨平台：Linux 上跑 CI 时，`C:/tmp/x` 也必须按绝对路径拒绝。
+const absolutePath = value => path.isAbsolute(value) || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\');
+
 export const EVAL_TASKS = Object.freeze([
   {
     id: 'create-file',
@@ -295,7 +298,7 @@ export function scriptedExecutor({ workspace, id = 'terminal' } = {}) {
         for (const action of actions) {
           if (action?.write) {
             const relative = String(action.write.path || '');
-            if (!relative || path.isAbsolute(relative) || !inside(root, relative)) {
+            if (!relative || absolutePath(relative) || !inside(root, relative)) {
               return { id: assignment.id, status: 'failed', error: `拒绝越界写入：${relative}`, artifacts: {} };
             }
             const target = path.resolve(root, relative);

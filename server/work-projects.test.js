@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { Store } from './store.js';
 import { projectService } from './work/projects.js';
 import { createWorkEngine } from './work/engine.js';
@@ -80,7 +80,7 @@ test('P1 项目文件夹导入校验路径、去重并读取 Git 分支', t => {
   assert.equal(first.project.name, 'demo-project');
   assert.equal(resolve(first.project.path), resolve(projectDir));
 
-  const again = service.importProject({ path: `${projectDir}\\` });
+  const again = service.importProject({ path: `${projectDir}${sep}` });
   assert.equal(again.created, false);
   assert.equal(again.project.id, first.project.id);
   assert.equal(service.listProjects().length, 1);

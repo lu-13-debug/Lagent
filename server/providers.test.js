@@ -24,7 +24,7 @@ function fakeSpawn(version = '1.2.3') {
   return { spawnImpl, calls };
 }
 
-test('Provider 按 PATH、PATHEXT 解析 Windows 命令', t => {
+test('Provider 按 PATH、PATHEXT 解析 Windows 命令', { skip: process.platform !== 'win32' }, t => {
   const dir = mkdtempSync(join(tmpdir(), 'provider-path-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, 'agent.CMD'), '');
@@ -108,7 +108,7 @@ test('Provider 忽略桌面探测失败，其余探测保持正常', async () =>
   assert.equal(dsh.status, 'not_installed');
 });
 
-test('Provider 探测版本、登录状态并缓存', async t => {
+test('Provider 探测版本、登录状态并缓存', { skip: process.platform !== 'win32' }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'provider-probe-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, 'dsh.exe'), '');
