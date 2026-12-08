@@ -118,6 +118,9 @@ export function ProjectMemoryLayers({ projectId, notify, refreshToken = 0 }: Pro
   const candidates = notes.filter(note => note.status === 'candidate');
   const needsReview = notes.filter(note => note.status === 'needs_review');
   const confirmed = notes.filter(note => note.status === 'confirmed');
+  const trustBadge = (note: WorkMemoryNote) => note.sourceTrust === 'external' || note.sourceTrust === 'mixed'
+    ? <span className="pj-layer-kind is-trap">来源含外部内容</span>
+    : null;
   return <section className="pj-layer-memory">
     <div className="pj-layer-head">
       <div>
@@ -144,6 +147,7 @@ export function ProjectMemoryLayers({ projectId, notify, refreshToken = 0 }: Pro
             <div className="pj-layer-note-head">
               <strong>{note.title}</strong>
               <span className="pj-layer-kind is-trap">待复核 · 连续 {note.staleChecks} 次找不到来源</span>
+              {trustBadge(note)}
             </div>
             <pre className="pj-layer-body">{note.body}</pre>
             <div className="pj-layer-meta">
@@ -164,6 +168,7 @@ export function ProjectMemoryLayers({ projectId, notify, refreshToken = 0 }: Pro
               <div className="pj-layer-note-head">
                 <strong>{note.title}</strong>
                 <span className={`pj-layer-kind is-${note.kind}`}>{MEMORY_KIND_LABELS[note.kind] || note.kind}</span>
+                {trustBadge(note)}
               </div>
               <pre className="pj-layer-body">{note.body}</pre>
               <div className="pj-layer-meta">
@@ -186,6 +191,7 @@ export function ProjectMemoryLayers({ projectId, notify, refreshToken = 0 }: Pro
                 <div className="pj-layer-note-head">
                   <strong>{note.title}</strong>
                   <span className={`pj-layer-kind is-${note.kind}`}>{MEMORY_KIND_LABELS[note.kind] || note.kind}</span>
+                  {trustBadge(note)}
                 </div>
                 <pre className="pj-layer-body">{note.body}</pre>
                 <div className="pj-layer-meta">

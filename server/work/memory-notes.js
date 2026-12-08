@@ -14,6 +14,10 @@ export const MEMORY_NOTE_STATUS = Object.freeze({
 
 export const MEMORY_NOTE_KINDS = Object.freeze(['rule', 'trap', 'decision', 'constraint', 'fact', 'preference']);
 
+// 来源信任：internal 只来自本地工具/文件；external 消费过 MCP/网页输出；
+// mixed 两者都有。它只影响审批展示，不改变注入内容与置信度。
+export const MEMORY_SOURCE_TRUST = Object.freeze(['internal', 'external', 'mixed']);
+
 // 连续多次核对都找不到来源时转 needs_review，从注入层移除，但保留审计记录。
 export const MEMORY_STALE_REVIEW_LIMIT = 3;
 
@@ -27,6 +31,7 @@ export const MEMORY_LIMITS = Object.freeze({
 
 const STATUSES = new Set(Object.values(MEMORY_NOTE_STATUS));
 const KINDS = new Set(MEMORY_NOTE_KINDS);
+const SOURCE_TRUST = new Set(MEMORY_SOURCE_TRUST);
 
 // 带值的瞬时状态才拒绝；“余额口径”“当前目录约定”这类规则仍然保留。
 // 边界不依赖行首：capture 会把 summary 折叠成一行，换行锚点会漏掉后面的状态。
@@ -100,6 +105,7 @@ function rowToNote(row) {
     provenanceEventTo: row.provenance_event_to,
     artifactIds: safeJson(row.artifact_ids, []),
     confidence: row.confidence,
+    sourceTrust: SOURCE_TRUST.has(row.source_trust) ? row.source_trust : 'internal',
     status: row.status,
     validFrom: row.valid_from,
     validTo: row.valid_to,
@@ -116,13 +122,13 @@ function rowToNote(row) {
 
 const INSERT_SQL = `INSERT INTO memory_notes
   (id,project_id,scope,kind,title,body,provenance_run_id,provenance_thread_id,
-   provenance_event_from,provenance_event_to,artifact_ids,confidence,status,
+   provenance_event_from,provenance_event_to,artifact_ids,confidence,source_trust,status,
    valid_from,valid_to,last_verified_at,last_approved_at,stale_checks,supersedes_id,content_hash,owner,created_at,updated_at)
-  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`;
+  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`;
 
 const UPDATE_SQL = `UPDATE memory_notes SET
   scope=?,kind=?,title=?,body=?,provenance_run_id=?,provenance_thread_id=?,
-  provenance_event_from=?,provenance_event_to=?,artifact_ids=?,confidence=?,status=?,
+  provenance_event_from=?,provenance_event_to=?,artifact_ids=?,confidence=?,source_trust=?,status=?,
   valid_from=?,valid_to=?,last_verified_at=?,last_approved_at=?,stale_checks=?,supersedes_id=?,content_hash=?,updated_at=?
   WHERE id=? AND owner=?`;
 
@@ -141,7 +147,7 @@ export function createMemoryNotes(store, {
     store.db.prepare(INSERT_SQL).run(
       note.id, note.projectId, note.scope, note.kind, note.title, note.body,
       note.provenanceRunId, note.provenanceThreadId, note.provenanceEventFrom, note.provenanceEventTo,
-      JSON.stringify(note.artifactIds), note.confidence, note.status,
+      JSON.stringify(note.artifactIds), note.confidence, note.sourceTrust, note.status,
       note.validFrom, note.validTo, note.lastVerifiedAt, note.lastApprovedAt, note.staleChecks,
       note.supersedesId, note.contentHash, note.owner, note.createdAt, note.updatedAt
     );
@@ -151,7 +157,7 @@ export function createMemoryNotes(store, {
     store.db.prepare(UPDATE_SQL).run(
       note.scope, note.kind, note.title, note.body,
       note.provenanceRunId, note.provenanceThreadId, note.provenanceEventFrom, note.provenanceEventTo,
-      JSON.stringify(note.artifactIds), note.confidence, note.status,
+      JSON.stringify(note.artifactIds), note.confidence, note.sourceTrust, note.status,
       note.validFrom, note.validTo, note.lastVerifiedAt, note.lastApprovedAt, note.staleChecks,
       note.supersedesId, note.contentHash, note.updatedAt, note.id, note.owner
     );
@@ -215,6 +221,9 @@ export function createMemoryNotes(store, {
     const blocked = unsafeKind(`${title}\n${body}`);
     if (blocked) return { created: false, skipped: blocked, note: null };
 
+    const sourceTrust = input.sourceTrust === undefined ? 'internal' : text(input.sourceTrust, 20);
+    if (!SOURCE_TRUST.has(sourceTrust)) throw noteError('来源信任值无效');
+
     const contentHash = ruleFingerprint({ projectId, kind, title, body });
     const existing = findByHash(projectId, contentHash);
     if (existing) return { created: false, skipped: 'duplicate', note: rowToNote(existing) };
@@ -236,6 +245,7 @@ export function createMemoryNotes(store, {
       provenanceEventTo: to,
       artifactIds: listText(input.artifactIds, MEMORY_LIMITS.artifacts, 300),
       confidence: confidenceOf(input.confidence),
+      sourceTrust,
       status: MEMORY_NOTE_STATUS.candidate,
       validFrom: null,
       validTo: null,

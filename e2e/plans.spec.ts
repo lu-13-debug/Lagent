@@ -55,3 +55,51 @@ test('多步计划一次性创建并按步骤展示', async ({ page }) => {
   expect(created[0].steps).toHaveLength(2);
   expect(created[0].steps[1].dependsOn).toEqual([0]);
 });
+
+test('失败计划可以在详情里重新规划剩余步骤', async ({ page }) => {
+  const failedTicket = {
+    ...step1, id: 'p-fail', title: '修复失败项', status: 'failed', summary: '接口地址变了，写入失败', planId: 'plan-old', planStep: 1, planTotal: 2,
+  };
+  const failedPlan = {
+    ...plan, id: 'plan-old', status: 'failed', currentStep: 1,
+    steps: [
+      { index: 0, ticketId: 'p-0', executorId: 'codex', title: '检查 CI', status: 'completed', dependsOn: [] },
+      { index: 1, ticketId: 'p-fail', executorId: 'codex', title: '修复失败项', status: 'failed', dependsOn: [0] },
+    ],
+  };
+  const nextPlan = {
+    id: 'plan-new', goal: '修复 CI 失败\n【重新规划上下文】\n失败步骤与原因：接口地址变了，写入失败', status: 'active',
+    replanOf: 'plan-old', replanFromStep: 1, replanCount: 1, currentStep: 0, totalSteps: 2,
+    steps: [
+      { index: 0, ticketId: 'p-new-0', executorId: 'codex', title: '核对接口地址后重试', status: 'awaiting_review', dependsOn: [] },
+      { index: 1, ticketId: 'p-new-1', executorId: 'codex', title: '重新验收 CI', status: 'waiting', dependsOn: [0] },
+    ],
+    createdAt: plan.createdAt, updatedAt: plan.updatedAt,
+  };
+  let posted: any = null;
+
+  await page.request.post('/api/auth/register', { data: { username: `replan${Date.now()}`, displayName: '重规划测试', password: 'test-password-123' } });
+  await page.route('**/api/runtime', route => route.fulfill({ json: { mode: 'cloud', authRequired: true, serviceName: 'Lagent', version: '2.3.0', capabilities: { superagent: true } } }));
+  await page.route('**/api/work/events', route => route.abort());
+  await page.route('**/api/work/bootstrap', route => route.fulfill({
+    json: { ...bootstrap, capabilities: { work: true, planReplan: true }, tickets: [failedTicket], plans: [{ id: failedPlan.id, goal: failedPlan.goal, status: failedPlan.status, currentStep: 1, totalSteps: 2, updatedAt: failedPlan.updatedAt }] },
+  }));
+  await page.route('**/api/work/tickets/p-fail', route => route.fulfill({ json: { ticket: failedTicket, assignments: [], reports: [], team: null } }));
+  await page.route('**/api/work/plans/plan-old/replan', async route => {
+    posted = route.request().postDataJSON();
+    await route.fulfill({ status: 201, json: { plan: nextPlan, previousPlanId: failedPlan.id } });
+  });
+  await page.route('**/api/work/plans/plan-old', route => route.fulfill({ json: { plan: failedPlan, tickets: [step0, failedTicket] } }));
+
+  await page.goto('/');
+  // 唯一一条失败工单会被工作台自动选中，直接从它的详情打开计划。
+  await page.getByRole('button', { name: '计划第 2/2 步' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('检查 CI');
+  await dialog.getByRole('button', { name: '重新规划剩余步骤' }).click();
+  await dialog.getByLabel('失败或要调整的原因（可选）').fill('先核对接口地址');
+  await dialog.getByRole('button', { name: '生成新计划' }).click();
+
+  await expect(dialog).toContainText('核对接口地址后重试');
+  await expect.poll(() => posted?.reason).toBe('先核对接口地址');
+});

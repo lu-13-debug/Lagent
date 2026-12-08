@@ -33,6 +33,10 @@ function seeTwoEvents(events) {
   events.record({ id: 'e2', type: 'run', ticketId: 'tk1', runId: 'r1', payload: { conversationId: 't1', status: 'failed' } });
 }
 
+function seeActivity(events, activity, ticketId = 'tk1') {
+  events.record({ id: `${ticketId}-activity`, type: 'activity', ticketId, payload: { activity, conversationId: 't1' } });
+}
+
 const runInput = (overrides = {}) => ({
   project: { id: 'p1', name: 'Lagent' },
   ticket: { id: 'tk1', title: '修复登录接口', runId: 'r1' },
@@ -213,4 +217,58 @@ test('V2 每会话最多 2 条候选，trap 独占名额', async t => {
   await capture.flush();
   assert.equal(notes.list('p1').length, 3);
   assert.equal(notes.list('p1').filter(note => note.kind === 'trap').length, 1);
+});
+
+test('run 只消费 MCP 输出时，候选笔记标记来源为 external', async t => {
+  const { notes, events, capture } = fixture(t);
+  seeTwoEvents(events);
+  seeActivity(events, [
+    { kind: 'tool', text: 'mcp__docs__read_page' },
+    { kind: 'observation', text: 'mcp__docs__read_page 完成' },
+  ]);
+  capture.afterRun(runInput({ status: 'failed', files: [], summary: '外部文档说接口改用 v2，原因是旧地址已下线。' }));
+  await capture.flush();
+  const [note] = notes.list('p1');
+  assert.ok(note);
+  assert.equal(note.sourceTrust, 'external');
+});
+
+test('run 同时消费 MCP 输出与本地内容时，候选笔记标记来源为 mixed', async t => {
+  const { notes, events, capture } = fixture(t);
+  seeTwoEvents(events);
+  seeActivity(events, [
+    { kind: 'tool', text: 'mcp__docs__read_page' },
+    { kind: 'tool', text: '读取文件 server/auth.js' },
+  ]);
+  capture.afterRun(runInput({ status: 'failed', files: [], summary: '外部文档与本地代码不一致，必须按本地的约定改。' }));
+  await capture.flush();
+  const [note] = notes.list('p1');
+  assert.ok(note);
+  assert.equal(note.sourceTrust, 'mixed');
+});
+
+test('run 没有消费外部输出时，候选笔记标记来源为 internal', async t => {
+  const { notes, events, capture } = fixture(t);
+  seeTwoEvents(events);
+  seeActivity(events, [{ kind: 'tool', text: '读取文件 server/auth.js' }]);
+  capture.afterRun(runInput({ status: 'failed', files: [], summary: '本地测试超时，必须先拆小范围。' }));
+  await capture.flush();
+  const [note] = notes.list('p1');
+  assert.ok(note);
+  assert.equal(note.sourceTrust, 'internal');
+});
+
+test('浏览器执行器读取网页时，候选笔记标记来源为 external', async t => {
+  const { notes, events, capture } = fixture(t);
+  seeTwoEvents(events);
+  capture.afterRun(runInput({
+    executorId: 'browser',
+    status: 'completed',
+    files: [],
+    summary: '页面公告说入口改为 /v2，原因是旧入口下线。'
+  }));
+  await capture.flush();
+  const [note] = notes.list('p1');
+  assert.ok(note);
+  assert.equal(note.sourceTrust, 'external');
 });

@@ -111,6 +111,94 @@ test('同一工具与参数重复调用会被拦截，不会重复执行', async
   assert.ok(done.activity.some(item => item.kind === 'error' && /已拦截重复调用/.test(item.text)));
 });
 
+test('连续三次拿到相同工具结果时停止，而不是继续烧步数', async t => {
+  const store = memoryStore();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-stall-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'only');
+  // 参数写法不同，所以不会被「同工具同参数」拦截；返回结果完全一样。
+  const hub = fakeModelHub([
+    '{"tool":"list_files","args":{"path":"."}}',
+    '{"tool":"list_files","args":{"path":"./"}}',
+    '{"tool":"list_files","args":{"path":"./."}}',
+    '{"final":{"summary":"不该走到这里","files":[]}}',
+  ]);
+  const executor = modelExecutor({ store, cwd: dir, context: () => hub.context(), fetchImpl: fakeFetch(hub) });
+  executor.start({ command: '反复看目录' }, { id: 'assign-stall' }, {
+    executorInput: { prompt: '反复看目录', workspace: dir, write: false },
+  });
+  const done = await settle(executor, 'assign-stall');
+  assert.equal(done.status, 'failed');
+  assert.match(String(done.error || ''), /连续 3 次没有新信息/);
+  assert.ok(done.activity.some(item => item.code === 'AGENT_STALLED'), 'activity 要标出停滞错误码');
+  assert.equal(hub.size(), 1, '停止后不应再调用模型');
+});
+
+test('相同结果只出现两次后又变化，不触发停滞', async t => {
+  const store = memoryStore();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-stall-ok-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'only');
+  fs.mkdirSync(path.join(dir, 'sub'));
+  fs.writeFileSync(path.join(dir, 'sub', 'b.txt'), 'other');
+  const hub = fakeModelHub([
+    '{"tool":"list_files","args":{"path":"."}}',
+    '{"tool":"list_files","args":{"path":"./"}}',
+    '{"tool":"list_files","args":{"path":"sub"}}',
+    '{"final":{"summary":"看到了新内容","files":[]}}',
+  ]);
+  const executor = modelExecutor({ store, cwd: dir, context: () => hub.context(), fetchImpl: fakeFetch(hub) });
+  executor.start({ command: '换个目录看' }, { id: 'assign-stall-ok' }, {
+    executorInput: { prompt: '换个目录看', workspace: dir, write: false },
+  });
+  const done = await settle(executor, 'assign-stall-ok');
+  assert.equal(done.status, 'completed', done.error || '');
+  assert.equal(done.activity.some(item => item.code === 'AGENT_STALLED'), false);
+});
+
+test('写文件成功后重置相同结果计数，后续重复读取不算停滞', async t => {
+  const store = memoryStore();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-stall-reset-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'only');
+  const hub = fakeModelHub([
+    '{"tool":"list_files","args":{"path":"."}}',
+    '{"tool":"list_files","args":{"path":"./"}}',
+    '{"tool":"write_file","args":{"path":"note.txt","content":"done"}}',
+    '{"tool":"list_files","args":{"path":"./."}}',
+    '{"final":{"summary":"写完又看了一眼","files":["note.txt"]}}',
+  ]);
+  const executor = modelExecutor({ store, cwd: dir, context: () => hub.context(), fetchImpl: fakeFetch(hub) });
+  executor.start({ command: '看完再写' }, { id: 'assign-stall-reset' }, {
+    executorInput: { prompt: '看完再写', workspace: dir, write: true },
+  });
+  const done = await settle(executor, 'assign-stall-reset');
+  assert.equal(done.status, 'completed', done.error || '');
+  assert.equal(done.activity.some(item => item.code === 'AGENT_STALLED'), false);
+});
+
+test('连续三次工具错误时停止，并记录最后一次错误', async t => {
+  const store = memoryStore();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-error-streak-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const hub = fakeModelHub([
+    '{"tool":"read_file","args":{"path":"missing-a.txt"}}',
+    '{"tool":"read_file","args":{"path":"missing-b.txt"}}',
+    '{"tool":"read_file","args":{"path":"missing-c.txt"}}',
+    '{"final":{"summary":"不该走到这里","files":[]}}',
+  ]);
+  const executor = modelExecutor({ store, cwd: dir, context: () => hub.context(), fetchImpl: fakeFetch(hub) });
+  executor.start({ command: '读不存在的文件' }, { id: 'assign-error' }, {
+    executorInput: { prompt: '读不存在的文件', workspace: dir, write: false },
+  });
+  const done = await settle(executor, 'assign-error');
+  assert.equal(done.status, 'failed');
+  assert.match(String(done.error || ''), /连续 3 次工具失败/);
+  assert.match(String(done.error || ''), /missing-c\.txt/);
+  assert.ok(done.activity.some(item => item.code === 'AGENT_ERROR_STREAK'), 'activity 要标出连续错误码');
+  assert.equal(hub.size(), 1, '停止后不应再调用模型');
+});
+
 test('工具 schema 声明必填字段并禁止模型自创参数', () => {
   assert.ok(TOOL_SCHEMAS.length >= 11);
   for (const tool of TOOL_SCHEMAS) {

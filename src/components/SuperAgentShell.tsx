@@ -494,6 +494,9 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     return () => window.removeEventListener('resize', onResize);
   }, [railWorkbench]);
   const [planDetail, setPlanDetail] = useState<WorkPlan | null>(null);
+  const [replanOpen, setReplanOpen] = useState(false);
+  const [replanReason, setReplanReason] = useState('');
+  const [replanBusy, setReplanBusy] = useState(false);
   // 越权访问的确认用弹窗打断：用户没回答之前，Agent 是停在那里等的。
   // 普通「执行前确认」也走弹窗：点过「稍后」的记在这里，下次刷新会再问一次。
   const [handoffExecutor, setHandoffExecutor] = useState('');
@@ -2318,8 +2321,25 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     }
   };
   const openPlan = async (id: string) => {
-    try { setPlanDetail((await api.workPlan(id)).plan); }
+    try { setPlanDetail((await api.workPlan(id)).plan); setReplanOpen(false); setReplanReason(''); }
     catch (cause) { notify((cause as Error).message, true); }
+  };
+  // 失败/取消的计划可以基于剩余步骤重新规划；成功后直接展示后继计划。
+  const replanCurrentPlan = async () => {
+    if (!planDetail || replanBusy) return;
+    setReplanBusy(true);
+    try {
+      const result = await api.replanWorkPlan(planDetail.id, replanReason.trim());
+      setPlanDetail(result.plan);
+      setReplanOpen(false);
+      setReplanReason('');
+      await refresh();
+      notify('已生成新的计划，旧计划保留为已重规划');
+    } catch (cause) {
+      notify(cause instanceof Error ? cause.message : '重新规划失败', true);
+    } finally {
+      setReplanBusy(false);
+    }
   };
 
   // Lagent 是固定主控：外部 Agent 只能作为协作 Agent 增删，不能被它替换掉。
@@ -3790,7 +3810,18 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       </div>)}</div>
       <div className="sa-detail-actions">
         <button type="button" className="sa-button" disabled={sheetBusy} onClick={() => void exportPlanSheet(planDetail.id)}><FileText size={14} />{sheetBusy ? '生成中…' : '导出交接单'}</button>
+        {(planDetail.status === 'failed' || planDetail.status === 'cancelled') && work?.capabilities?.planReplan && <button type="button" className="sa-button" onClick={() => setReplanOpen(open => !open)}>重新规划剩余步骤</button>}
       </div>
+      {(planDetail.status === 'failed' || planDetail.status === 'cancelled') && work?.capabilities?.planReplan && planDetail.replanCount !== undefined && <p className="sa-inline-note">这是第 {planDetail.replanCount} 次重规划，最多 2 次。</p>}
+      {replanOpen && <div className="sa-contract">
+        <h3>重新规划剩余步骤</h3>
+        <p className="sa-inline-note">新计划只包含剩余步骤；旧计划会标记为已重规划，已完成的工作保留在旧计划里。</p>
+        <label className="sa-field"><span>失败或要调整的原因（可选）</span><textarea value={replanReason} maxLength={500} rows={3} onChange={event => setReplanReason(event.target.value)} placeholder="例如：接口地址变了，先核对配置再重试" /></label>
+        <div className="sa-detail-actions">
+          <button type="button" className="sa-button sa-primary" disabled={replanBusy} onClick={() => void replanCurrentPlan()}>{replanBusy ? '规划中…' : '生成新计划'}</button>
+          <button type="button" className="sa-button" disabled={replanBusy} onClick={() => setReplanOpen(false)}>取消</button>
+        </div>
+      </div>}
     </Modal>}
     {detail && <Modal title={detail.ticket.title} subtitle={`${statusNames[detail.ticket.status] || detail.ticket.status} · ${detail.ticket.executor}`} close={() => setDetail(null)}>
       <div className="sa-detail"><p className="sa-detail-summary">{detail.ticket.summary || '暂无摘要。'}</p>{detail.ticket.status === 'queued' && work?.queue && <p className="sa-inline-note">排队中：当前并发 {work.queue.running}/{work.queue.maxConcurrent}，前面的任务结束后会自动开始。</p>}{detail.ticket.stalled && <p className="sa-inline-note sa-stalled-note"><Clock size={13} />执行器长时间没有心跳，可能已经卡死；可以停止后重试。</p>}{detail.project && <p className="sa-detail-project"><FolderGit2 size={14} /><strong>{detail.project.name}</strong>{detail.projectChat && <span>{executorNames[detail.projectChat.executorId] || detail.projectChat.executorId}{detail.projectChat.title && detail.projectChat.title !== detail.project.name ? ` · ${detail.projectChat.title}` : ''}</span>}<button type="button" className="sa-link" onClick={() => { setDetail(null); openFolder(detail.project!.id); }}>打开项目<ChevronRight size={13} /></button></p>}{detail.ticket.planId && <p className="sa-inline-note">多步计划第 {(detail.ticket.planStep ?? 0) + 1}/{detail.ticket.planTotal ?? 0} 步</p>}{detail.ticket.preview?.action && <div className="sa-preview">

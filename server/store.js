@@ -33,6 +33,7 @@ const SCHEMA = `PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
         provenance_event_to INTEGER NOT NULL,
         artifact_ids TEXT NOT NULL DEFAULT '[]',
         confidence REAL NOT NULL DEFAULT 0.8,
+        source_trust TEXT NOT NULL DEFAULT 'internal',
         status TEXT NOT NULL DEFAULT 'candidate',
         valid_from TEXT,
         valid_to TEXT,
@@ -87,6 +88,7 @@ function ensureMemoryColumns(db) {
   };
   add('memory_notes', 'last_approved_at', 'TEXT');
   add('memory_notes', 'stale_checks', 'INTEGER NOT NULL DEFAULT 0');
+  add('memory_notes', 'source_trust', "TEXT NOT NULL DEFAULT 'internal'");
   add('injected_snapshots', 'pinned', 'INTEGER NOT NULL DEFAULT 0');
 }
 

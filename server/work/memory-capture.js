@@ -71,6 +71,39 @@ function trapFrom(summary) {
   return value || '无（本次未发现）';
 }
 
+// 浏览器与 GitHub 执行器天然读取外部内容；模型 Agent 是否消费外部内容看活动里的 MCP 工具调用。
+const EXTERNAL_EXECUTORS = new Set(['browser', 'github']);
+
+// 只用于审批提示：external/mixed 会在候选上显示「来源含外部内容」，
+// 不改变置信度、正文或注入内容，也不自动驳回。
+function sourceTrustOf(store, input = {}) {
+  let external = EXTERNAL_EXECUTORS.has(String(input.executorId || '').toLowerCase());
+  let local = false;
+  const ticketId = text(input.ticket?.id, 100);
+  if (ticketId) {
+    const rows = store.db.prepare(`SELECT json_extract(body,'$.payload.activity') AS activity
+      FROM entities WHERE kind='run-event' AND json_extract(body,'$.ticketId')=?
+      ORDER BY json_extract(body,'$.seq') DESC LIMIT 10`).all(ticketId);
+    for (const row of rows) {
+      let activity;
+      try { activity = JSON.parse(row.activity || '[]'); } catch { activity = null; }
+      if (!Array.isArray(activity)) {
+        // 超长活动会被截断成 preview；能认出 MCP 工具名时仍按外部内容处理。
+        if (String(row.activity || '').includes('"mcp__')) external = true;
+        continue;
+      }
+      for (const item of activity) {
+        if (!item || item.kind !== 'tool') continue;
+        if (String(item.text || '').startsWith('mcp__')) external = true;
+        else local = true;
+      }
+    }
+  }
+  if (!external) return 'internal';
+  const changed = Array.isArray(input.files) && input.files.some(file => typeof file === 'string' && file.trim());
+  return changed || local ? 'mixed' : 'external';
+}
+
 function whereOf(files, project) {
   const first = files[0];
   if (first) {
@@ -93,7 +126,7 @@ function whereOfStrict(files, project) {
   return text(project?.name, 80) || '本项目';
 }
 
-function buildNote({ project, ticket, status, summary, files, provenance, v2 = false, titleOverride = '' }) {
+function buildNote({ project, ticket, status, summary, files, provenance, v2 = false, titleOverride = '', sourceTrust = 'internal' }) {
   const changed = fileList(files);
   const failed = status === 'failed' || status === 'blocked';
   const title = text(titleOverride, 200) || text(ticket?.title, 200) || '一次执行';
@@ -115,7 +148,8 @@ function buildNote({ project, ticket, status, summary, files, provenance, v2 = f
     provenanceEventFrom: provenance.from,
     provenanceEventTo: provenance.to,
     artifactIds: changed,
-    confidence: failed ? 0.6 : 0.7
+    confidence: failed ? 0.6 : 0.7,
+    sourceTrust
   };
 }
 
@@ -151,7 +185,13 @@ export function createMemoryCapture({
     }
     const provenance = provenanceOf(store, input.ticket?.id);
     if (!provenance) return null;
-    const note = buildNote({ ...input, provenance, v2: captureV2, titleOverride: verdict.title || '' });
+    const note = buildNote({
+      ...input,
+      provenance,
+      v2: captureV2,
+      titleOverride: verdict.title || '',
+      sourceTrust: sourceTrustOf(store, input)
+    });
     if (captureV2 && note.provenanceThreadId && threadFull(project.id, note.provenanceThreadId, note.kind)) {
       log({ event: 'memory.capture.skipped', projectId: project.id, reason: 'thread-limit', role });
       return null;

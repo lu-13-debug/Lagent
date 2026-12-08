@@ -8,7 +8,7 @@ const candidate = {
   id: 'n1', projectId: 'p1', scope: 'project', kind: 'trap', title: '先构建再跑测试',
   body: '规则：改完前端先构建。\n证据：run r1，event 12-18。\n陷阱：直接跑测试会用到旧 dist。',
   provenanceRunId: 'r1', provenanceThreadId: 't1', provenanceEventFrom: 12, provenanceEventTo: 18,
-  artifactIds: [], confidence: 0.7, status: 'candidate', validFrom: null, validTo: null,
+  artifactIds: [], confidence: 0.7, sourceTrust: 'mixed', status: 'candidate', validFrom: null, validTo: null,
   lastVerifiedAt: null, supersedesId: null, contentHash: 'h1', owner: 'local',
   createdAt: '2026-12-07T09:00:00.000Z', updatedAt: '2026-12-07T09:00:00.000Z'
 };
@@ -107,6 +107,7 @@ test('项目记忆页展示候选来源，可确认并回滚注入快照', async
   await expect(note).toContainText('来源 r1 · 事件 12-18');
   await expect(note).toContainText('置信度 0.70');
   await expect(note).toContainText('最后核对 未核对');
+  await expect(note).toContainText('来源含外部内容');
 
   await note.getByRole('button', { name: '确认' }).click();
   await expect.poll(() => calls.decisions.length).toBe(1);
