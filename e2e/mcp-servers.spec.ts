@@ -54,6 +54,9 @@ test('新建 MCP 服务器：测试连接拿到的原始工具名会随保存提
   await page.getByRole('button', { name: '测试连接' }).click();
   await expect(page.getByText('连接成功，发现 2 个工具：add、subtract')).toBeVisible();
   await expect.poll(() => tested?.name).toBe('calc');
+  expect('tools' in tested).toBe(false);
+  expect('enabled' in tested).toBe(false);
+  expect('confirmChange' in tested).toBe(false);
   await expect(save).toBeEnabled();
   await save.click();
 
@@ -65,7 +68,7 @@ test('新建 MCP 服务器：测试连接拿到的原始工具名会随保存提
 test('测试成功后修改参数会失效，重新测试后恢复保存', async ({ page }) => {
   await page.request.post('/api/auth/register', { data: { username: `mcpretest${Date.now()}`, displayName: 'MCP 重测', password: 'test-password-123' } });
   const posted: any[] = [];
-  let tests = 0;
+  const testBodies: any[] = [];
   await mockShell(page);
   await page.route('**/api/work/mcp/servers', route => {
     if (route.request().method() === 'POST') {
@@ -75,8 +78,10 @@ test('测试成功后修改参数会失效，重新测试后恢复保存', async
     return route.fulfill({ json: { servers: [], projectConfig: false } });
   });
   await page.route('**/api/work/mcp/test', route => {
-    tests += 1;
-    return route.fulfill({ json: { ok: true, tools: 2, schemas: ['mcp__calc__add', 'mcp__calc__subtract'], toolNames: ['add', 'subtract'], servers: [{ id: 'calc', ok: true, tools: 2 }] } });
+    const body = route.request().postDataJSON();
+    testBodies.push(body);
+    const toolNames = testBodies.length === 1 ? ['add', 'subtract'] : ['multiply'];
+    return route.fulfill({ json: { ok: true, tools: toolNames.length, schemas: toolNames.map(name => `mcp__calc__${name}`), toolNames, servers: [{ id: 'calc', ok: true, tools: toolNames.length }] } });
   });
 
   await openMcpPanel(page);
@@ -87,6 +92,9 @@ test('测试成功后修改参数会失效，重新测试后恢复保存', async
   await page.getByRole('button', { name: '测试连接' }).click();
   await expect(success).toBeVisible();
   await expect(save).toBeEnabled();
+  expect('tools' in testBodies[0]).toBe(false);
+  expect('enabled' in testBodies[0]).toBe(false);
+  expect('confirmChange' in testBodies[0]).toBe(false);
 
   await page.getByLabel('参数（空格分隔）').fill('new.js');
   await expect(save).toBeDisabled();
@@ -94,10 +102,19 @@ test('测试成功后修改参数会失效，重新测试后恢复保存', async
   await expect(page.getByText('请先测试连接；修改命令、参数或环境变量后需要重新测试。')).toBeVisible();
   expect(posted.length).toBe(0);
 
+  const retested = page.getByText('连接成功，发现 1 个工具：multiply');
   await page.getByRole('button', { name: '测试连接' }).click();
-  await expect(success).toBeVisible();
+  await expect(retested).toBeVisible();
   await expect(save).toBeEnabled();
-  expect(tests).toBe(2);
+  expect(testBodies).toHaveLength(2);
+  expect('tools' in testBodies[1]).toBe(false);
+  expect('enabled' in testBodies[1]).toBe(false);
+  expect('confirmChange' in testBodies[1]).toBe(false);
+
+  await save.click();
+  await expect.poll(() => posted.length).toBe(1);
+  expect(posted[0].tools).toEqual(['multiply']);
+  expect(posted[0].args).toEqual(['new.js']);
 });
 
 test('同名编辑 MCP 服务器：工具白名单与启停状态不丢', async ({ page }) => {
