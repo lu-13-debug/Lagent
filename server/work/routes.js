@@ -992,7 +992,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     }
     if(!configs.length)return res.json({ok:true,servers:[],tools:0,schemas:[],message:'尚未配置 MCP 服务器'});
     const bridge=createMcpBridge({servers:configs});
-    try{const result=await bridge.connect();res.json({ok:result.health.every(row=>row.ok),servers:result.health,tools:result.tools,schemas:bridge.schemas().map(row=>row.function.name)});}
+    try{const result=await bridge.connect();res.json({ok:result.health.every(row=>row.ok),servers:result.health,tools:result.tools,schemas:bridge.schemas().map(row=>row.function.name),toolNames:bridge.toolNames()});}
     finally{await bridge.close().catch(()=>{});}
   });
   // 工具注册表：执行器、MCP 工具、技能与内置工具的统一清单；启停只写注册表，不改执行器。

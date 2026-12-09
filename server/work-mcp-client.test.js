@@ -65,6 +65,7 @@ test('MCP 工具桥映射工具名并转发调用', async t => {
   assert.equal(bridge.health()[0].ok, true);
   const schemas = bridge.schemas();
   assert.equal(schemas[0].function.name, 'mcp__calc__add');
+  assert.deepEqual(bridge.toolNames(), ['add'], '白名单保存需要原始工具名，不能带 mcp__ 前缀');
   assert.equal(schemas[0].function.parameters.required[0], 'a');
   assert.equal(bridge.owns('mcp__calc__add'), true);
   const result = await bridge.call('mcp__calc__add', { a: 5, b: 7 });

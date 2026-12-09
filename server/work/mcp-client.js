@@ -355,6 +355,11 @@ export function createMcpBridge({ servers = [], spawnImpl = spawn, timeoutMs = 3
     return rows;
   }
 
+  // 保存白名单要用服务器原始工具名；mcp__server__tool 只是模型侧暴露名。
+  function toolNames() {
+    return [...new Set([...mapping.values()].map(entry => entry.tool))];
+  }
+
   function owns(name) { return mapping.has(name); }
 
   async function call(name, args) {
@@ -378,5 +383,5 @@ export function createMcpBridge({ servers = [], spawnImpl = spawn, timeoutMs = 3
     promptRows.length = 0;
   }
 
-  return { connect, schemas, owns, call, prompts: () => promptRows.slice(), getPrompt, close, health: () => health.slice(), toolCount: () => mapping.size };
+  return { connect, schemas, toolNames, owns, call, prompts: () => promptRows.slice(), getPrompt, close, health: () => health.slice(), toolCount: () => mapping.size };
 }
