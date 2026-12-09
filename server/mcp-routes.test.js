@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from './app.js';
+import { createToolRegistry } from './work/tool-registry.js';
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'lagent-mcp-routes-'));
@@ -47,6 +48,39 @@ test('保存 MCP 服务器时工具白名单落库，启停状态不丢', async 
   assert.equal(rows.length, 1);
   assert.deepEqual(rows[0].tools, ['add', 'subtract']);
   assert.equal(rows[0].enabled, false);
+  const registry = createToolRegistry({ store, listMcpServers: () => store.config('mcp-servers-v1:local') });
+  assert.deepEqual(registry.list({ source: 'mcp' }).map(tool => tool.id).sort(), ['mcp:calc:add', 'mcp:calc:subtract']);
+});
+
+test('旧配置改命令先要求确认，确认后保存并保留工具与启停状态', async t => {
+  const { app, store } = fixture(t);
+  store.config('mcp-servers-v1:local', [{
+    id: 'calc',
+    name: 'calc',
+    command: process.execPath,
+    args: ['old.cjs'],
+    enabled: false,
+    tools: ['add'],
+  }]);
+  const body = {
+    name: 'calc',
+    command: process.execPath,
+    args: ['new.cjs'],
+    tools: ['add', 'subtract'],
+    enabled: false,
+  };
+
+  const first = await callRoute(app, '/api/work/mcp/servers', { method: 'POST', body });
+  assert.equal(first.status, 409);
+  assert.equal(first.body.code, 'MCP_CONFIG_CHANGED');
+  assert.deepEqual(store.config('mcp-servers-v1:local')[0].args, ['old.cjs'], '未确认时不能改库');
+
+  const second = await callRoute(app, '/api/work/mcp/servers', { method: 'POST', body: { ...body, confirmChange: true } });
+  assert.equal(second.status, 201);
+  const [row] = store.config('mcp-servers-v1:local');
+  assert.deepEqual(row.args, ['new.cjs']);
+  assert.deepEqual(row.tools, ['add', 'subtract']);
+  assert.equal(row.enabled, false);
 });
 
 test('同名编辑插件来源的 MCP 服务器保留 pluginId 与来源标记', async t => {

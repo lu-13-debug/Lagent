@@ -296,7 +296,7 @@ test('开关关闭时重规划接口返回 404，引擎行为不变', async t =>
 
   const dir = mkdtempSync(join(tmpdir(), 'lagent-plan-replan-route-'));
   const previous = process.env.LAGENT_PLAN_REPLAN;
-  process.env.LAGENT_PLAN_REPLAN = '0';
+  delete process.env.LAGENT_PLAN_REPLAN;
   const app = createApp({ dataDir: dir, cloud: true, workEnabled: true, serveStatic: false });
   t.after(() => {
     app.locals.close();

@@ -103,3 +103,32 @@ test('失败计划可以在详情里重新规划剩余步骤', async ({ page }) 
   await expect(dialog).toContainText('核对接口地址后重试');
   await expect.poll(() => posted?.reason).toBe('先核对接口地址');
 });
+
+test('重规划开关未开启时，失败计划详情没有重规划入口', async ({ page }) => {
+  const failedTicket = {
+    ...step1, id: 'p-fail-off', title: '修复失败项', status: 'failed', summary: '接口地址变了，写入失败', planId: 'plan-off', planStep: 1, planTotal: 2,
+  };
+  const failedPlan = {
+    ...plan, id: 'plan-off', status: 'failed', currentStep: 1,
+    steps: [
+      { index: 0, ticketId: 'p-0', executorId: 'codex', title: '检查 CI', status: 'completed', dependsOn: [] },
+      { index: 1, ticketId: 'p-fail-off', executorId: 'codex', title: '修复失败项', status: 'failed', dependsOn: [0] },
+    ],
+  };
+
+  await page.request.post('/api/auth/register', { data: { username: `replanoff${Date.now()}`, displayName: '重规划关闭', password: 'test-password-123' } });
+  await page.route('**/api/runtime', route => route.fulfill({ json: { mode: 'cloud', authRequired: true, serviceName: 'Lagent', version: '2.3.0', capabilities: { superagent: true } } }));
+  await page.route('**/api/work/events', route => route.abort());
+  await page.route('**/api/work/bootstrap', route => route.fulfill({
+    json: { ...bootstrap, capabilities: { work: true }, tickets: [failedTicket], plans: [{ id: failedPlan.id, goal: failedPlan.goal, status: failedPlan.status, currentStep: 1, totalSteps: 2, updatedAt: failedPlan.updatedAt }] },
+  }));
+  await page.route('**/api/work/tickets/p-fail-off', route => route.fulfill({ json: { ticket: failedTicket, assignments: [], reports: [], team: null } }));
+  await page.route('**/api/work/plans/plan-off', route => route.fulfill({ json: { plan: failedPlan, tickets: [step0, failedTicket] } }));
+
+  await page.goto('/');
+  await page.getByRole('button', { name: '计划第 2/2 步' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('检查 CI');
+  await expect(dialog.getByRole('button', { name: '重新规划剩余步骤' })).toHaveCount(0);
+});
+
