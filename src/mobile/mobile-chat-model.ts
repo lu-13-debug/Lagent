@@ -48,6 +48,16 @@ export function groupConversationsByWorkspace<T extends { projectId?: string | n
   return [...groups.values()];
 }
 
+/** 抽屉只展示最近 N 条会话，再按工作区分组；「查看全部」进入完整历史页。 */
+export function recentConversationsByWorkspace<T extends { projectId?: string | null; updatedAt: string }>(
+  items: T[], projects: { id: string; name: string }[], limit = 8
+) {
+  const recent = [...items]
+    .sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt)))
+    .slice(0, Math.max(0, limit));
+  return groupConversationsByWorkspace(recent, projects);
+}
+
 export function mergeActivity(existing: MobileThinkingStep[], incoming: MobileThinkingStep[], limit = 200): MobileThinkingStep[] {
   const seen = new Set(existing.map(stepKey));
   const result = [...existing];

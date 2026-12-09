@@ -497,6 +497,73 @@ html[data-theme="dark"] .mob-ia {
 .mob-ia .mob-sheet-option small { color: var(--sa-muted); font-size: 11.5px; }
 .mob-ia .mob-radio { border-color: var(--sa-line-strong); color: var(--sa-ink); }
 .mob-ia .mob-drawer { background: var(--sa-bg); border-right: 1px solid var(--sa-line); box-shadow: var(--m-shadow-float); }
+.mob-ia .mob-nav-trigger { width: 38px; min-width: 38px; height: 38px; margin-left: -6px; }
+.mob-ia .mob-brand:has(.mob-nav-trigger) .mob-topbar-page { max-width: 30vw; }
+.mob-ia .mob-nav-drawer { width: min(88vw, 360px); }
+.mob-ia .mob-nav-drawer-head {
+  display: flex; align-items: center; gap: 4px;
+  padding: 8px 8px 8px 12px; border-bottom: 1px solid var(--sa-line);
+}
+.mob-ia .mob-drawer-account {
+  flex: 1; min-width: 0; min-height: 52px; display: flex; align-items: center; gap: 10px;
+  padding: 6px 4px; border: 0; background: transparent; color: var(--sa-ink); text-align: left;
+}
+.mob-ia .mob-drawer-avatar {
+  width: 36px; height: 36px; flex: none; border-radius: 50%;
+  display: grid; place-items: center; background: var(--sa-accent-soft); color: var(--sa-accent);
+}
+.mob-ia .mob-drawer-account-main { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.mob-ia .mob-drawer-account-main strong {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 14.5px; font-weight: 600;
+}
+.mob-ia .mob-drawer-account-main > span {
+  display: flex; align-items: center; gap: 6px; color: var(--sa-muted); font-size: 12px;
+}
+.mob-ia .mob-drawer-account-main .online-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--sa-muted); }
+.mob-ia .mob-drawer-account-main .is-online { color: var(--sa-ink-2); }
+.mob-ia .mob-drawer-account-main .is-online .online-dot { background: var(--sa-ok); }
+.mob-ia .mob-nav-drawer-section { margin-top: 14px; }
+.mob-ia .mob-drawer-workspace-label {
+  margin: 6px 8px 0; color: var(--sa-muted); font-size: 11px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.mob-ia .mob-nav-drawer-row {
+  width: 100%; min-height: 48px; display: flex; align-items: center; gap: 10px;
+  padding: 8px; border: 0; border-radius: 10px; background: transparent;
+  color: var(--sa-ink-2); font-size: 14px; text-align: left;
+}
+.mob-ia .mob-nav-drawer-row.active { background: var(--sa-surface-2); color: var(--sa-ink); }
+.mob-ia .mob-nav-drawer-row .mob-dot { margin-top: 0; flex: none; }
+.mob-ia .mob-nav-conversation .mob-drawer-main { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.mob-ia .mob-nav-drawer-row > svg:not(.mob-nav-drawer-check) { flex: none; color: var(--sa-muted); }
+.mob-ia .mob-nav-drawer-label {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.mob-ia .mob-nav-drawer-check { margin-left: auto; flex: none; color: var(--sa-accent); }
+.mob-ia .mob-nav-drawer-all {
+  width: 100%; display: flex; align-items: center; justify-content: space-between;
+  padding: 0 8px; min-height: 40px;
+}
+.mob-ia .mob-nav-drawer-foot { border-top: 1px solid var(--sa-line); padding: 8px; }
+.mob-ia .mob-me-list { display: grid; margin-top: 8px; border-top: 1px solid var(--sa-line); }
+.mob-ia .mob-me-row {
+  width: 100%; min-height: 60px; display: flex; align-items: center; gap: 12px;
+  padding: 10px 2px; border: 0; border-bottom: 1px solid var(--sa-line);
+  background: transparent; color: var(--sa-ink); text-align: left;
+}
+.mob-ia .mob-me-icon {
+  width: 36px; height: 36px; flex: none; border-radius: 10px;
+  display: grid; place-items: center; background: var(--sa-surface-2); color: var(--sa-accent);
+}
+.mob-ia .mob-me-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.mob-ia .mob-me-main strong { font-size: 14.5px; font-weight: 500; }
+.mob-ia .mob-me-main small {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--sa-muted); font-size: 12px;
+}
+.mob-ia .mob-me-row > svg { flex: none; color: var(--sa-muted); }
+.mob-ia .mob-history-group { margin-top: 16px; }
 .mob-ia .mob-drawer-item { border-radius: 10px; }
 .mob-ia .mob-drawer-item.active { background: var(--sa-surface-2); }
 .mob-ia .mob-drawer-open { min-height: 52px; padding: 9px 8px; }
