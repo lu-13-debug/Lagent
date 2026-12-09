@@ -154,7 +154,7 @@ test('更新到新版本并保留旧目录备份', async () => {
   }
 });
 
-test('插件更新改变 MCP 命令时列出变化', async () => {
+test('插件更新改变 MCP 命令时先要求确认，确认后列出变化', async () => {
   const { root, source, db, service } = fixture();
   try {
     await publishPackage(service, source);
@@ -168,7 +168,17 @@ test('插件更新改变 MCP 命令时列出变化', async () => {
       },
     });
 
-    const updated = await service.update(installed.plugin.id);
+    await assert.rejects(
+      () => service.update(installed.plugin.id),
+      error => error.status === 409 && error.code === 'MCP_CONFIG_CHANGED'
+        && error.changes?.[0]?.id === 'demo-mcp'
+        && error.changes[0].args.includes('--changed')
+    );
+    assert.equal(service.listInstalled()[0].version, '1.0.0', '未确认时不能替换已安装版本');
+    assert.deepEqual(db.config('mcp-servers-v1:local').find(item => item.name === 'demo-mcp').args, ['-y', 'demo-mcp']);
+
+    const updated = await service.update(installed.plugin.id, { confirmChange: true });
+    assert.equal(updated.plugin.version, '1.0.1');
     assert.ok(updated.warnings?.some(warning => /MCP「demo-mcp」.*已变化/.test(warning)), '更新结果要显式列出 MCP 配置变化');
     assert.match(updated.warnings.join(' '), /--changed/);
     const row = db.config('mcp-servers-v1:local').find(item => item.name === 'demo-mcp');

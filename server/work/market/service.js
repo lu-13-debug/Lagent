@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { APP_VERSION } from '../../version.js';
 import { workError } from '../domain.js';
-import { listMcpConfig, mcpConfigHash, saveMcpConfig } from '../mcp-config.js';
+import { listMcpConfig, mcpChangeRequiresConfirmation, saveMcpConfig } from '../mcp-config.js';
 import { installSkillFiles, removeSkillFiles } from '../skills/installer.js';
 import { safePluginName, safeVersion, versionAtLeast } from './manifest.js';
 import { filesUnder, inspectPackage, sha256, writePackageFiles } from './package.js';
@@ -219,7 +219,7 @@ export function createMarketService({
     };
   }
 
-  async function install({ name, version = '', scope = 'project', projectId = '', onConflict = '' } = {}) {
+  async function install({ name, version = '', scope = 'project', projectId = '', onConflict = '', confirmChange = false } = {}) {
     const pluginName = safePluginName(name);
     const resolved = resolveScope(scope, projectId);
     if (resolved.scope === 'project' && !resolved.projectId) throw workError('安装到项目需要先选择项目', 400);
@@ -267,6 +267,52 @@ export function createMarketService({
     const mcpBefore = store?.config ? listMcpConfig(store, ownerId) : [];
     const previousPluginMcp = mcpBefore.filter(row => row.pluginId === existing?.id);
     const commandsBefore = db.list(COMMAND_KIND).filter(row => row.pluginId === pluginId);
+    // MCP 配置在写文件前先算出来：插件更新若改动了命令/参数，必须由用户显式确认，不能静默替换。
+    const warnings = [];
+    const mcpRecords = [];
+    const mcpChanges = [];
+    const nextMcp = mcpBefore.filter(row => row.pluginId !== existing?.id);
+    for (const server of inspected.manifest.components.mcp) {
+      if (nextMcp.length >= 10) {
+        warnings.push(`MCP「${server.name}」未安装：最多配置 10 个服务器`);
+        continue;
+      }
+      let id = server.name;
+      if (nextMcp.some(row => row.id === id)) id = `${pluginName}-${server.name}`.slice(0, 40);
+      let suffix = 2;
+      while (nextMcp.some(row => row.id === id)) id = `${pluginName}-${server.name}-${suffix++}`.slice(0, 40);
+      const row = {
+        id,
+        name: id,
+        command: server.command,
+        args: server.args,
+        env: {},
+        envKeys: server.envKeys || [],
+        enabled: false,
+        toolsMode: 'all',
+        tools: [],
+        pluginId,
+        pluginName,
+      };
+      nextMcp.push(row);
+      mcpRecords.push({ id, name: id, enabled: false });
+      const previous = previousPluginMcp.find(item => item.id === id);
+      if (previous && mcpChangeRequiresConfirmation(previous, row, false)) {
+        mcpChanges.push({
+          id,
+          command: row.command,
+          args: row.args,
+          previousCommand: previous.command,
+          previousArgs: previous.args || [],
+        });
+      }
+    }
+    if (mcpChanges.length && confirmChange !== true) {
+      throw Object.assign(workError('插件更新会改变 MCP 服务器配置，请确认后重试', 409), { code: 'MCP_CONFIG_CHANGED', changes: mcpChanges });
+    }
+    for (const change of mcpChanges) {
+      warnings.push(`MCP「${change.id}」命令、参数或工具白名单已变化：${change.previousCommand} ${change.previousArgs.join(' ')} → ${change.command} ${change.args.join(' ')}`);
+    }
     let rootInstalled = false;
     let rootBackup = '';
     try {
@@ -315,37 +361,6 @@ export function createMarketService({
         return { id: record.id, name: record.name };
       });
 
-      let nextMcp = mcpBefore.filter(row => row.pluginId !== existing?.id);
-      const mcpRecords = [];
-      const warnings = [];
-      for (const server of inspected.manifest.components.mcp) {
-        if (nextMcp.length >= 10) {
-          warnings.push(`MCP「${server.name}」未安装：最多配置 10 个服务器`);
-          continue;
-        }
-        let id = server.name;
-        if (nextMcp.some(row => row.id === id)) id = `${pluginName}-${server.name}`.slice(0, 40);
-        let suffix = 2;
-        while (nextMcp.some(row => row.id === id)) id = `${pluginName}-${server.name}-${suffix++}`.slice(0, 40);
-        const row = {
-          id,
-          name: id,
-          command: server.command,
-          args: server.args,
-          env: {},
-          envKeys: server.envKeys || [],
-          enabled: false,
-          tools: [],
-          pluginId,
-          pluginName,
-        };
-        nextMcp.push(row);
-        mcpRecords.push({ id, name: id, enabled: false });
-        const previous = previousPluginMcp.find(item => item.id === id);
-        if (previous && mcpConfigHash(previous) !== mcpConfigHash(row)) {
-          warnings.push(`MCP「${id}」命令、参数或工具白名单已变化：${previous.command} ${(previous.args || []).join(' ')} → ${server.command} ${(server.args || []).join(' ')}`);
-        }
-      }
       if (store?.config) saveMcpConfig(store, ownerId, nextMcp);
 
       const record = {
@@ -427,9 +442,9 @@ export function createMarketService({
     return { plugin: publicPlugin(row) };
   }
 
-  async function update(id) {
+  async function update(id, { confirmChange = false } = {}) {
     const row = findRow(id);
-    return install({ name: row.name, scope: row.scope, projectId: row.projectId || '', onConflict: 'overwrite' });
+    return install({ name: row.name, scope: row.scope, projectId: row.projectId || '', onConflict: 'overwrite', confirmChange });
   }
 
   function remove(id) {

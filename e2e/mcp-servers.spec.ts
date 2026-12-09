@@ -24,7 +24,7 @@ async function openMcpPanel(page: any) {
   await expect(page.locator('.sa-ops-card')).toBeVisible();
 }
 
-test('新建 MCP 服务器：测试连接拿到的原始工具名会随保存提交', async ({ page }) => {
+test('新建 MCP 服务器：测试连接发现全部工具，保存写入工具范围', async ({ page }) => {
   await page.request.post('/api/auth/register', { data: { username: `mcpnew${Date.now()}`, displayName: 'MCP 新建', password: 'test-password-123' } });
   const posted: any[] = [];
   let servers: any[] = [];
@@ -34,7 +34,7 @@ test('新建 MCP 服务器：测试连接拿到的原始工具名会随保存提
     if (route.request().method() === 'POST') {
       const body = route.request().postDataJSON();
       posted.push(body);
-      const row = { id: body.name, name: body.name, command: body.command, args: body.args || [], enabled: body.enabled !== false, tools: body.tools || [], envKeys: [], cwd: '', source: 'manual' };
+      const row = { id: body.name, name: body.name, command: body.command, args: body.args || [], enabled: body.enabled !== false, toolsMode: body.toolsMode, tools: body.tools || [], envKeys: [], cwd: '', source: 'manual' };
       servers = [...servers.filter(item => item.id !== row.id), row];
       return route.fulfill({ status: 201, json: { server: row } });
     }
@@ -49,18 +49,27 @@ test('新建 MCP 服务器：测试连接拿到的原始工具名会随保存提
   const save = page.getByRole('button', { name: '保存服务器' });
   await page.getByLabel('名称').fill('calc');
   await page.getByRole('textbox', { name: '命令', exact: true }).fill('node');
+  await expect(page.getByRole('combobox', { name: '工具范围' })).toHaveValue('all');
   await expect(save).toBeDisabled();
   await expect(page.getByText('请先测试连接；修改命令、参数或环境变量后需要重新测试。')).toBeVisible();
   await page.getByRole('button', { name: '测试连接' }).click();
   await expect(page.getByText('连接成功，发现 2 个工具：add、subtract')).toBeVisible();
   await expect.poll(() => tested?.name).toBe('calc');
   expect('tools' in tested).toBe(false);
+  expect('toolsMode' in tested).toBe(false);
   expect('enabled' in tested).toBe(false);
   expect('confirmChange' in tested).toBe(false);
   await expect(save).toBeEnabled();
+
+  // 测试后发现的两个工具默认全部勾选；切到「仅白名单」后逐项可增删，保存写当前勾选。
+  await page.getByRole('combobox', { name: '工具范围' }).selectOption('list');
+  await expect(page.getByText('测试发现 2 个工具，勾选允许模型调用的工具。')).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: 'add' })).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'subtract' })).toBeChecked();
   await save.click();
 
   await expect.poll(() => posted.length).toBe(1);
+  expect(posted[0].toolsMode).toBe('list');
   expect(posted[0].tools).toEqual(['add', 'subtract']);
   expect(posted[0].tools.some((name: string) => name.startsWith('mcp__'))).toBe(false);
 });
@@ -108,19 +117,24 @@ test('测试成功后修改参数会失效，重新测试后恢复保存', async
   await expect(save).toBeEnabled();
   expect(testBodies).toHaveLength(2);
   expect('tools' in testBodies[1]).toBe(false);
+  expect('toolsMode' in testBodies[1]).toBe(false);
   expect('enabled' in testBodies[1]).toBe(false);
   expect('confirmChange' in testBodies[1]).toBe(false);
 
+  // 重测发现的新工具成为当前勾选；切到白名单后保存这一份选择。
+  await page.getByRole('combobox', { name: '工具范围' }).selectOption('list');
+  await expect(page.getByRole('checkbox', { name: 'multiply' })).toBeChecked();
   await save.click();
   await expect.poll(() => posted.length).toBe(1);
+  expect(posted[0].toolsMode).toBe('list');
   expect(posted[0].tools).toEqual(['multiply']);
   expect(posted[0].args).toEqual(['new.js']);
 });
 
-test('同名编辑 MCP 服务器：工具白名单与启停状态不丢', async ({ page }) => {
+test('同名编辑 MCP 服务器：工具范围与启停状态不丢', async ({ page }) => {
   await page.request.post('/api/auth/register', { data: { username: `mcpedit${Date.now()}`, displayName: 'MCP 编辑', password: 'test-password-123' } });
   const posted: any[] = [];
-  const existing = { id: 'calc', name: 'calc', command: 'node', args: ['old.js'], enabled: false, tools: ['add', 'subtract'], envKeys: [], cwd: '', source: 'manual' };
+  const existing = { id: 'calc', name: 'calc', command: 'node', args: ['old.js'], enabled: false, toolsMode: 'list', tools: ['add', 'subtract'], envKeys: [], cwd: '', source: 'manual' };
   await mockShell(page);
   await page.route('**/api/work/mcp/servers', route => {
     if (route.request().method() === 'POST') {
@@ -135,15 +149,79 @@ test('同名编辑 MCP 服务器：工具白名单与启停状态不丢', async 
   await page.getByLabel('名称').fill('calc');
   await page.getByLabel('参数（空格分隔）').fill('new.js');
   await expect(page.getByText('将更新已保存的服务器（来源：手动添加）。')).toBeVisible();
-  await expect(page.getByText('工具白名单：add、subtract（保存时保留）')).toBeVisible();
-  await page.getByLabel('我确认修改命令、参数、环境变量与工具白名单').check();
+  await expect(page.getByRole('combobox', { name: '工具范围' })).toHaveValue('list');
+  await expect(page.getByText('工具范围：add、subtract → add、subtract')).toBeVisible();
+  await page.getByLabel('我确认修改命令、参数、环境变量与工具范围').check();
   await page.getByRole('button', { name: '保存服务器' }).click();
 
   await expect.poll(() => posted.length).toBe(1);
+  expect(posted[0].toolsMode).toBe('list');
   expect(posted[0].tools).toEqual(['add', 'subtract']);
   expect(posted[0].enabled).toBe(false);
   expect(posted[0].args).toEqual(['new.js']);
   expect(posted[0].confirmChange).toBe(true);
+});
+
+test('编辑已有服务器：测试总是发现全部工具，可逐项增删白名单', async ({ page }) => {
+  await page.request.post('/api/auth/register', { data: { username: `mcpcheck${Date.now()}`, displayName: 'MCP 勾选', password: 'test-password-123' } });
+  const posted: any[] = [];
+  const testBodies: any[] = [];
+  const existing = { id: 'calc', name: 'calc', command: 'node', args: ['old.js'], enabled: true, toolsMode: 'list', tools: ['add'], envKeys: [], cwd: '', source: 'manual' };
+  await mockShell(page);
+  await page.route('**/api/work/mcp/servers', route => {
+    if (route.request().method() === 'POST') {
+      posted.push(route.request().postDataJSON());
+      return route.fulfill({ status: 201, json: { server: existing } });
+    }
+    return route.fulfill({ json: { servers: [existing], projectConfig: false } });
+  });
+  await page.route('**/api/work/mcp/test', route => {
+    testBodies.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true, tools: 3, schemas: [], toolNames: ['add', 'subtract', 'multiply'], servers: [{ id: 'calc', ok: true, tools: 3 }] } });
+  });
+
+  await openMcpPanel(page);
+  await page.getByLabel('名称').fill('calc');
+  await expect(page.getByRole('combobox', { name: '工具范围' })).toHaveValue('list');
+  await page.getByRole('button', { name: '测试连接' }).click();
+  await expect(page.getByText('测试发现 3 个工具，勾选允许模型调用的工具。')).toBeVisible();
+  // 测试请求只带连接配置，已保存的白名单不会影响发现结果。
+  expect('tools' in testBodies[0]).toBe(false);
+  await expect(page.getByRole('checkbox', { name: 'add' })).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'multiply' })).not.toBeChecked();
+  await page.getByRole('checkbox', { name: 'add' }).uncheck();
+  await page.getByRole('checkbox', { name: 'multiply' }).check();
+  await page.getByRole('button', { name: '保存服务器' }).click();
+
+  await expect.poll(() => posted.length).toBe(1);
+  expect(posted[0].tools).toEqual(['multiply']);
+  expect(posted[0].toolsMode).toBe('list');
+});
+
+test('工具范围选「禁用」时保存 none 且不提交工具名', async ({ page }) => {
+  await page.request.post('/api/auth/register', { data: { username: `mcpnone${Date.now()}`, displayName: 'MCP 禁用', password: 'test-password-123' } });
+  const posted: any[] = [];
+  await mockShell(page);
+  await page.route('**/api/work/mcp/servers', route => {
+    if (route.request().method() === 'POST') {
+      posted.push(route.request().postDataJSON());
+      return route.fulfill({ status: 201, json: { server: {} } });
+    }
+    return route.fulfill({ json: { servers: [], projectConfig: false } });
+  });
+  await page.route('**/api/work/mcp/test', route => route.fulfill({ json: { ok: true, tools: 1, schemas: [], toolNames: ['add'], servers: [{ id: 'calc', ok: true, tools: 1 }] } }));
+
+  await openMcpPanel(page);
+  await page.getByLabel('名称').fill('calc');
+  await page.getByRole('button', { name: '测试连接' }).click();
+  await expect(page.getByText('连接成功，发现 1 个工具：add')).toBeVisible();
+  await page.getByRole('combobox', { name: '工具范围' }).selectOption('none');
+  await expect(page.getByText('保存后不向模型暴露该服务器的任何工具，服务器仍可保留配置。')).toBeVisible();
+  await page.getByRole('button', { name: '保存服务器' }).click();
+
+  await expect.poll(() => posted.length).toBe(1);
+  expect(posted[0].toolsMode).toBe('none');
+  expect(posted[0].tools).toEqual([]);
 });
 
 test('测试连接没有发现工具时给出明确提示', async ({ page }) => {

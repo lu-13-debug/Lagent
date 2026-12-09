@@ -26,7 +26,7 @@ export function createMarketBridge({ db, projects, store, options = {}, env = pr
     installMarketPlugin: input => marketService.install(input),
     enableMarketPlugin: id => marketService.setEnabled(id, true),
     disableMarketPlugin: id => marketService.setEnabled(id, false),
-    updateMarketPlugin: id => marketService.update(id),
+    updateMarketPlugin: (id, options) => marketService.update(id, options),
     removeMarketPlugin: id => marketService.remove(id),
     setMarketPluginMcp: (id, enabled) => marketService.setMcpEnabled(id, enabled),
     marketCommands: projectId => ({ commands: marketService.commands(projectId) }),

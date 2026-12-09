@@ -41,7 +41,7 @@ test('保存配置时记录哈希，公开视图展示命令、参数与来源',
 });
 
 test('命令或参数变化时必须显式确认，旧配置没有哈希也要补算', () => {
-  const existing = { id: 'fs', configHash: mcpConfigHash({ command: 'npx', args: ['a'] }) };
+  const existing = { id: 'fs', command: 'npx', args: ['a'], toolsMode: 'all' };
   const same = { id: 'fs', command: 'npx', args: ['a'] };
   const changed = { id: 'fs', command: 'npx', args: ['b'] };
   assert.equal(mcpChangeRequiresConfirmation(existing, same), false);
@@ -52,4 +52,20 @@ test('命令或参数变化时必须显式确认，旧配置没有哈希也要�
   assert.equal(mcpChangeRequiresConfirmation(legacy, same), false, '旧配置未变化时直接保存');
   assert.equal(mcpChangeRequiresConfirmation(legacy, changed), true, '旧配置第一次修改也要重新确认');
   assert.equal(mcpChangeRequiresConfirmation(legacy, changed, true), false);
+});
+
+test('工具范围写入哈希与公开视图，旧配置按工具列表推断', () => {
+  const base = { command: 'npx', args: ['a'], toolsMode: 'all' };
+  assert.notEqual(mcpConfigHash(base), mcpConfigHash({ ...base, toolsMode: 'none' }));
+  assert.equal(publicMcpServer({ ...base, id: 'fs', name: 'fs' }).toolsMode, 'all');
+  assert.equal(publicMcpServer({ id: 'fs', name: 'fs', command: 'npx', tools: ['add'] }).toolsMode, 'list');
+  assert.equal(publicMcpServer({ id: 'fs', name: 'fs', command: 'npx' }).toolsMode, 'all');
+});
+
+test('旧配置显式补写同义范围不要求确认，放大范围才要求确认', () => {
+  const legacy = { id: 'fs', command: 'npx', args: ['a'], tools: ['add'] };
+  assert.equal(mcpChangeRequiresConfirmation(legacy, { ...legacy, toolsMode: 'list' }), false);
+  assert.equal(mcpChangeRequiresConfirmation(legacy, { ...legacy, toolsMode: 'all' }), true);
+  assert.equal(mcpChangeRequiresConfirmation(legacy, { ...legacy, toolsMode: 'none' }), true);
+  assert.equal(mcpChangeRequiresConfirmation(legacy, { ...legacy, toolsMode: 'none' }, true), false);
 });

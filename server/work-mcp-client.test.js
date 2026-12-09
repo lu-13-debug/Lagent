@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createMcpBridge, createMcpClient, loadMcpServers } from './work/mcp-client.js';
+import { createMcpBridge, createMcpClient, loadMcpServers, normalizeMcpServers } from './work/mcp-client.js';
 import { modelExecutor } from './work/executors/model.js';
 import { Store } from './store.js';
 
@@ -80,6 +80,28 @@ test('MCP 白名单只暴露指定工具', async t => {
   await bridge.connect();
   assert.equal(bridge.schemas().length, 0);
   assert.equal(bridge.health()[0].tools, 1);
+});
+
+test('显式工具范围优先于白名单：all 全放行，none 全隐藏', async t => {
+  const f = fixture(t);
+  const all = createMcpBridge({ servers: [{ id: 'calc', command: process.execPath, args: [f.script], cwd: f.dir, env: { ...process.env }, enabled: true, toolsMode: 'all', tools: ['subtract'] }] });
+  const none = createMcpBridge({ servers: [{ id: 'calc2', command: process.execPath, args: [f.script], cwd: f.dir, env: { ...process.env }, enabled: true, toolsMode: 'none', tools: ['add'] }] });
+  cleanup(t, f.dir, async () => { await all.close(); await none.close(); });
+  await all.connect();
+  await none.connect();
+  assert.deepEqual(all.schemas().map(row => row.function.name), ['mcp__calc__add']);
+  assert.equal(all.health()[0].tools, 1);
+  assert.deepEqual(none.schemas(), []);
+  assert.deepEqual(none.toolNames(), []);
+});
+
+test('旧配置没有 toolsMode：有白名单按 list，没有白名单按 all', () => {
+  const [listed] = normalizeMcpServers([{ name: 'calc', command: 'npx', args: ['x'], tools: ['add'] }], { env: {} });
+  assert.equal(listed.toolsMode, 'list');
+  const [open] = normalizeMcpServers([{ name: 'calc', command: 'npx', args: ['x'] }], { env: {} });
+  assert.equal(open.toolsMode, 'all');
+  const [off] = normalizeMcpServers([{ name: 'calc', command: 'npx', args: ['x'], toolsMode: 'none' }], { env: {} });
+  assert.equal(off.toolsMode, 'none');
 });
 
 test('MCP 配置读取：托管配置可用，项目 .mcp.json 需显式开启', t => {

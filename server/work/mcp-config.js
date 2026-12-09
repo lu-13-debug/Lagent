@@ -9,14 +9,25 @@ export function mcpConfigHash(row = {}) {
   const env = Object.entries(row.env && typeof row.env === 'object' ? row.env : {})
     .sort(([left], [right]) => left.localeCompare(right));
   const tools = Array.isArray(row.tools) ? [...row.tools].sort() : [];
+  const toolsMode = row.toolsMode || (tools.length ? 'list' : 'all');
   return createHash('sha256')
     .update(JSON.stringify({
       command: row.command || '',
       args: Array.isArray(row.args) ? row.args : [],
       cwd: row.cwd || '',
       env,
-      tools
+      tools,
+      toolsMode
     }))
+    .digest('hex');
+}
+
+function legacyMcpConfigHash(row = {}) {
+  const env = Object.entries(row.env && typeof row.env === 'object' ? row.env : {})
+    .sort(([left], [right]) => left.localeCompare(right));
+  const tools = Array.isArray(row.tools) ? [...row.tools].sort() : [];
+  return createHash('sha256')
+    .update(JSON.stringify({ command: row.command || '', args: Array.isArray(row.args) ? row.args : [], cwd: row.cwd || '', env, tools }))
     .digest('hex');
 }
 
@@ -24,8 +35,13 @@ export function mcpConfigHash(row = {}) {
 // 不能把升级后的第一次修改当成基线而绕过确认。
 export function mcpChangeRequiresConfirmation(existing, next, confirmChange = false) {
   if (!existing) return false;
-  const previousHash = existing.configHash || mcpConfigHash(existing);
-  return previousHash !== mcpConfigHash(next) && confirmChange !== true;
+  // 升级前写入的哈希不含 toolsMode，用旧算法比较，避免只补字段就触发一次假变更。
+  // 旧行没有哈希（或测试内直接构造）时按字段补算；有哈希则尊重落库值。
+  const previousHash = existing.configHash || (existing.toolsMode ? mcpConfigHash(existing) : legacyMcpConfigHash(existing));
+  const nextHash = existing.toolsMode ? mcpConfigHash(next) : legacyMcpConfigHash(next);
+  const previousMode = existing.toolsMode || ((existing.tools || []).length ? 'list' : 'all');
+  const nextMode = next.toolsMode || previousMode;
+  return (previousHash !== nextHash || previousMode !== nextMode) && confirmChange !== true;
 }
 
 export function listMcpConfig(store, ownerId) {
@@ -47,6 +63,7 @@ export function publicMcpServer(row) {
     command: row.command,
     args: row.args || [],
     enabled: row.enabled !== false,
+    toolsMode: row.toolsMode || ((row.tools || []).length ? 'list' : 'all'),
     tools: row.tools || [],
     envKeys: [...new Set([...Object.keys(row.env || {}), ...(Array.isArray(row.envKeys) ? row.envKeys : [])])],
     cwd: row.cwd || '',

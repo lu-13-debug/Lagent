@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from './app.js';
+import { normalizeMcpServers } from './work/mcp-client.js';
 import { createToolRegistry } from './work/tool-registry.js';
 
 function fixture(t) {
@@ -13,7 +14,7 @@ function fixture(t) {
     app.locals.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
-  return { app, store: app.locals.store };
+  return { app, store: app.locals.store, dir };
 }
 
 async function callRoute(app, path, { method = 'GET', params = {}, body } = {}) {
@@ -81,6 +82,49 @@ test('旧配置改命令先要求确认，确认后保存并保留工具与启�
   assert.deepEqual(row.args, ['new.cjs']);
   assert.deepEqual(row.tools, ['add', 'subtract']);
   assert.equal(row.enabled, false);
+});
+
+test('新保存总是写明工具范围；禁用后注册表不再列出工具', async t => {
+  const { app, store } = fixture(t);
+  const all = await callRoute(app, '/api/work/mcp/servers', {
+    method: 'POST',
+    body: { name: 'calc', command: process.execPath, args: ['server.cjs'] },
+  });
+  assert.equal(all.status, 201);
+  assert.equal(all.body.server.toolsMode, 'all');
+  assert.equal(store.config('mcp-servers-v1:local')[0].toolsMode, 'all');
+
+  const none = await callRoute(app, '/api/work/mcp/servers', {
+    method: 'POST',
+    body: { name: 'calc', command: process.execPath, args: ['server.cjs'], toolsMode: 'none', tools: ['add'], confirmChange: true },
+  });
+  assert.equal(none.status, 201);
+  assert.equal(none.body.server.toolsMode, 'none');
+  const registry = createToolRegistry({ store, listMcpServers: () => store.config('mcp-servers-v1:local') });
+  assert.deepEqual(registry.list({ source: 'mcp' }), [], '禁用范围的服务器不应再出现在工具清单里');
+});
+
+test('旧配置补写同义工具范围不触发确认，真正改变范围才要求确认', async t => {
+  const { app, store, dir } = fixture(t);
+  // 模拟升级前落库的行：没有 toolsMode，但 env/cwd 已经是运行时会补上的值。
+  const [normalized] = normalizeMcpServers([{ name: 'calc', command: process.execPath, args: ['server.cjs'], tools: ['add'], enabled: true }], { workspace: dir, env: process.env });
+  const { toolsMode: _mode, ...legacy } = normalized;
+  store.config('mcp-servers-v1:local', [legacy]);
+  const body = { name: 'calc', command: process.execPath, args: ['server.cjs'], tools: ['add'], env: {}, enabled: true };
+
+  // 旧配置没有 toolsMode，有白名单即等价于 list；补写显式值不应被当成配置变更。
+  const upgraded = await callRoute(app, '/api/work/mcp/servers', { method: 'POST', body });
+  assert.equal(upgraded.status, 201);
+  assert.equal(store.config('mcp-servers-v1:local')[0].toolsMode, 'list');
+
+  const widened = await callRoute(app, '/api/work/mcp/servers', { method: 'POST', body: { ...body, toolsMode: 'all' } });
+  assert.equal(widened.status, 409);
+  assert.equal(widened.body.code, 'MCP_CONFIG_CHANGED');
+  assert.equal(store.config('mcp-servers-v1:local')[0].toolsMode, 'list');
+
+  const confirmed = await callRoute(app, '/api/work/mcp/servers', { method: 'POST', body: { ...body, toolsMode: 'all', confirmChange: true } });
+  assert.equal(confirmed.status, 201);
+  assert.equal(store.config('mcp-servers-v1:local')[0].toolsMode, 'all');
 });
 
 test('同名编辑插件来源的 MCP 服务器保留 pluginId 与来源标记', async t => {
