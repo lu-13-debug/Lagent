@@ -366,6 +366,11 @@ function RoutinesPanel({ projectId, projects, executors, notify }: { projectId: 
   </div>;
 }
 
+// 测试结果只对当时那套连接配置有效；tools、enabled、confirmChange 不参与签名。
+function mcpSignatureOf(config: { name: string; command: string; args: string[]; env: Record<string, string> }) {
+  return JSON.stringify([config.name, config.command, config.args, Object.entries(config.env).sort(([left], [right]) => left.localeCompare(right))]);
+}
+
 function McpPanel({ notify }: { notify: Notify }) {
   const [servers, setServers] = useState<WorkMcpServer[]>([]);
   const [busy, setBusy] = useState('');
@@ -373,6 +378,9 @@ function McpPanel({ notify }: { notify: Notify }) {
   const [loadError, setLoadError] = useState('');
   const [draft, setDraft] = useState({ name: '', command: 'npx', args: '', env: '', tools: [] as string[], confirmChange: false });
   const [testResult, setTestResult] = useState('');
+  const [testedSignature, setTestedSignature] = useState('');
+  const [testResultSignature, setTestResultSignature] = useState('');
+  const [testOk, setTestOk] = useState(false);
   const sourceLabel = (server: WorkMcpServer) => server.source === 'plugin'
     ? `插件 ${server.pluginName || server.pluginId || ''}`.trim()
     : '手动添加';
@@ -394,10 +402,13 @@ function McpPanel({ notify }: { notify: Notify }) {
     tools: editing ? editing.tools : draft.tools,
     ...(editing ? { enabled: editing.enabled } : {})
   });
+  const currentSignature = mcpSignatureOf(input());
+  const testSatisfied = testOk && testedSignature === currentSignature;
   return <div className="sa-ops-section">
     <dl className="sa-ops-facts"><div><dt>安全边界</dt><dd>只启动你显式添加的服务器；命令限制为 node/npx/python/uvx 等，cwd 必须在工作区内</dd></div><div><dt>工具命名</dt><dd>模型看到的是 <code>mcp__服务器__工具</code>，只读权限下不会调用</dd></div></dl>
     <div className="sa-ops-form"><label>名称<input value={draft.name} maxLength={40} placeholder="例如：filesystem" onChange={event => setDraft({ ...draft, name: event.target.value })} /></label><label>命令<input value={draft.command} onChange={event => setDraft({ ...draft, command: event.target.value })} /></label><label className="sa-ops-wide">参数（空格分隔）<input value={draft.args} placeholder="-y @modelcontextprotocol/server-filesystem D:\shared" onChange={event => setDraft({ ...draft, args: event.target.value })} /></label><label className="sa-ops-wide">环境变量（KEY=VAL 空格分隔）<input value={draft.env} placeholder="TOKEN=..." onChange={event => setDraft({ ...draft, env: event.target.value })} /></label></div>
-    <div className="sa-ops-actions"><button type="button" className="sa-button" disabled={busy === 'test' || !draft.name.trim()} onClick={() => void attempt(notify, async () => { setBusy('test'); const result = await api.testWorkMcpServer(input()); const failed = (result.servers || []).find(server => !server.ok); const names = Array.isArray(result.toolNames) ? result.toolNames : []; if (result.ok) setDraft(previous => ({ ...previous, tools: names })); setTestResult(result.ok ? names.length ? `连接成功，发现 ${names.length} 个工具：${names.join('、')}` : '连接成功，但没有发现工具；保存后工具注册表不会显示该服务器的工具。' : failed?.error || result.error || '连接失败'); return result; }).finally(() => setBusy(''))}>{busy === 'test' ? '测试中…' : '测试连接'}</button><button type="button" className="sa-button sa-primary" disabled={busy === 'save' || !draft.name.trim()} onClick={() => void attempt(notify, async () => { setBusy('save'); await api.addWorkMcpServer({ ...input(), ...(draft.confirmChange ? { confirmChange: true } : {}) }); setDraft({ ...draft, name: '', tools: [], confirmChange: false }); notify('MCP 服务器已保存。'); await load(); }).finally(() => setBusy(''))}>保存服务器</button></div>
+    <div className="sa-ops-actions"><button type="button" className="sa-button" disabled={busy === 'test' || !draft.name.trim()} onClick={() => void attempt(notify, async () => { setBusy('test'); const config = input(); const signature = mcpSignatureOf(config); try { const result = await api.testWorkMcpServer(config); const failed = (result.servers || []).find(server => !server.ok); const names = Array.isArray(result.toolNames) ? result.toolNames : []; if (result.ok) { setTestOk(true); setTestedSignature(signature); setDraft(previous => ({ ...previous, tools: names })); } else { setTestOk(false); setTestedSignature(''); } setTestResultSignature(signature); setTestResult(result.ok ? names.length ? `连接成功，发现 ${names.length} 个工具：${names.join('、')}` : '连接成功，但没有发现工具；保存后工具注册表不会显示该服务器的工具。' : failed?.error || result.error || '连接失败'); return result; } catch (cause) { setTestOk(false); setTestedSignature(''); setTestResultSignature(signature); setTestResult((cause as Error).message || '连接失败'); throw cause; } finally { setBusy(''); } })}>{busy === 'test' ? '测试中…' : '测试连接'}</button><button type="button" className="sa-button sa-primary" disabled={busy === 'save' || !draft.name.trim() || (!editing && !testSatisfied)} onClick={() => void attempt(notify, async () => { setBusy('save'); await api.addWorkMcpServer({ ...input(), ...(draft.confirmChange ? { confirmChange: true } : {}) }); setDraft({ ...draft, name: '', tools: [], confirmChange: false }); setTestResult(''); setTestResultSignature(''); setTestedSignature(''); setTestOk(false); notify('MCP 服务器已保存。'); await load(); }).finally(() => setBusy(''))}>保存服务器</button></div>
+    {!editing && !testSatisfied && <p className="sa-inline-note">请先测试连接；修改命令、参数或环境变量后需要重新测试。</p>}
     {editing && <div className="sa-inline-note">
       <p>将更新已保存的服务器（来源：{sourceLabel(editing)}）。</p>
       <p>原命令：{editing.command} {editing.args.join(' ')}</p>
@@ -405,7 +416,7 @@ function McpPanel({ notify }: { notify: Notify }) {
       <p>工具白名单：{editing.tools.length ? editing.tools.join('、') : '无'}（保存时保留）</p>
       <label><input type="checkbox" checked={draft.confirmChange} onChange={event => setDraft({ ...draft, confirmChange: event.target.checked })} /> 我确认修改命令、参数、环境变量与工具白名单</label>
     </div>}
-    {testResult && <p className="sa-inline-note">{testResult}</p>}
+    {testResult && testResultSignature === currentSignature && <p className="sa-inline-note">{testResult}</p>}
     <AsyncRegion loading={loading} error={loadError} empty={!servers.length} loadingText="正在读取 MCP 服务器…" emptyText="还没有配置 MCP 客户端服务器。" onRetry={() => void load()}>
       <div className="sa-ops-list">{servers.map(server => <div className="sa-ops-row" key={server.id}><div><strong>{server.name}</strong><span>{server.command} {server.args.join(' ')} · 来源：{sourceLabel(server)} · {server.enabled ? '已启用' : '已停用'}{server.tools.length ? ` · 白名单：${server.tools.join('、')}` : ''}{server.envKeys.length ? ` · 环境变量：${server.envKeys.join('、')}` : ''}</span></div><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.removeWorkMcpServer(server.id); await load(); })}>删除</button></div>)}</div>
     </AsyncRegion>
