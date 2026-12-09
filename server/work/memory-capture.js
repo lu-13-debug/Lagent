@@ -74,6 +74,31 @@ function trapFrom(summary) {
 // 浏览器与 GitHub 执行器天然读取外部内容；模型 Agent 是否消费外部内容看活动里的 MCP 工具调用。
 const EXTERNAL_EXECUTORS = new Set(['browser', 'github']);
 
+// CLI 访问网络的启发式：只看工具活动里的 curl/wget/PowerShell 下载命令，且目标不能是回环地址。
+// 这只是提示字段，不覆盖 ssh、包管理器或自定义脚本；参数写成「curl 太慢」也不会误判。
+const NETWORK_COMMANDS = new Set(['curl', 'wget', 'invoke-webrequest', 'invoke-restmethod', 'iwr', 'irm']);
+const LOOPBACK_HOST = /^(?:localhost|127(?:\.\d{1,3}){3}|::1|\[::1\])$/i;
+
+function commandBody(value) {
+  const raw = String(value || '');
+  const separator = raw.indexOf(' · ');
+  return (separator >= 0 ? raw.slice(separator + 3) : raw).trim();
+}
+
+function networkAccessIn(value) {
+  for (const segment of commandBody(value).split(/&&|\|\||[;|\n]/)) {
+    const [first] = segment.trim().split(/\s+/);
+    if (!first) continue;
+    const command = first.replace(/^["']|["']$/g, '').split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, '');
+    if (!NETWORK_COMMANDS.has(command)) continue;
+    const urls = segment.match(/https?:\/\/[^\s'"<>]+/gi) || [];
+    if (urls.some(url => {
+      try { return !LOOPBACK_HOST.test(new URL(url).hostname); } catch { return false; }
+    })) return true;
+  }
+  return false;
+}
+
 // 只用于审批提示：external/mixed 会在候选上显示「来源含外部内容」，
 // 不改变置信度、正文或注入内容，也不自动驳回。
 function sourceTrustOf(store, input = {}) {
@@ -82,20 +107,23 @@ function sourceTrustOf(store, input = {}) {
   const ticketId = text(input.ticket?.id, 100);
   if (ticketId) {
     // 长任务可能有几百条活动；单独查一次 MCP 痕迹，避免较早的调用被后续事件挤出窗口。
+    // 超长活动被截断时会留下 containsMcp 标记，不再依赖预览里是否还看得到工具名。
     const mcpHit = store.db.prepare(`SELECT 1 AS hit FROM entities
       WHERE kind='run-event'
         AND json_extract(body,'$.type')='activity'
         AND json_extract(body,'$.ticketId')=?
-        AND json_extract(body,'$.payload.activity') LIKE '%mcp__%'
+        AND (json_extract(body,'$.payload.containsMcp')=1 OR json_extract(body,'$.payload.activity') LIKE '%mcp__%')
       LIMIT 1`).get(ticketId);
     if (mcpHit) external = true;
-    const rows = store.db.prepare(`SELECT json_extract(body,'$.payload.activity') AS activity
+    const rows = store.db.prepare(`SELECT json_extract(body,'$.payload.activity') AS activity,
+        json_extract(body,'$.payload.containsMcp') AS contains_mcp
       FROM entities
       WHERE kind='run-event'
         AND json_extract(body,'$.type')='activity'
         AND json_extract(body,'$.ticketId')=?
       ORDER BY json_extract(body,'$.seq') DESC LIMIT 500`).all(ticketId);
     for (const row of rows) {
+      if (row.contains_mcp) external = true;
       let activity;
       try { activity = JSON.parse(row.activity || '[]'); } catch { activity = null; }
       if (!Array.isArray(activity)) {
@@ -105,7 +133,9 @@ function sourceTrustOf(store, input = {}) {
       }
       for (const item of activity) {
         if (!item || item.kind !== 'tool') continue;
-        if (String(item.text || '').startsWith('mcp__')) external = true;
+        const toolText = String(item.text || '');
+        // 内置模型用 mcp__ 前缀，Codex 的 MCP 调用写作「MCP 工具 server.tool」。
+        if (toolText.startsWith('mcp__') || /^MCP 工具(?:\s|$)/.test(toolText) || networkAccessIn(toolText)) external = true;
         else local = true;
       }
     }

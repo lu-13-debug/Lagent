@@ -44,7 +44,7 @@ function text(value, max = 100) {
   return typeof value === 'string' && value ? value.slice(0, max) : null;
 }
 
-function clampPayload(payload, maxBytes) {
+function clampPayload(payload, maxBytes, extra = null) {
   let json;
   try { json = JSON.stringify(payload ?? null); }
   catch { return { payload: { truncated: true, reason: 'unserializable' }, truncated: true }; }
@@ -52,13 +52,20 @@ function clampPayload(payload, maxBytes) {
   const bytes = Buffer.byteLength(json);
   if (bytes <= maxBytes) return { payload: payload ?? null, truncated: false };
   // 截断后的预览要重新序列化，引号/反斜杠会膨胀；逐步收缩直到落进上限。
+  // extra 是调用方要求保留的标记（例如活动里出现过 MCP 工具），随预览一起留下。
   let cut = Math.min(json.length, maxBytes);
   for (let attempt = 0; attempt < 12 && cut > 0; attempt++) {
-    const candidate = { truncated: true, bytes, preview: json.slice(0, cut) };
+    const candidate = { truncated: true, bytes, preview: json.slice(0, cut), ...extra };
     if (Buffer.byteLength(JSON.stringify(candidate)) <= maxBytes) return { payload: candidate, truncated: true };
     cut = Math.floor(cut * 0.8);
   }
-  return { payload: { truncated: true, bytes }, truncated: true };
+  return { payload: { truncated: true, bytes, ...extra }, truncated: true };
+}
+
+// 活动里出现 MCP 工具调用时记一个标记：长活动被截断后仍能认出「消费过外部内容」。
+function activityConsumesMcp(payload) {
+  if (!payload || typeof payload !== 'object') return false;
+  try { return JSON.stringify(payload.activity ?? '').includes('mcp__'); } catch { return false; }
 }
 
 /**
@@ -146,7 +153,8 @@ export function createRunEventLog(store, { ownerId = 'local', lookupRun = null, 
   function prepare(event) {
     const body = toRunEvent(event, { ownerId, lookupRun: resolveChat });
     if (body.workType === 'run-chat') rememberRunChat(body.runId, body.payload?.chatId);
-    const clamped = clampPayload(body.payload, config.payloadBytes);
+    const containsMcp = body.type === 'activity' && activityConsumesMcp(body.payload);
+    const clamped = clampPayload(body.payload, config.payloadBytes, containsMcp ? { containsMcp: true } : null);
     return {
       ...body,
       payload: clamped.payload,

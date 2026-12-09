@@ -286,3 +286,54 @@ test('浏览器执行器读取网页时，候选笔记标记来源为 external',
   assert.ok(note);
   assert.equal(note.sourceTrust, 'external');
 });
+
+test('活动超过 32KB 被截断后，仍能识别 MCP 调用', async t => {
+  const { notes, events, capture, store } = fixture(t);
+  seeTwoEvents(events);
+  const filler = Array.from({ length: 300 }, (_, index) => ({ kind: 'tool', text: `读取文件 src/f${index}.js ${'x'.repeat(180)}` }));
+  seeActivity(events, [...filler, { kind: 'tool', text: 'mcp__docs__read_page' }]);
+  const [row] = store.db.prepare("SELECT body FROM entities WHERE kind='run-event' AND json_extract(body,'$.type')='activity'").all();
+  const stored = JSON.parse(row.body);
+  assert.equal(stored.truncated, true, '活动应被截断');
+  assert.equal(stored.payload.containsMcp, true, '截断预览之外也要留下 MCP 标记');
+  assert.equal(String(stored.payload.preview).includes('mcp__docs__read_page'), false, '预览本身已看不到 MCP 工具名');
+
+  capture.afterRun(runInput({ status: 'failed', files: [], summary: '外部文档说接口改用 v2，原因是旧地址已下线。' }));
+  await capture.flush();
+  const [note] = notes.list('p1');
+  assert.ok(note);
+  assert.equal(note.sourceTrust, 'external');
+});
+
+test('CLI 里的 curl/wget 访问外部地址时标记 external，回环与普通命令不算', async t => {
+  const cases = [
+    { text: 'Bash · curl https://api.example.com/v1/items', expect: 'external' },
+    { text: 'wget https://example.com/data.zip -O data.zip', expect: 'external' },
+    { text: 'curl http://127.0.0.1:3000/health', expect: 'internal' },
+    { text: 'curl http://localhost:8080/api', expect: 'internal' },
+    { text: 'echo curl https://example.com', expect: 'internal' },
+    { text: 'curl 太慢，改用 fetch', expect: 'internal' },
+  ];
+  for (const [index, item] of cases.entries()) {
+    const ticketId = `tk-net-${index}`;
+    const { notes, events, capture } = fixture(t);
+    v2Events(events, ticketId);
+    seeActivity(events, [{ kind: 'tool', text: item.text }], ticketId);
+    capture.afterRun(runInput({ ticket: { id: ticketId, title: '访问接口', runId: `run-${ticketId}` }, status: 'failed', files: [], summary: '命令失败，必须先确认网络出口。' }));
+    await capture.flush();
+    const [note] = notes.list('p1');
+    assert.ok(note, item.text);
+    assert.equal(note.sourceTrust, item.expect, item.text);
+  }
+});
+
+test('Codex 的「MCP 工具 server.tool」活动也算外部内容', async t => {
+  const { notes, events, capture } = fixture(t);
+  seeTwoEvents(events);
+  seeActivity(events, [{ kind: 'tool', text: 'MCP 工具 docs.read_page' }]);
+  capture.afterRun(runInput({ status: 'failed', files: [], summary: '外部文档说接口改用 v2，原因是旧地址已下线。' }));
+  await capture.flush();
+  const [note] = notes.list('p1');
+  assert.ok(note);
+  assert.equal(note.sourceTrust, 'external');
+});
