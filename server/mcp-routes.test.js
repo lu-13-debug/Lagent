@@ -48,3 +48,38 @@ test('保存 MCP 服务器时工具白名单落库，启停状态不丢', async 
   assert.deepEqual(rows[0].tools, ['add', 'subtract']);
   assert.equal(rows[0].enabled, false);
 });
+
+test('同名编辑插件来源的 MCP 服务器保留 pluginId 与来源标记', async t => {
+  const { app, store } = fixture(t);
+  store.config('mcp-servers-v1:local', [{
+    id: 'calc',
+    name: 'calc',
+    command: process.execPath,
+    args: ['old.cjs'],
+    enabled: false,
+    tools: ['add'],
+    pluginId: 'demo-plugin',
+    pluginName: '演示插件',
+  }]);
+
+  const response = await callRoute(app, '/api/work/mcp/servers', {
+    method: 'POST',
+    body: {
+      name: 'calc',
+      command: process.execPath,
+      args: ['new.cjs'],
+      tools: ['add', 'subtract'],
+      enabled: false,
+      confirmChange: true,
+    },
+  });
+  assert.equal(response.status, 201);
+  assert.equal(response.body.server.pluginId, 'demo-plugin');
+  assert.equal(response.body.server.source, 'plugin');
+  const [row] = store.config('mcp-servers-v1:local');
+  assert.equal(row.pluginId, 'demo-plugin');
+  assert.equal(row.pluginName, '演示插件');
+  assert.deepEqual(row.args, ['new.cjs']);
+  assert.deepEqual(row.tools, ['add', 'subtract']);
+  assert.equal(row.enabled, false);
+});

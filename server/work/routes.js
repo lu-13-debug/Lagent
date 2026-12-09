@@ -961,9 +961,10 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     const body=req.body||{};
     const [row]=normalizeMcpServers([{...body,id:body.name}],{workspace:workspace||undefined,env:process.env});
     if(!row)throw Object.assign(new Error('MCP 服务器配置无效：需要名称、允许的命令（node/npx/python/uvx 等）和参数'),{status:400});
-    const next={...(body.env&&typeof body.env==='object'?{env:row.env}:{}),id:row.id,name:row.name,command:row.command,args:row.args,enabled:row.enabled,tools:row.tools||[],...(row.cwd?{cwd:row.cwd}:{})};
     const rows=mcpRows();
-    const previous=rows.find(item=>item.id===next.id);
+    const previous=rows.find(item=>item.id===row.id);
+    // 同名保存保留插件来源标记，否则编辑一次就会变成手动配置，市场也不再认它。
+    const next={...(body.env&&typeof body.env==='object'?{env:row.env}:{}),id:row.id,name:row.name,command:row.command,args:row.args,enabled:row.enabled,tools:row.tools||[],...(row.cwd?{cwd:row.cwd}:{}),...(previous?.pluginId?{pluginId:previous.pluginId,pluginName:previous.pluginName||''}:{})};
     // 命令/参数/环境变了必须再确认一次，避免同名服务器被悄悄换成别的可执行文件。
     if(mcpChangeRequiresConfirmation(previous,next,body.confirmChange===true)){
       return res.status(409).json({error:'MCP 服务器的命令、参数或环境变量已变化，请确认后重新保存',code:'MCP_CONFIG_CHANGED',server:previous?publicMcp(previous):null});
