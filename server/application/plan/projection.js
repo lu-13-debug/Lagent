@@ -4,6 +4,12 @@ export const publicPlan = (plan, ticketOf = () => null) => ({
   goal: plan.goal,
   status: plan.status,
   autoRun: plan.autoRun === true,
+  ...(typeof plan.summary === 'string' && plan.summary ? { summary: plan.summary } : {}),
+  ...(typeof plan.replanOf === 'string' && plan.replanOf ? {
+    replanOf: plan.replanOf,
+    replanFromStep: Number.isSafeInteger(plan.replanFromStep) ? plan.replanFromStep : null,
+    replanCount: Number.isSafeInteger(plan.replanCount) ? plan.replanCount : 1
+  } : {}),
   currentStep: plan.currentStep,
   totalSteps: plan.steps.length,
   projectChatId: typeof plan.projectChatId === 'string' ? plan.projectChatId : null,

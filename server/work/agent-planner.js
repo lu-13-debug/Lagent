@@ -87,6 +87,19 @@ export function createAgentPlanner({ env = process.env, timeoutMs = 180000 } = {
       SYSTEM,
       '',
       `目标：${String(input?.goal || '').slice(0, 300)}`,
+      ...(Array.isArray(input?.context?.completed) && input.context.completed.length ? [
+        '已完成步骤（这些工作已经交付，不要重复规划，也不要重复写同样的文件）：',
+        ...input.context.completed.slice(0, 20).map(item => `- 第 ${Number(item.index) + 1} 步「${String(item.title || '').slice(0, 120)}」：${String(item.summary || '已完成').slice(0, 200)}`)
+      ] : []),
+      ...(Array.isArray(input?.context?.failure) && input.context.failure.length ? [
+        '失败步骤与原因（新计划要避开同样的做法）：',
+        ...input.context.failure.slice(0, 20).map(item => `- 第 ${Number(item.index) + 1} 步「${String(item.title || '').slice(0, 120)}」（${String(item.status || 'failed')}）：${String(item.reason || '未记录原因').slice(0, 200)}`)
+      ] : []),
+      ...(Array.isArray(input?.context?.remaining) && input.context.remaining.length ? [
+        '剩余约束（新计划只覆盖这些未完成部分；依赖只能引用新计划内更早步骤）：',
+        ...input.context.remaining.slice(0, 20).map(item => `- 第 ${Number(item.index) + 1} 步「${String(item.title || '').slice(0, 120)}」${Array.isArray(item.scope) && item.scope.length ? `（写 ${item.scope.join('、')}）` : ''}`)
+      ] : []),
+      ...(typeof input?.context?.reason === 'string' && input.context.reason.trim() ? [`用户对重新规划的说明：${input.context.reason.trim().slice(0, 500)}`] : []),
       `可用执行器：${agents.map(agent => `${agent.id}（${agent.name}${Array.isArray(agent.capabilities) && agent.capabilities.length ? `：${agent.capabilities.join('、')}` : ''}）`).join('；')}`,
       input?.project ? `项目：${input.project.name}（${input.project.path}${input.project.gitBranch ? `，分支 ${input.project.gitBranch}` : ''}）` : '',
       input?.project?.memory ? `项目记忆（之前的会话留下的结论，别重复踩坑）：\n${String(input.project.memory).slice(0, 1600)}` : '',

@@ -27,7 +27,7 @@ import { attachWorkEventSocket } from './event-socket.js';
 import {
   RunStartBody, RunApproveBody, ApprovalDecisionBody, IsolateBody,
   CheckpointRestoreBody, WorkflowSaveBody, WorkflowRunBody, EvalCreateBody,
-  AgentBundleBody, ToolRegistryBody, ThreadQuery, parseBody, parseQuery
+  AgentBundleBody, ToolRegistryBody, PlanReplanBody, ThreadQuery, parseBody, parseQuery
 } from './schemas.js';
 import { mergeRuns, planToRun, taggedRun } from './run-projection.js';
 import { registerMobilePushRoutes, registerMobileWorkRoutes } from '../mobile-gateway.js';
@@ -40,7 +40,7 @@ import { createCommandRegistry, readProjectCommands, skillPermissionError } from
 import { createAttachmentService } from './attachments.js';
 import { registerAttachmentRoutes } from './attachment-routes.js';
 import { createWorkTelemetry } from './telemetry.js';
-import { listMcpConfig, publicMcpServer, saveMcpConfig } from './mcp-config.js';
+import { listMcpConfig, mcpChangeRequiresConfirmation, publicMcpServer, saveMcpConfig } from './mcp-config.js';
 import { createImNotifier } from './im-notify.js';
 import { createLiveService, SENSITIVE_TITLE } from './live-session.js';
 import { withNodeProviders } from './providers.js';
@@ -961,10 +961,17 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     const body=req.body||{};
     const [row]=normalizeMcpServers([{...body,id:body.name}],{workspace:workspace||undefined,env:process.env});
     if(!row)throw Object.assign(new Error('MCP 服务器配置无效：需要名称、允许的命令（node/npx/python/uvx 等）和参数'),{status:400});
-    const next={...(body.env&&typeof body.env==='object'?{env:row.env}:{}),id:row.id,name:row.name,command:row.command,args:row.args,enabled:row.enabled,tools:row.tools||[],...(row.cwd?{cwd:row.cwd}:{})};
-    const rows=mcpRows().filter(item=>item.id!==next.id);
-    if(rows.length>=10)throw Object.assign(new Error('最多配置 10 个 MCP 服务器'),{status:429});
-    saveMcpConfig(store,ownerId,[...rows,next]);
+    const rows=mcpRows();
+    const previous=rows.find(item=>item.id===row.id);
+    // 同名保存保留插件来源标记，否则编辑一次就会变成手动配置，市场也不再认它。
+    const next={...(body.env&&typeof body.env==='object'?{env:row.env}:{}),id:row.id,name:row.name,command:row.command,args:row.args,enabled:row.enabled,tools:row.tools||[],...(row.cwd?{cwd:row.cwd}:{}),...(previous?.pluginId?{pluginId:previous.pluginId,pluginName:previous.pluginName||''}:{})};
+    // 命令/参数/环境变了必须再确认一次，避免同名服务器被悄悄换成别的可执行文件。
+    if(mcpChangeRequiresConfirmation(previous,next,body.confirmChange===true)){
+      return res.status(409).json({error:'MCP 服务器的命令、参数或环境变量已变化，请确认后重新保存',code:'MCP_CONFIG_CHANGED',server:previous?publicMcp(previous):null});
+    }
+    const rest=rows.filter(item=>item.id!==next.id);
+    if(rest.length>=10)throw Object.assign(new Error('最多配置 10 个 MCP 服务器'),{status:429});
+    saveMcpConfig(store,ownerId,[...rest,next]);
     res.status(201).json({server:publicMcp(next)});
   });
   app.delete('/api/work/mcp/servers/:id',(req,res)=>{
@@ -986,7 +993,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     }
     if(!configs.length)return res.json({ok:true,servers:[],tools:0,schemas:[],message:'尚未配置 MCP 服务器'});
     const bridge=createMcpBridge({servers:configs});
-    try{const result=await bridge.connect();res.json({ok:result.health.every(row=>row.ok),servers:result.health,tools:result.tools,schemas:bridge.schemas().map(row=>row.function.name)});}
+    try{const result=await bridge.connect();res.json({ok:result.health.every(row=>row.ok),servers:result.health,tools:result.tools,schemas:bridge.schemas().map(row=>row.function.name),toolNames:bridge.toolNames()});}
     finally{await bridge.close().catch(()=>{});}
   });
   // 工具注册表：执行器、MCP 工具、技能与内置工具的统一清单；启停只写注册表，不改执行器。
@@ -1070,6 +1077,13 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   app.get('/api/work/plans/:id/sheet',(req,res)=>res.json(engine.planSheet(req.params.id)));
   app.post('/api/work/plans/:id/cancel',(req,res)=>res.json({plan:engine.cancelPlan(req.params.id)}));
   app.get('/api/work/plans/:id/compensations',(req,res)=>res.json({compensations:engine.planCompensations(req.params.id)}));
+  app.post('/api/work/plans/:id/replan',async(req,res)=>{
+    if(!engine.replanEnabled)return res.status(404).json({error:'计划重规划未启用（LAGENT_PLAN_REPLAN=1）',code:'PLAN_REPLAN_DISABLED'});
+    try{
+      const body=parseBody(PlanReplanBody,req.body,'重规划参数');
+      res.status(201).json(await engine.replanPlan(req.params.id,body));
+    }catch(error){apiError(res,error,'重新规划失败');}
+  });
   app.post('/api/work/plans/:id/rollback',async(req,res)=>res.json(await engine.rollbackPlan(req.params.id)));
   app.post('/api/work/command',(req,res)=>{
     // 幂等校验与普通指令保持同步：直调路由的旧调用方仍能从抛错里拿到 409/400。

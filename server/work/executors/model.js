@@ -82,6 +82,11 @@ const REFUSAL = /无法(执行|完成|删除|修改|写入|创建)|未执行|没
 const PARTIAL = /只完成(?:了)?部分|部分工作|还不能|没(?:有)?机会|尚未完成|没能完成|只做了/;
 
 const text = (value, limit) => (typeof value === 'string' ? value.trim().slice(0, limit) : '');
+// 停滞阈值按环境变量读取；非法或非正数回退默认值，设为 999 等于关闭。
+const positiveIntEnv = (name, fallback) => {
+  const value = Number(process.env[name]);
+  return Number.isInteger(value) && value > 0 ? value : fallback;
+};
 
 export function normalizeModelInput(input, { maxPromptBytes = 16 * 1024 } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw statusError('executorInput 必须为结构化对象');
@@ -1317,6 +1322,13 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
     let stateVersion = 0;
     let blockedDuplicates = 0;
     let toolCallCount = 0;
+    // 不同调用返回同一结果、或连续工具失败，说明这一轮没有进展；到阈值就停，不烧完步数。
+    const stallLimit = positiveIntEnv('LAGENT_AGENT_STALL_LIMIT', 3);
+    const errorStreakLimit = positiveIntEnv('LAGENT_AGENT_ERROR_STREAK', 3);
+    let sameObservationStreak = 0;
+    let lastObservation = '';
+    let errorStreak = 0;
+    let lastToolError = '';
     const maxToolCalls = Math.max(Number(input.maxSteps) || MAX_STEPS, 1) * 2;
     const keyOf = (name, args) => `${name}\u0000${stateVersion}\u0000${stableArgs(args ?? {})}`;
     const guardCall = (name, args) => {
@@ -1327,10 +1339,44 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
       blockedDuplicates += 1;
       const message = `相同工具与参数已经调用过（${name}），本次没有执行。请换参数、换工具，或直接给出 final。`;
       pushActivity(task, { kind: 'error', text: `已拦截重复调用：${name}`, detail: message });
+      noteToolFailure(message);
       if (blockedDuplicates >= MAX_DUPLICATE_TOOL_CALLS) throw statusError('同一工具与参数重复调用过多，已停止任务', 409);
       return message;
     };
     const noteStateChange = name => { if (STATE_CHANGING_TOOLS.has(name)) stateVersion += 1; };
+    const stopped = (message, code) => Object.assign(statusError(message, 409), { code });
+    // 任意工具失败（含重复调用拦截）都计入连续错误；成功一次就清零。
+    const noteToolFailure = message => {
+      errorStreak += 1;
+      lastToolError = String(message || '工具执行失败').slice(0, 300);
+      if (errorStreak < errorStreakLimit) return;
+      pushActivity(task, {
+        kind: 'error',
+        code: 'AGENT_ERROR_STREAK',
+        text: `连续 ${errorStreak} 次工具失败，已停止`,
+        detail: `最后一次错误：${lastToolError}`,
+      });
+      throw stopped(`连续 ${errorStreak} 次工具失败，已停止；最后一次错误：${lastToolError}`, 'AGENT_ERROR_STREAK');
+    };
+    const noteToolSuccess = (name, brief) => {
+      errorStreak = 0;
+      lastToolError = '';
+      if (STATE_CHANGING_TOOLS.has(name)) {
+        sameObservationStreak = 0;
+        lastObservation = '';
+        return;
+      }
+      sameObservationStreak = brief === lastObservation ? sameObservationStreak + 1 : 1;
+      lastObservation = brief;
+      if (sameObservationStreak < stallLimit) return;
+      pushActivity(task, {
+        kind: 'error',
+        code: 'AGENT_STALLED',
+        text: `连续 ${sameObservationStreak} 次没有新信息，已停止；建议换工具或补充范围`,
+        detail: `最后一次工具结果：${brief.slice(0, 200)}`,
+      });
+      throw stopped(`连续 ${sameObservationStreak} 次没有新信息，已停止；建议换工具或补充范围`, 'AGENT_STALLED');
+    };
     for (let step = 0; step < input.maxSteps; step += 1) {
       if (task.cancelled) throw statusError('Lagent 已停止', 499);
       const remaining = deadline - Date.now();
@@ -1392,10 +1438,14 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
             const brief = toolResultContent(task, call.name, output);
             messages.push(chat ? { role: 'tool', tool_call_id: call.id, content: brief } : { role: 'user', content: `工具结果（${call.name}）：\n${brief}` });
             pushActivity(task, { kind: 'observation', text: `${TOOL_LABELS[call.name] || call.name} 完成`, detail: describeOutput(call.name, output) });
+            noteToolSuccess(call.name, brief);
           } catch (error) {
+            // 停滞/连续错误是整段任务的终止信号，不能被当成单个工具失败再吞掉。
+            if (error?.code === 'AGENT_STALLED' || error?.code === 'AGENT_ERROR_STREAK') throw error;
             const message = error?.message || '工具执行失败';
             messages.push(chat ? { role: 'tool', tool_call_id: call.id, content: toolErrorContent(call.name, error) } : { role: 'user', content: `工具错误（${call.name}）：\n${toolErrorContent(call.name, error)}` });
             pushActivity(task, { kind: 'error', text: `${TOOL_LABELS[call.name] || call.name} 失败：${message}` });
+            noteToolFailure(message);
           }
         }
         continue;
@@ -1439,12 +1489,16 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
         if (parsed.tool === 'move_path') files = [...new Set([...files, `${output.from} → ${output.to}`])];
         if (parsed.tool === 'delete_path' && output.removed) files = [...new Set([...files, `${output.path}（已删除）`])];
         noteStateChange(parsed.tool);
-        messages.push({ role: 'user', content: `工具结果（${parsed.tool}）：\n${toolResultContent(task, parsed.tool, output)}` });
+        const brief = toolResultContent(task, parsed.tool, output);
+        messages.push({ role: 'user', content: `工具结果（${parsed.tool}）：\n${brief}` });
         pushActivity(task, { kind: 'observation', text: `${TOOL_LABELS[parsed.tool] || parsed.tool} 完成`, detail: describeOutput(parsed.tool, output) });
+        noteToolSuccess(parsed.tool, brief);
       } catch (error) {
+        if (error?.code === 'AGENT_STALLED' || error?.code === 'AGENT_ERROR_STREAK') throw error;
         const message = error?.message || '工具执行失败';
         messages.push({ role: 'user', content: `工具错误（${parsed.tool}）：\n${toolErrorContent(parsed.tool, error)}` });
         pushActivity(task, { kind: 'error', text: `${parsed.tool} 失败：${message}` });
+        noteToolFailure(message);
       }
     }
     // 步数用完了：不要立刻判失败，先让它基于已经看到的东西直接给结论（不再调工具）。

@@ -49,6 +49,7 @@ import { attachPlanChanges, capturePlanCheckpoint } from './plan-checkpoints.js'
 import { analyzeTask } from './task-analyzer.js';
 import { buildLibraryContext, forAgent } from './agent-context.js';
 import { recordTicketUsage, summarizeUsage, checkTokenBudget, ticketTokensUsed } from './usage.js';
+import { createPlanLifecycle } from './plan-replan.js';
 import * as teamwork from './teamwork.js';
 
 const now = () => new Date().toISOString();
@@ -1705,24 +1706,11 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     if (compensationRows?.length) rememberCompensations(store, planId, compensationRows);
     for (const id of autoReady) launchStep(id);
   }
-  function revivePlan(planId, stepIndex) {
-    const plan = db.get('plan', planId);
-    if (!plan || plan.status !== 'failed') return;
-    db.transaction(transaction => {
-      const stored = transaction.get('plan', planId);
-      if (!stored || stored.status !== 'failed') return;
-      for (const step of stored.steps) {
-        const ticket = transaction.get('ticket', step.ticketId);
-        if (ticket?.status === 'blocked') {
-          const waiting = { ...ticket, status: 'waiting', attention: undefined, summary: '等待依赖步骤完成', updatedAt: now() };
-          transaction.put('ticket', waiting);
-          transaction.event('ticket', waiting);
-        }
-      }
-      transaction.put('plan', { ...stored, status: 'active', currentStep: Number.isSafeInteger(stepIndex) ? stepIndex : stored.currentStep, updatedAt: now() });
-      audit(planId, 'plan/retry', 'plan', 'active');
-    });
-  }
+  // 计划的失败续跑与重规划共用同一批依赖，集中在新模块里，避免 engine.js 继续变长。
+  const { replanPlan, replanEnabled, revivePlan } = createPlanLifecycle({
+    db, env, now, audit, startPlan, readPlan,
+    suggestPlan: input => api.suggestPlan(input),
+  });
   function readPlan(id) {
     const plan = db.get('plan', id);
     if (!plan) throw workError('计划不存在', 404);
@@ -2661,7 +2649,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       const tickets=db.list('ticket').map(publicTicket);
       const running=db.list('assignment').filter(row=>row.status==='working').length;
       return {
-        capabilities:{work:true},
+        capabilities:{work:true,planReplan:env.LAGENT_PLAN_REPLAN==='1'},
         // 服务级总开关：为 false 时，策略里勾选外部执行器也不会生效，界面据此给出提示。
         externalExecutors:externalExecutorsEnabled(env),
         // 并发占用：工单显示「排队中」时，界面要能说清楚是在等空位，而不是卡住了。
@@ -3543,7 +3531,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       let windows=[];
       if(windowBridge){try{windows=await windowBridge.listWindows();}catch{/* 忽略窗口桥错误，继续用其余执行器规划。 */}}
       const analysis=analyzeTask({goal,executors:allowedExecutors,...(projectRow?{project:{name:projectRow.name,path:projectRow.path,gitBranch:projectRow.gitBranch}}:{}),hasWindow:windows.length>0});
-      const result=await options.planner({goal,executors:allowedExecutors,agents:agentDescriptors,windows,analysis,...(projectRow?{project:{name:projectRow.name,path:projectRow.path,gitBranch:projectRow.gitBranch,memory:memory.digest(projectRow.id,{limit:5}),chats:projectChats.map(chat=>({executorId:chat.executorId,title:chat.title,window:chat.window?.process||null}))}}:{})});
+      const result=await options.planner({goal,executors:allowedExecutors,agents:agentDescriptors,windows,analysis,...(input?.context&&typeof input.context==='object'&&!Array.isArray(input.context)?{context:input.context}:{}),...(projectRow?{project:{name:projectRow.name,path:projectRow.path,gitBranch:projectRow.gitBranch,memory:memory.digest(projectRow.id,{limit:5}),chats:projectChats.map(chat=>({executorId:chat.executorId,title:chat.title,window:chat.window?.process||null}))}}:{})});
       const steps=Array.isArray(result?.steps)?result.steps:[];
       if(steps.length<2||steps.length>5)throw workError('规划模型必须返回 2–5 个步骤',502);
       const allowedSet=new Set(allowedExecutors);
@@ -3611,6 +3599,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       }
     },
     plan(input){return startPlan(input);},
+    replanPlan,replanEnabled,
     /**
      * 把用户「说得不够细」的话改写成三份任务书，交给用户挑一份再分发。
      * 只在协作/编排入口调用；普通单 Agent 对话不该多一步确认。

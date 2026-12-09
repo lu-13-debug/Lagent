@@ -78,6 +78,11 @@ export const ToolRegistryBody = z.object({
   risk: z.enum(['low', 'medium', 'high']).optional()
 });
 
+export const PlanReplanBody = z.object({
+  fromStep: z.number().int().min(0).max(20).optional(),
+  reason: z.string().trim().max(500).optional()
+});
+
 export const ThreadQuery = z.object({
   after_seq: z.coerce.number().int().min(0).optional(),
   limit: z.coerce.number().int().min(1).max(2000).optional()

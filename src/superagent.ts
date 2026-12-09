@@ -276,6 +276,10 @@ export interface WorkAttentionSnapshot { states: WorkAttentionRecord[]; unread: 
 export interface WorkPlanStep { index: number; ticketId: string; executorId: string; title: string; status?: string; dependsOn?: number[]; scope?: string[]; projectChatId?: string | null; preview?: WorkPreview | null; verify?: WorkVerifySpec | null; acceptance?: WorkAcceptance | null; contract?: WorkTaskContract | null }
 export interface WorkPlan {
   id: string; goal: string; status: 'active' | 'completed' | 'failed' | 'cancelled'; autoRun?: boolean;
+  /** 旧计划被重新规划时的说明，例如「已重规划为 <新计划 id>」。 */
+  summary?: string;
+  /** 后继计划指向它替换掉的旧计划。 */
+  replanOf?: string; replanFromStep?: number | null; replanCount?: number;
   currentStep: number; totalSteps: number; steps: WorkPlanStep[]; createdAt: string; updatedAt: string;
   projectChatId?: string | null; projectId?: string | null;
 }
@@ -330,6 +334,7 @@ export interface WorkMemoryNote {
   provenanceRunId: string; provenanceThreadId: string | null;
   provenanceEventFrom: number; provenanceEventTo: number;
   artifactIds: string[]; confidence: number;
+  sourceTrust?: 'internal' | 'external' | 'mixed' | string;
   status: 'candidate' | 'confirmed' | 'needs_review' | 'retired' | 'rejected' | 'superseded' | string;
   validFrom: string | null; validTo: string | null;
   lastVerifiedAt: string | null; lastApprovedAt: string | null; staleChecks: number;
@@ -575,7 +580,7 @@ export interface WorkConversationSummary {
 }
 export interface WorkConversation extends WorkConversationSummary { turns: WorkConversationTurn[] }
 export interface WorkBootstrap {
-  capabilities: { work: boolean };
+  capabilities: { work: boolean; /** 服务端开启 LAGENT_PLAN_REPLAN=1 时才显示重新规划入口。 */ planReplan?: boolean };
   /** 服务级外部执行器总开关（LAGENT_ALLOW_EXTERNAL_EXECUTORS）；false 时策略里的 CLI 勾选不生效。 */
   externalExecutors?: boolean;
   /** 执行器并发占用：工单显示「排队中」时用来解释是在等空位。 */
@@ -744,7 +749,7 @@ export interface ProviderPool {
   strategy: 'priority' | 'round-robin' | 'least-failed' | 'cheapest'; maxAttempts: number; cooldownMs: number;
   version: number; members: ProviderPoolMember[]; createdAt: string; updatedAt: string;
 }
-export interface WorkMcpServer { id: string; name: string; command: string; args: string[]; enabled: boolean; tools: string[]; envKeys: string[]; cwd: string }
+export interface WorkMcpServer { id: string; name: string; command: string; args: string[]; enabled: boolean; tools: string[]; envKeys: string[]; cwd: string; source?: 'manual' | 'plugin'; pluginId?: string; pluginName?: string; configHash?: string }
 export interface WorkImChannel { id: string; name: string; kind: 'slack' | 'teams' | 'feishu' | 'wecom' | 'dingtalk' | 'generic'; enabled: boolean; events: string[]; webhookHost: string; createdAt: string }
 export interface WorkImConfig { kinds: WorkImChannel['kind'][]; baseUrl: string; channels: WorkImChannel[] }
 export interface WorkLiveSession { id: string; handle: number; process: string; title: string; ticketId: string; status: 'live' | 'paused' | 'takeover' | 'error'; pausedReason: string; lastError: string; intervalMs: number; frames: number; seq: number; startedAt: string; lastFrameAt: string | null; width: number; height: number }

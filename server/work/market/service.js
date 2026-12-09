@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { APP_VERSION } from '../../version.js';
 import { workError } from '../domain.js';
-import { listMcpConfig, saveMcpConfig } from '../mcp-config.js';
+import { listMcpConfig, mcpConfigHash, saveMcpConfig } from '../mcp-config.js';
 import { installSkillFiles, removeSkillFiles } from '../skills/installer.js';
 import { safePluginName, safeVersion, versionAtLeast } from './manifest.js';
 import { filesUnder, inspectPackage, sha256, writePackageFiles } from './package.js';
@@ -265,6 +265,7 @@ export function createMarketService({
     const staging = path.join(roots.plugins, `.${pluginName}.staging-${randomUUID()}`);
     const created = [];
     const mcpBefore = store?.config ? listMcpConfig(store, ownerId) : [];
+    const previousPluginMcp = mcpBefore.filter(row => row.pluginId === existing?.id);
     const commandsBefore = db.list(COMMAND_KIND).filter(row => row.pluginId === pluginId);
     let rootInstalled = false;
     let rootBackup = '';
@@ -340,6 +341,10 @@ export function createMarketService({
         };
         nextMcp.push(row);
         mcpRecords.push({ id, name: id, enabled: false });
+        const previous = previousPluginMcp.find(item => item.id === id);
+        if (previous && mcpConfigHash(previous) !== mcpConfigHash(row)) {
+          warnings.push(`MCP「${id}」命令、参数或工具白名单已变化：${previous.command} ${(previous.args || []).join(' ')} → ${server.command} ${(server.args || []).join(' ')}`);
+        }
       }
       if (store?.config) saveMcpConfig(store, ownerId, nextMcp);
 
