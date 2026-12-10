@@ -40,7 +40,7 @@ function mergeTurns(existing: MobileTurn[], incoming: MobileTurn[]): MobileTurn[
 
 type StoredModel = { profileId?: string; effort?: string; efforts?: MobileEfforts };
 
-export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false, initialConversationId, presetAgentId, onPresetConsumed, focusNeeds, onFocusNeedsConsumed, onConversationChange, onOpenTicket, onAttentionAct, onToast, onUnauthorized, onReload }: {
+export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false, initialConversationId, presetAgentId, onPresetConsumed, focusNeeds, onFocusNeedsConsumed, onConversationChange, chatRequest, onProjectChange, onOpenDrawer, onOpenTicket, onAttentionAct, onToast, onUnauthorized, onReload }: {
   token: string;
   bootstrap: MobileBootstrap | null;
   event: MobileEvent | null;
@@ -52,6 +52,9 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
   focusNeeds?: boolean;
   onFocusNeedsConsumed?: () => void;
   onConversationChange?: (id: string) => void;
+  chatRequest?: { id: number; projectId?: string } | null;
+  onProjectChange?: (id: string) => void;
+  onOpenDrawer: () => void;
   onOpenTicket: (id: string) => void;
   onAttentionAct: (ticketId: string, action: string) => Promise<void>;
   onToast: (message: string) => void;
@@ -223,6 +226,22 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
     window.requestAnimationFrame(() => inputRef.current?.focus());
     onPresetConsumed?.();
   }, [presetAgentId, onPresetConsumed]);
+
+  // 抽屉「新对话 / 切换工作区」：清空当前会话，必要时切换新会话的工作文件夹。
+  const lastChatRequest = useRef(0);
+  useEffect(() => {
+    if (!chatRequest || chatRequest.id === lastChatRequest.current) return;
+    lastChatRequest.current = chatRequest.id;
+    setActiveId(''); setConversation(null); setTicketStates({}); setLiveSteps({});
+    setDraft(''); setError('');
+    lastLoaded.current = '';
+    if (chatRequest.projectId !== undefined) {
+      setProjectId(chatRequest.projectId);
+      writeJson(PROJECT_KEY, chatRequest.projectId);
+    }
+  }, [chatRequest]);
+
+  useEffect(() => { onProjectChange?.(projectId); }, [projectId, onProjectChange]);
 
   useEffect(() => {
     if (!activeId) { setConversation(null); setTicketStates({}); setLiveSteps({}); loadedTickets.current.clear(); return; }
@@ -473,7 +492,7 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
       <button type="button" className="mob-icon" aria-label="会话操作" onClick={() => setDrawer(true)}><MoreHorizontal size={18} /></button>
     </header> : <header className="mob-chat-head">
       <button type="button" className="mob-icon" aria-label="返回工作台" onClick={newConversation}><ArrowLeft size={18} /></button>
-      <button type="button" className="mob-icon" aria-label="会话列表" onClick={() => setDrawer(true)}><History size={18} /></button>
+      <button type="button" className="mob-icon" aria-label="会话列表" onClick={onOpenDrawer}><History size={18} /></button>
       <button type="button" className="mob-chat-title" aria-label="选择模型" onClick={() => setSheet('model')}>
         <strong>{conversation ? conversationTitle(conversation) : '新对话'}</strong>
         <span className="mob-chip">{modelLabel}{settings?.effort && settings.effort !== 'default' ? ` · ${effortLabel(settings.effort)}` : ''}</span>
@@ -485,7 +504,7 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
     <main className="mob-chat-body">
       {landing ? <HomeLanding
         bootstrap={bootstrap} onOpenTicket={onOpenTicket} onAct={onAttentionAct}
-        onOpenConversation={id => { setActiveId(id); setMenuId(''); }} onOpenHistory={() => setDrawer(true)} onTemplate={applyTemplate}
+        onOpenConversation={id => { setActiveId(id); setMenuId(''); }} onOpenHistory={onOpenDrawer} onTemplate={applyTemplate}
         focusNeeds={focusNeeds} onFocusNeedsConsumed={onFocusNeedsConsumed}
       /> : <>
       {conversation?.hasMore && <button type="button" className="mob-load-more" disabled={loadingMore} onClick={() => void loadConversation(activeId, { append: true })}>{loadingMore ? '正在加载…' : '加载更早'}</button>}
@@ -543,7 +562,7 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
       {mode === 'multi' && collaborators.length === 0 && <p className="mob-hint">多 Agent 模式至少选择一个协作 Agent。</p>}
     </div>
 
-    {drawer && <div className="mob-drawer-layer" role="dialog" aria-modal="true" aria-label="会话列表">
+    {legacy && drawer && <div className="mob-drawer-layer" role="dialog" aria-modal="true" aria-label="会话列表">
       <button type="button" className="mob-drawer-backdrop" aria-label="关闭会话列表" onClick={() => { setDrawer(false); setMenuId(''); }} />
       <aside className="mob-drawer">
         <header className="mob-sheet-head"><div><strong>会话</strong><span>最近的对话</span></div><button type="button" className="mob-icon" aria-label="关闭" onClick={() => { setDrawer(false); setMenuId(''); }}><X size={18} /></button></header>

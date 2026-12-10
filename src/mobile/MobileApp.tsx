@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Bot, Check, ChevronRight, Inbox, LayoutGrid, ListChecks, LogOut, MessageSquare, Moon, RefreshCw, Settings2, ShieldCheck, Sun, Unplug, UserRound, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Bell, Bot, Check, ChevronRight, Inbox, LayoutGrid, ListChecks, LogOut, Menu, MessageSquare, Moon, Palette, RefreshCw, Settings2, ShieldCheck, Smartphone, Sparkles, Sun, Unplug, UserRound, X } from 'lucide-react';
 import { mobileApi, mobileRequest, MobileApiError } from './mobile-api';
 import { checkMobileUpdate, checkShellUpdate, isAndroidShell, shellVersion } from './mobile-update';
 import { MobileChat } from './MobileChat';
 import { MobileAgents } from './MobileAgents';
 import { MobileCapabilities } from './MobileCapabilities';
+import { MobileNavDrawer } from './MobileNavDrawer';
 import { MobilePushSettings } from './MobilePushSettings';
 import { TicketDetail, MobileRuns } from './MobileTickets';
+import { groupConversationsByWorkspace } from './mobile-chat-model';
 import { statusNames, time } from './display';
 import type { MobileBootstrap, MobileDevice, MobileDetail, MobileEvent, MobileNotification, MobileTicket } from './types';
 
@@ -45,6 +47,14 @@ function initialTab(legacy: boolean, params: URLSearchParams): ShellTab {
 
 function isMobileTab(tab: ShellTab): tab is MobileTab {
   return tab === 'home' || tab === 'runs' || tab === 'agents' || tab === 'me';
+}
+
+type MePage = '' | 'account' | 'appearance' | 'notifications' | 'capabilities' | 'update' | 'signout';
+const ME_PAGES = new Set<MePage>(['account', 'appearance', 'notifications', 'capabilities', 'update', 'signout']);
+
+function readMePage(params: URLSearchParams): MePage {
+  const page = (params.get('page') || '') as MePage;
+  return ME_PAGES.has(page) ? page : '';
 }
 
 type ThemeMode = 'light' | 'dark' | 'system';
@@ -271,6 +281,13 @@ function MobileHome({ device, onSignOut, onExpired }: { device: MobileDevice; on
   const [lastEvent, setLastEvent] = useState<MobileEvent | null>(null);
   const [acting, setActing] = useState('');
   const [presetAgent, setPresetAgent] = useState('');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [mePage, setMePage] = useState<MePage>(() => !legacy && initialTab(legacy, params) === 'me' ? readMePage(params) : '');
+  const [historyOpen, setHistoryOpen] = useState(() => !legacy && initialTab(legacy, params) === 'home' && params.get('history') === '1');
+  const [chatProjectId, setChatProjectId] = useState('');
+  const [chatRequest, setChatRequest] = useState<{ id: number; projectId?: string } | null>(null);
+  const drawerOpenRef = useRef(false);
+  const pendingNav = useRef<(() => void) | null>(null);
   const { theme, mode, setMode, toggle } = useTheme();
   const reloadTimer = useRef<number | null>(null);
   const listScroll = useRef(0);
@@ -305,14 +322,19 @@ function MobileHome({ device, onSignOut, onExpired }: { device: MobileDevice; on
       if (tab === 'chat') url.searchParams.delete('tab'); else url.searchParams.set('tab', tab);
       url.searchParams.delete('focus');
       url.searchParams.delete('conversation');
+      url.searchParams.delete('page');
+      url.searchParams.delete('history');
     } else {
       if (tab === 'home') url.searchParams.delete('tab'); else url.searchParams.set('tab', tab);
       if (tab === 'home' && focusNeeds) url.searchParams.set('focus', 'needs'); else url.searchParams.delete('focus');
-      if (tab === 'home' && conversationId) url.searchParams.set('conversation', conversationId); else url.searchParams.delete('conversation');
+      if (tab === 'home' && conversationId && !historyOpen) url.searchParams.set('conversation', conversationId); else url.searchParams.delete('conversation');
+      if (tab === 'me' && mePage) url.searchParams.set('page', mePage); else url.searchParams.delete('page');
+      if (tab === 'home' && historyOpen) url.searchParams.set('history', '1'); else url.searchParams.delete('history');
     }
     if (detailId) url.searchParams.set('ticket', detailId); else url.searchParams.delete('ticket');
-    window.history.replaceState(null, '', url);
-  }, [tab, detailId, conversationId, focusNeeds, legacy]);
+    // 保留 history.state：抽屉、「我的」子页和历史页用它标记返回栈。
+    window.history.replaceState(window.history.state, '', url);
+  }, [tab, detailId, conversationId, focusNeeds, legacy, mePage, historyOpen]);
 
   useEffect(() => {
     let alive = true;
@@ -408,6 +430,9 @@ function MobileHome({ device, onSignOut, onExpired }: { device: MobileDevice; on
   const attention = bootstrap?.attention || [];
   const agents = bootstrap?.agents || [];
   const allowed = bootstrap?.policy?.allowedExecutors || [];
+  const conversations = bootstrap?.conversations || [];
+  const activeConversationProject = conversations.find(item => item.id === conversationId)?.projectId || '';
+  const activeProjectId = conversationId ? activeConversationProject : chatProjectId;
   const detailTicket = detail?.ticket || tickets.find(ticket => ticket.id === detailId);
   const openTicket = (id: string) => {
     listScroll.current = window.scrollY;
@@ -428,12 +453,77 @@ function MobileHome({ device, onSignOut, onExpired }: { device: MobileDevice; on
   const openTab = (next: MobileTab) => {
     setTab(next);
     setDetailId('');
+    setHistoryOpen(false);
     if (next !== 'home') setFocusNeeds(false);
+    if (next !== 'me') setMePage('');
   };
+
+  // 抽屉和「我的」子页各占一层历史；Android 返回键走 WebView 的 goBack → popstate。
+  const openDrawer = () => {
+    if (drawerOpenRef.current) return;
+    drawerOpenRef.current = true;
+    setDrawerOpen(true);
+    window.history.pushState({ ...(window.history.state || {}), mobDrawer: true }, '');
+  };
+  const closeDrawer = (after?: () => void) => {
+    if (!drawerOpenRef.current) { after?.(); return; }
+    drawerOpenRef.current = false;
+    setDrawerOpen(false);
+    if (window.history.state?.mobDrawer) {
+      pendingNav.current = after || null;
+      window.history.back();
+    } else after?.();
+  };
+  useEffect(() => {
+    const onPop = () => {
+      if (drawerOpenRef.current) { drawerOpenRef.current = false; setDrawerOpen(false); }
+      const pending = pendingNav.current;
+      pendingNav.current = null;
+      if (pending) { pending(); return; }
+      const search = new URLSearchParams(window.location.search);
+      setMePage(search.get('tab') === 'me' ? readMePage(search) : '');
+      setHistoryOpen(!legacy && search.get('tab') !== 'me' && search.get('history') === '1');
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [legacy]);
+  const openMePage = (page: MePage) => {
+    if (!page) return;
+    setMePage(page);
+    const url = new URL(window.location.href);
+    url.searchParams.set('tab', 'me');
+    url.searchParams.set('page', page);
+    window.history.pushState({ ...(window.history.state || {}), mobMePage: page }, '', url);
+  };
+  const closeMePage = () => {
+    setMePage('');
+    if (window.history.state?.mobMePage) window.history.back();
+  };
+  const openHistory = () => {
+    setHistoryOpen(true);
+    const url = new URL(window.location.href);
+    url.searchParams.set('history', '1');
+    window.history.pushState({ ...(window.history.state || {}), mobHistory: true }, '', url);
+  };
+  const closeHistory = (after?: () => void) => {
+    setHistoryOpen(false);
+    if (window.history.state?.mobHistory) { pendingNav.current = after || null; window.history.back(); }
+    else after?.();
+  };
+  // 1.x 旧界面保留 chat/tickets/settings；2.0 用四 tab。
+  const enterChat = () => {
+    if (legacy) { setTab('chat'); setDetailId(''); return; }
+    openTab('home');
+  };
+  const drawerNavigate = (target: 'runs' | 'agents' | 'settings' | 'me') => closeDrawer(() => {
+    if (legacy) { setTab(target === 'runs' ? 'tickets' : 'settings'); setDetailId(''); return; }
+    openTab(target === 'settings' ? 'me' : target);
+  });
 
   const chat = <MobileChat
     token={device.deviceToken} bootstrap={bootstrap} event={lastEvent} refreshKey={refreshKey} legacy={legacy}
     initialConversationId={conversationId} presetAgentId={presetAgent} onPresetConsumed={() => setPresetAgent('')}
+    chatRequest={chatRequest} onProjectChange={setChatProjectId} onOpenDrawer={openDrawer}
     focusNeeds={focusNeeds} onFocusNeedsConsumed={() => setFocusNeeds(false)}
     onConversationChange={setConversationId}
     onOpenTicket={openTicket} onAttentionAct={(ticketId, action) => act(ticketId, action)} onToast={setNotice} onUnauthorized={onExpired} onReload={reload}
@@ -447,11 +537,11 @@ function MobileHome({ device, onSignOut, onExpired }: { device: MobileDevice; on
   const v2Content = v2Tab === 'home' ? chat
     : v2Tab === 'runs' ? <MobileRuns tickets={tickets} plans={bootstrap?.plans || []} loading={loading} onOpen={openTicket} onGoHome={() => openTab('home')} />
       : v2Tab === 'agents' ? <MobileAgents agents={agents} allowed={allowed} tickets={tickets} onOpenTicket={openTicket} onStart={id => { setPresetAgent(id); openTab('home'); }} />
-        : <MeView device={device} mode={mode} onMode={setMode} onSignOut={onSignOut} token={device.deviceToken} onToast={setNotice} />;
+        : <MeView device={device} mode={mode} onMode={setMode} onSignOut={onSignOut} token={device.deviceToken} onToast={setNotice} page={mePage} onOpenPage={openMePage} onBack={closeMePage} />;
 
   return <div className="mob-shell mob-ia">
     <header className="mob-topbar">
-      <div className="mob-brand"><span className="brand-dot" /><strong>Lagent</strong>{v2Tab && <span className="mob-topbar-page">{pageTitle}</span>}</div>
+      <div className="mob-brand">{v2 && v2Tab === 'home' && <button type="button" className="mob-icon mob-nav-trigger" aria-label="打开导航" onClick={openDrawer}><Menu size={19} /></button>}<span className="brand-dot" /><strong>Lagent</strong>{v2Tab && <span className="mob-topbar-page">{pageTitle}</span>}</div>
       <div className="mob-topbar-actions">
         <span className={`mob-online ${online ? 'is-online' : ''}`} role="status"><span className="online-dot" />{online ? '在线' : '重连中'}</span>
         {!v2 && <button type="button" className="mob-icon" onClick={toggle} aria-label={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>}
@@ -462,6 +552,7 @@ function MobileHome({ device, onSignOut, onExpired }: { device: MobileDevice; on
 
     <main className="mob-content">
       {detailId ? <TicketDetail detail={detail} ticket={detailTicket} token={device.deviceToken} busy={Boolean(acting)} agents={agents} allowed={allowed} onBack={leaveDetail} onOpen={setDetailId} onAct={act} onHandoff={handoff} />
+        : historyOpen && !legacy ? <ConversationHistory conversations={bootstrap?.conversations || []} projects={bootstrap?.projects || []} loading={loading} onOpen={id => closeHistory(() => setConversationId(id))} onBack={() => closeHistory()} />
         : v2 && error && !bootstrap && !loading ? <section className="mob-state">
           <AlertTriangle size={22} />
           <h2>连接指挥台失败</h2>
@@ -474,6 +565,20 @@ function MobileHome({ device, onSignOut, onExpired }: { device: MobileDevice; on
     </main>
 
     {notice && <div className="mob-toast" role="status">{notice}</div>}
+    {v2 && <MobileNavDrawer
+      open={drawerOpen} device={device} online={online}
+      conversations={conversations} projects={bootstrap?.projects || []}
+      activeConversationId={conversationId} activeProjectId={activeProjectId}
+      onClose={() => closeDrawer()}
+      onNewConversation={() => closeDrawer(() => { enterChat(); setConversationId(''); setChatRequest(previous => ({ id: (previous?.id || 0) + 1 })); })}
+      onOpenConversation={id => closeDrawer(() => { enterChat(); setConversationId(id); })}
+      onChooseWorkspace={projectId => closeDrawer(() => { enterChat(); setConversationId(''); setChatRequest(previous => ({ id: (previous?.id || 0) + 1, projectId })); })}
+      onViewAll={() => closeDrawer(() => { enterChat(); setConversationId(''); setChatRequest(previous => ({ id: (previous?.id || 0) + 1 })); openHistory(); })}
+      onRuns={() => drawerNavigate('runs')}
+      onAgents={() => drawerNavigate('agents')}
+      onSettings={() => drawerNavigate('settings')}
+      onMe={() => drawerNavigate('me')}
+    />}
     {!detailId && v2 && <nav className="mob-nav" aria-label="主导航">
       <button type="button" className={v2Tab === 'home' ? 'active' : ''} onClick={() => openTab('home')}><LayoutGrid size={20} /><span>工作台</span>{needsCount > 0 && <em>{needsCount}</em>}</button>
       <button type="button" className={v2Tab === 'runs' ? 'active' : ''} onClick={() => openTab('runs')}><ListChecks size={20} /><span>运行</span></button>
@@ -534,9 +639,9 @@ function TicketsView({ tickets, plans, loading, onOpen }: { tickets: MobileTicke
   </section>;
 }
 
-function MeView({ device, mode, onMode, onSignOut, token, onToast }: {
+function MeView({ device, mode, onMode, onSignOut, token, onToast, page, onOpenPage, onBack }: {
   device: MobileDevice; mode: ThemeMode; onMode: (mode: ThemeMode) => void; onSignOut: () => void; token: string;
-  onToast: (message: string, error?: boolean) => void;
+  onToast: (message: string, error?: boolean) => void; page: MePage; onOpenPage: (page: MePage) => void; onBack: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const bridge = window.LagentShell;
@@ -547,49 +652,96 @@ function MeView({ device, mode, onMode, onSignOut, token, onToast }: {
     try { await mobileRequest(`/devices/${encodeURIComponent(device.deviceId)}`, device.deviceToken, { method: 'DELETE' }); } catch { /* 本地仍退出。 */ }
     finally { setBusy(false); onSignOut(); }
   };
+  const titles: Record<Exclude<MePage, ''>, string> = {
+    account: '账户与设备', appearance: '外观', notifications: '通知与推送',
+    capabilities: '能力', update: '更新', signout: '退出登录'
+  };
+  if (page) {
+    return <section className="mob-page mob-me">
+      <button type="button" className="mob-back" onClick={onBack}><ArrowLeft size={16} />返回</button>
+      <p className="mob-kicker">我的</p><h1>{titles[page]}</h1>
+
+      {page === 'account' && <div className="mob-settings-card">
+        <h2>{device.name || '我的手机'}</h2>
+        <dl className="mob-kv">
+          <div><dt>配对时间</dt><dd>{device.pairedAt ? time(device.pairedAt) : '—'}</dd></div>
+          <div><dt>凭证到期</dt><dd>{time(device.expiresAt)}</dd></div>
+        </dl>
+        <button type="button" className="mob-danger" disabled={busy} onClick={() => void revoke()}><Unplug size={15} />{busy ? '正在撤销…' : '撤销这台设备'}</button>
+        <p className="mob-hint">撤销后本机立即失去访问权限，电脑端需重新生成配对码。</p>
+      </div>}
+
+      {page === 'appearance' && <div className="mob-settings-card">
+        <h2>主题</h2>
+        <div className="mob-seg" role="radiogroup" aria-label="外观">
+          {([['light', '浅色'], ['dark', '深色'], ['system', '跟随系统']] as const).map(([value, label]) => <button
+            type="button" key={value} role="radio" aria-checked={mode === value}
+            className={mode === value ? 'active' : ''} onClick={() => onMode(value)}
+          >{label}</button>)}
+        </div>
+        <p className="mob-hint">与桌面共用同一份外观设置。</p>
+      </div>}
+
+      {page === 'notifications' && <MobilePushSettings token={token} onToast={onToast} />}
+      {page === 'capabilities' && <MobileCapabilities token={token} onToast={onToast} />}
+
+      {page === 'update' && <div className="mob-settings-card">
+        <h2>版本</h2>
+        <dl className="mob-kv">
+          <div><dt>页面版本</dt><dd>v{__APP_VERSION__}</dd></div>
+          <div><dt>Android 壳</dt><dd>{android ? `v${shellVersion(bridge) || '未知'}` : '浏览器 / PWA'}</dd></div>
+        </dl>
+        <button type="button" className="mob-secondary" onClick={() => window.location.reload()}><RefreshCw size={15} />刷新页面</button>
+      </div>}
+
+      {page === 'signout' && <div className="mob-settings-card">
+        <h2>退出当前设备</h2>
+        <p>只清除本机凭证，电脑端的设备仍然有效。</p>
+        <button type="button" className="mob-secondary" onClick={onSignOut}><LogOut size={15} />退出登录</button>
+      </div>}
+
+      <p className="mob-note"><ShieldCheck size={13} />可为会话选择 Lagent 模型与各 Agent 思考强度；仍不能管理凭据、策略或项目。</p>
+    </section>;
+  }
+  const entries: { page: MePage; label: string; hint: string; icon: React.ReactNode }[] = [
+    { page: 'account', label: '账户与设备', hint: device.name || '我的手机', icon: <Smartphone size={18} /> },
+    { page: 'appearance', label: '外观', hint: mode === 'dark' ? '深色' : mode === 'light' ? '浅色' : '跟随系统', icon: <Palette size={18} /> },
+    { page: 'notifications', label: '通知与推送', hint: '后台提醒与订阅', icon: <Bell size={18} /> },
+    { page: 'capabilities', label: '能力', hint: '工具与插件市场', icon: <Sparkles size={18} /> },
+    { page: 'update', label: '更新', hint: `页面 v${__APP_VERSION__}`, icon: <RefreshCw size={18} /> },
+    { page: 'signout', label: '退出登录', hint: '只清除本机凭证', icon: <LogOut size={18} /> }
+  ];
   return <section className="mob-page mob-me">
     <p className="mob-kicker">偏好</p><h1>我的</h1>
-
-    <div className="mob-settings-card">
-      <h2>{device.name || '我的手机'}</h2>
-      <dl className="mob-kv">
-        <div><dt>配对时间</dt><dd>{device.pairedAt ? time(device.pairedAt) : '—'}</dd></div>
-        <div><dt>凭证到期</dt><dd>{time(device.expiresAt)}</dd></div>
-      </dl>
-      <button type="button" className="mob-danger" disabled={busy} onClick={() => void revoke()}><Unplug size={15} />{busy ? '正在撤销…' : '撤销这台设备'}</button>
-      <p className="mob-hint">撤销后本机立即失去访问权限，电脑端需重新生成配对码。</p>
-    </div>
-
-    <div className="mob-settings-card">
-      <h2>外观</h2>
-      <div className="mob-seg" role="radiogroup" aria-label="外观">
-        {([['light', '浅色'], ['dark', '深色'], ['system', '跟随系统']] as const).map(([value, label]) => <button
-          type="button" key={value} role="radio" aria-checked={mode === value}
-          className={mode === value ? 'active' : ''} onClick={() => onMode(value)}
-        >{label}</button>)}
-      </div>
-      <p className="mob-hint">与桌面共用同一份外观设置。</p>
-    </div>
-
-    <MobilePushSettings token={token} onToast={onToast} />
-    <MobileCapabilities token={token} onToast={onToast} />
-
-    <div className="mob-settings-card">
-      <h2>更新</h2>
-      <dl className="mob-kv">
-        <div><dt>页面版本</dt><dd>v{__APP_VERSION__}</dd></div>
-        <div><dt>Android 壳</dt><dd>{android ? `v${shellVersion(bridge) || '未知'}` : '浏览器 / PWA'}</dd></div>
-      </dl>
-      <button type="button" className="mob-secondary" onClick={() => window.location.reload()}><RefreshCw size={15} />刷新页面</button>
-    </div>
-
-    <div className="mob-settings-card">
-      <h2>退出</h2>
-      <p>只清除本机凭证，电脑端的设备仍然有效。</p>
-      <button type="button" className="mob-secondary" onClick={onSignOut}><LogOut size={15} />退出登录</button>
-    </div>
-
+    <div className="mob-me-list">{entries.map(entry => <button type="button" key={entry.page} className="mob-me-row" onClick={() => onOpenPage(entry.page)}>
+      <span className="mob-me-icon" aria-hidden="true">{entry.icon}</span>
+      <span className="mob-me-main"><strong>{entry.label}</strong><small>{entry.hint}</small></span>
+      <ChevronRight size={16} />
+    </button>)}</div>
     <p className="mob-note"><ShieldCheck size={13} />可为会话选择 Lagent 模型与各 Agent 思考强度；仍不能管理凭据、策略或项目。</p>
+  </section>;
+}
+
+function ConversationHistory({ conversations, projects, loading, onOpen, onBack }: {
+  conversations: NonNullable<MobileBootstrap['conversations']>; projects: NonNullable<MobileBootstrap['projects']>;
+  loading: boolean; onOpen: (id: string) => void; onBack: () => void;
+}) {
+  const groups = groupConversationsByWorkspace(conversations, projects);
+  return <section className="mob-page mob-history">
+    <button type="button" className="mob-back" onClick={onBack}><ArrowLeft size={16} />返回</button>
+    <p className="mob-kicker">历史</p><h1>全部对话</h1>
+    {loading && !conversations.length ? <p className="mob-loading"><RefreshCw size={16} className="mob-spin" />正在载入会话…</p>
+      : groups.length ? groups.map(group => <section className="mob-history-group" key={group.label}>
+        <p className="mob-drawer-group">{group.label}</p>
+        <div className="mob-conv-list">{group.items.map(item => <button type="button" key={item.id} className="mob-conv-row" onClick={() => onOpen(item.id)}>
+          <span className={`mob-dot mob-dot-${item.status}`} aria-hidden="true" />
+          <span className="mob-conv-main">
+            <strong className="mob-conv-title">{item.title || item.lastPrompt || '新对话'}</strong>
+            <span className="mob-conv-meta"><time>{time(item.updatedAt)}</time></span>
+          </span>
+          <ChevronRight size={15} />
+        </button>)}</div>
+      </section>) : <p className="mob-hint">还没有会话。发出第一条消息就会创建。</p>}
   </section>;
 }
 
