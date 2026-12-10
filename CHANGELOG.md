@@ -1,5 +1,15 @@
 # 更新记录
 
+## 2.4.0 — 2026-12-10
+
+- MCP 服务器新增可选网络白名单（`LAGENT_MCP_NETWORK_ALLOWLIST=1` 开启，默认关闭）。开启后每个服务器通过本地 HTTP 代理访问网络，未命中白名单的 `CONNECT` 与绝对 URI 请求返回 403；工具参数里的明文 URL 也会在下发前检查，命中返回 403 `MCP_NETWORK_DENIED`。放行与拒绝写入 `work-audit`（`action: mcp/network`）。这是默认关闭的尽力约束，**不是安全边界**：子进程可以不读代理、直接连 IP 或派生进程绕过。细节见 `docs/mcp-allowlist.md`。
+- MCP 服务器表单支持按行编辑网络白名单，编辑同名服务器会回填；保存与插件更新都会保留名单。白名单计入配置哈希，变化后需确认重新保存，否则返回 409 `MCP_CONFIG_CHANGED`；升级前的旧配置不会被误判为变更。
+- 新增 `npm run mcp:acceptance` 与真实 stdio fixture：覆盖握手、工具调用、并发、超时、坏 JSON、提前退出等协议场景；`--live` 可对 npx 上的 server-everything 做联网验收，环境不具备时输出 SKIP 而不是假通过。
+- 记忆来源识别扩展 CLI 网络启发式：剥掉 `sudo` / `env` / `command` / `nohup` / `time` / `xargs` 等包装后，识别 `curl` / `wget` / `httpie`、`ssh` / `scp` / `rsync`、`git` 网络子命令与 `npm` / `pip` / `uv` / `cargo` / `go` 等包管理器的联网操作；回环地址、本地路径、`file://`、`--offline` 与 `echo` 文本不算外部内容。
+- 测试临时目录统一走 `server/test-temp.js`：Windows 下 `EPERM` / `EBUSY` / `ENOTEMPTY` 自动退避重试，最终清理失败只告警不抛错，减少测试偶发失败。
+- Android 外壳版本同步为 2.4.0（versionCode 20400），本次与桌面端一同发布。
+- 已知限制：外部内容识别与网络白名单都是启发式的，解释器脚本、变量拼接、裸主机名可能漏判；漏判只影响提示或该层拦截，不改变执行器权限模型。
+
 ## 2.3.0 — 2026-12-08
 
 - 新增 `LAGENT_MEMORY_CAPTURE_V2=1`（默认关闭）候选抽取降噪：只从最终执行阶段取候选，过滤「理解并拆解 / 汇总结果与下一步 / 执行任务第 N 部分」这类通用标题与变更流水，文件归属只用本次 diff 且不再拿第一个文件猜目录，同一会话最多 2 条候选（trap 独占一个名额）。关闭时行为与旧版一致。
