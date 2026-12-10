@@ -3813,6 +3813,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         {(planDetail.status === 'failed' || planDetail.status === 'cancelled') && work?.capabilities?.planReplan && <button type="button" className="sa-button" onClick={() => setReplanOpen(open => !open)}>重新规划剩余步骤</button>}
       </div>
       {(planDetail.status === 'failed' || planDetail.status === 'cancelled') && work?.capabilities?.planReplan && planDetail.replanCount !== undefined && <p className="sa-inline-note">这是第 {planDetail.replanCount} 次重规划，最多 2 次。</p>}
+      {planDetail.replannedTo && <p className="sa-inline-note">这条计划已被重新规划。<button type="button" className="sa-link" onClick={() => void openPlan(planDetail.replannedTo!)}>查看后继计划<ChevronRight size={13} /></button></p>}
       {replanOpen && <div className="sa-contract">
         <h3>重新规划剩余步骤</h3>
         <p className="sa-inline-note">新计划只包含剩余步骤；旧计划会标记为已重规划，已完成的工作保留在旧计划里。</p>

@@ -16,9 +16,11 @@
 - 入口：`POST /api/work/plans/:id/replan`，请求体 `{ fromStep?, reason? }`。
 - 只允许失败或已取消的计划；最多重规划 2 次；已经产生后继计划的旧计划不能再次重规划。
 - 生成的是后继计划：原计划标记为 `cancelled`，新计划只包含剩余步骤，并写入
-  `replanOf`、`replanFromStep`、`replanCount`；已完成步骤不会重跑。
+  `replanOf`、`replanFromStep`、`replanCount`；已完成步骤不会重跑。旧计划投影带
+  `replannedTo`，计划详情据此提供「查看后继计划」。
 - 第二次重规划会沿 `replanOf` 链合并更早计划已完成步骤的摘要，按标题去重并限制条数。
-- 并发请求只有一个能落库，落败方创建的计划与工单会被清理，避免孤儿计划。
+- 并发请求只有一个能落库，落败方创建的计划与工单会被清理，避免孤儿计划；清理成功时写
+  `plan/replan-orphan` 审计，`reason` 记录被清理的 planId。
 - 新计划默认 `autoRun=false`，由用户确认后再执行。
 - 不做自动重规划；规划器只接收已完成步骤、失败原因与剩余约束作为上下文。
 

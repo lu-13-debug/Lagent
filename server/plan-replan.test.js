@@ -219,6 +219,10 @@ test('并发重规划只保留一个后继计划', async t => {
   const rejected = results.find(result => result.status === 'rejected');
   assert.equal(rejected.reason.code, 'PLAN_ALREADY_REPLANNED');
   assert.equal(f.store.list('work-plan').length, 2, '落败方创建的计划与工单应被清理');
+  const orphanAudit = f.store.list('work-audit').filter(row => row.action === 'plan/replan-orphan');
+  assert.equal(orphanAudit.length, 1, '清理落败计划要留审计');
+  assert.equal(orphanAudit[0].result, 'deleted');
+  assert.equal(f.store.get('work-plan', orphanAudit[0].reason), null, '审计 reason 是被清理的 planId');
 });
 
 test('第二次重规划会合并前一计划的已完成步骤', async t => {
@@ -307,6 +311,91 @@ test('开关关闭时重规划接口返回 404，引擎行为不变', async t =>
   const response = await callRoute(app, '/api/work/plans/:id/replan', { params: { id: plan.id }, body: {} });
   assert.equal(response.status, 404);
   assert.equal(response.body.code, 'PLAN_REPLAN_DISABLED');
+});
+
+test('HTTP 层：第三次重规划返回 409 PLAN_REPLAN_LIMIT', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'lagent-plan-replan-http-limit-'));
+  const previous = process.env.LAGENT_PLAN_REPLAN;
+  process.env.LAGENT_PLAN_REPLAN = '1';
+  const app = createApp({
+    dataDir: dir,
+    cloud: true,
+    workEnabled: true,
+    serveStatic: false,
+    workPlanner: async () => ({ steps: [{ executorId: 'terminal', text: '重试一步', executorInput: { program: 'pwd', args: [] } }, { executorId: 'terminal', text: '再验收', dependsOn: [0], executorInput: { program: 'pwd', args: [] } }] }),
+  });
+  t.after(() => {
+    app.locals.close();
+    rmSync(dir, { recursive: true, force: true });
+    if (previous === undefined) delete process.env.LAGENT_PLAN_REPLAN;
+    else process.env.LAGENT_PLAN_REPLAN = previous;
+  });
+  const engine = app.locals.workEngine;
+  engine.updatePolicy({ requireApproval: true, allowedExecutors: ['terminal'] });
+  const plan = engine.plan({
+    goal: '限制重规划次数',
+    steps: [
+      { executorId: 'terminal', text: '写 a.txt', executorInput: { program: 'pwd', args: [] } },
+      { executorId: 'terminal', text: '写 b.txt', executorInput: { program: 'pwd', args: [] } },
+    ],
+  });
+  engine.cancelPlan(plan.id);
+  const first = await callRoute(app, '/api/work/plans/:id/replan', { params: { id: plan.id }, body: {} });
+  assert.equal(first.status, 201);
+  engine.cancelPlan(first.body.plan.id);
+  const second = await callRoute(app, '/api/work/plans/:id/replan', { params: { id: first.body.plan.id }, body: {} });
+  assert.equal(second.status, 201);
+  assert.equal(second.body.plan.replanCount, 2);
+  engine.cancelPlan(second.body.plan.id);
+  const third = await callRoute(app, '/api/work/plans/:id/replan', { params: { id: second.body.plan.id }, body: {} });
+  assert.equal(third.status, 409);
+  assert.equal(third.body.code, 'PLAN_REPLAN_LIMIT');
+});
+
+test('HTTP 层：并发重规划只有一个 201，落败方返回 409', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'lagent-plan-replan-http-race-'));
+  const previous = process.env.LAGENT_PLAN_REPLAN;
+  process.env.LAGENT_PLAN_REPLAN = '1';
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let calls = 0;
+  const app = createApp({
+    dataDir: dir,
+    cloud: true,
+    workEnabled: true,
+    serveStatic: false,
+    workPlanner: async () => {
+      calls += 1;
+      if (calls === 2) release();
+      await gate;
+      return { steps: [{ executorId: 'terminal', text: '重试一步', executorInput: { program: 'pwd', args: [] } }, { executorId: 'terminal', text: '再验收', dependsOn: [0], executorInput: { program: 'pwd', args: [] } }] };
+    },
+  });
+  t.after(() => {
+    app.locals.close();
+    rmSync(dir, { recursive: true, force: true });
+    if (previous === undefined) delete process.env.LAGENT_PLAN_REPLAN;
+    else process.env.LAGENT_PLAN_REPLAN = previous;
+  });
+  const engine = app.locals.workEngine;
+  engine.updatePolicy({ requireApproval: true, allowedExecutors: ['terminal'] });
+  const plan = engine.plan({
+    goal: '并发重规划',
+    steps: [
+      { executorId: 'terminal', text: '写 a.txt', executorInput: { program: 'pwd', args: [] } },
+      { executorId: 'terminal', text: '写 b.txt', executorInput: { program: 'pwd', args: [] } },
+    ],
+  });
+  engine.cancelPlan(plan.id);
+  const [left, right] = await Promise.all([
+    callRoute(app, '/api/work/plans/:id/replan', { params: { id: plan.id }, body: {} }),
+    callRoute(app, '/api/work/plans/:id/replan', { params: { id: plan.id }, body: {} }),
+  ]);
+  const statuses = [left.status, right.status].sort();
+  assert.deepEqual(statuses, [201, 409]);
+  const rejected = left.status === 409 ? left : right;
+  assert.equal(rejected.body.code, 'PLAN_ALREADY_REPLANNED');
+  assert.equal(engine.listPlans(10).length, 2, '只保留旧计划与一个后继计划');
 });
 
 async function callRoute(app, path, req = {}) {

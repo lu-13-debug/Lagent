@@ -279,7 +279,7 @@ export interface WorkPlan {
   /** 旧计划被重新规划时的说明，例如「已重规划为 <新计划 id>」。 */
   summary?: string;
   /** 后继计划指向它替换掉的旧计划。 */
-  replanOf?: string; replanFromStep?: number | null; replanCount?: number;
+  replanOf?: string; replanFromStep?: number | null; replanCount?: number; replannedTo?: string;
   currentStep: number; totalSteps: number; steps: WorkPlanStep[]; createdAt: string; updatedAt: string;
   projectChatId?: string | null; projectId?: string | null;
 }
