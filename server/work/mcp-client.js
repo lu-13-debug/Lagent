@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { APP_VERSION } from '../version.js';
+import { hostAllowed, normalizeNetworkAllowlist } from './mcp-config.js';
+import { createMcpNetworkProxy, isLoopbackHost } from './mcp-network-proxy.js';
 
 // MCP 客户端：换行分隔 JSON-RPC 2.0，stdio 传输。
 // 只由显式配置的服务器启动子进程；参数直接传给 spawn，不经过 shell。
@@ -75,6 +77,7 @@ export function normalizeMcpServers(input, { workspace, env } = {}) {
       cwd,
       env: allowedEnv(raw.env),
       toolsMode,
+      networkAllowlist: normalizeNetworkAllowlist(raw.networkAllowlist),
       ...(tools.length ? { tools } : {}),
       enabled: raw.enabled !== false
     });
@@ -307,19 +310,65 @@ export function createMcpClient({ id, name, command, args = [], cwd, env, timeou
   return { id, name: name || id, initialize, listTools, listPrompts, getPrompt, callTool, close, get stderr() { return stderr; } };
 }
 
+// 参数层扫描字符串里的 http(s) URL（递归数组/对象，限深度与条数）。
+const ARG_URL = /https?:\/\/[^\s'"<>]+/gi;
+function urlsInArgs(value, found = [], depth = 0) {
+  if (depth > 6 || found.length >= 50) return found;
+  if (typeof value === 'string') {
+    for (const url of value.match(ARG_URL) || []) found.push(url);
+    return found;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) urlsInArgs(item, found, depth + 1);
+    return found;
+  }
+  if (value && typeof value === 'object') {
+    for (const item of Object.values(value)) urlsInArgs(item, found, depth + 1);
+  }
+  return found;
+}
+
 // 工具桥：把多个 MCP 服务器的工具映射成 model.js 能识别的 function schema。
-export function createMcpBridge({ servers = [], spawnImpl = spawn, timeoutMs = 30000, toolTimeoutMs = 120000, onEvent } = {}) {
+export function createMcpBridge({ servers = [], spawnImpl = spawn, timeoutMs = 30000, toolTimeoutMs = 120000, onEvent, networkAllowlistEnabled = process.env.LAGENT_MCP_NETWORK_ALLOWLIST === '1', audit = null } = {}) {
   const clients = new Map();
   const mapping = new Map();
+  const proxies = new Map();
+  const serverById = new Map(servers.map(server => [server.id || server.name, server]));
   const promptRows = [];
   const health = [];
+
+  const auditEntry = entry => {
+    try { audit?.(entry); } catch { /* 审计失败不影响 MCP 调用。 */ }
+  };
+
+  // 开关开启时给每个服务器注入代理环境变量；空白名单 = 默认拒绝外部主机。
+  async function startProxy(server) {
+    const proxy = createMcpNetworkProxy({ allowlist: server.networkAllowlist, serverId: server.id, onAccess: auditEntry });
+    await proxy.start();
+    proxies.set(server.id, proxy);
+    return proxy;
+  }
+
+  function proxyEnv(server, proxy) {
+    const url = proxy.url;
+    const loopback = 'localhost,127.0.0.1,::1';
+    return {
+      ...server.env,
+      HTTP_PROXY: url, HTTPS_PROXY: url, ALL_PROXY: url,
+      http_proxy: url, https_proxy: url, all_proxy: url,
+      NO_PROXY: loopback, no_proxy: loopback
+    };
+  }
 
   async function connect() {
     for (const server of servers) {
       if (!server.enabled) continue;
-      const client = createMcpClient({ ...server, id: server.id || server.name, spawnImpl, timeoutMs, toolTimeoutMs });
-      clients.set(server.id, client);
+      let proxy = null;
+      let client = null;
       try {
+        if (networkAllowlistEnabled) proxy = await startProxy(server);
+        client = createMcpClient({ ...server, env: proxy ? proxyEnv(server, proxy) : server.env, id: server.id || server.name, spawnImpl, timeoutMs, toolTimeoutMs });
+        clients.set(server.id, client);
         await client.initialize();
         const tools = await client.listTools();
         const allowed = new Set(server.tools || []);
@@ -339,6 +388,8 @@ export function createMcpBridge({ servers = [], spawnImpl = spawn, timeoutMs = 3
         health.push({ id: server.id, name: server.name, ok: true, tools: tools.length });
         onEvent?.({ type: 'mcp', server: server.id, ok: true, tools: tools.length });
       } catch (failure) {
+        if (client) await client.close().catch(() => {});
+        if (proxy) { proxies.delete(server.id); await proxy.close().catch(() => {}); }
         health.push({ id: server.id, name: server.name, ok: false, error: String(failure?.message || failure).slice(0, 300) });
         onEvent?.({ type: 'mcp', server: server.id, ok: false, error: String(failure?.message || failure).slice(0, 300) });
       }
@@ -374,6 +425,19 @@ export function createMcpBridge({ servers = [], spawnImpl = spawn, timeoutMs = 3
     if (!entry) throw error(`未知 MCP 工具：${name}`, 404);
     const client = clients.get(entry.serverId);
     if (!client) throw error('MCP 服务器已断开', 409);
+    if (networkAllowlistEnabled) {
+      // 参数级检查只覆盖明文 URL，拦不住编码、拼接或子进程自行发起的连接。
+      for (const url of urlsInArgs(args)) {
+        let host = '';
+        try { host = new URL(url).hostname; } catch { continue; }
+        const server = serverById.get(entry.serverId);
+        const allowed = isLoopbackHost(host) || hostAllowed(host, server?.networkAllowlist);
+        auditEntry({ server: entry.serverId, host, allowed, layer: 'arguments' });
+        if (!allowed) {
+          throw Object.assign(error('MCP 工具参数里的地址不在网络白名单内（参数级尽力检查，子进程仍可能绕过）', 403), { code: 'MCP_NETWORK_DENIED' });
+        }
+      }
+    }
     return client.callTool(entry.tool, args);
   }
 
@@ -385,7 +449,9 @@ export function createMcpBridge({ servers = [], spawnImpl = spawn, timeoutMs = 3
 
   async function close() {
     await Promise.all([...clients.values()].map(client => client.close().catch(() => {})));
+    await Promise.all([...proxies.values()].map(proxy => proxy.close().catch(() => {})));
     clients.clear();
+    proxies.clear();
     mapping.clear();
     promptRows.length = 0;
   }

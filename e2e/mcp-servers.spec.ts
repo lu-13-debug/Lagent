@@ -151,7 +151,7 @@ test('同名编辑 MCP 服务器：工具范围与启停状态不丢', async ({ 
   await expect(page.getByText('将更新已保存的服务器（来源：手动添加）。')).toBeVisible();
   await expect(page.getByRole('combobox', { name: '工具范围' })).toHaveValue('list');
   await expect(page.getByText('工具范围：add、subtract → add、subtract')).toBeVisible();
-  await page.getByLabel('我确认修改命令、参数、环境变量与工具范围').check();
+  await page.getByLabel('我确认修改命令、参数、环境变量、网络白名单与工具范围').check();
   await page.getByRole('button', { name: '保存服务器' }).click();
 
   await expect.poll(() => posted.length).toBe(1);
@@ -235,4 +235,32 @@ test('测试连接没有发现工具时给出明确提示', async ({ page }) => 
   await page.getByRole('button', { name: '测试连接' }).click();
   await expect(page.getByText('连接成功，但没有发现工具；保存后工具注册表不会显示该服务器的工具。')).toBeVisible();
   await expect(page.getByRole('button', { name: '保存服务器' })).toBeEnabled();
+});
+
+test('编辑已有服务器：网络白名单按行编辑并随保存提交', async ({ page }) => {
+  await page.request.post('/api/auth/register', { data: { username: `mcpnet${Date.now()}`, displayName: 'MCP 白名单', password: 'test-password-123' } });
+  const posted: any[] = [];
+  const existing = { id: 'calc', name: 'calc', command: 'node', args: ['old.js'], enabled: true, toolsMode: 'all', tools: [], networkAllowlist: ['api.example.com'], envKeys: [], cwd: '', source: 'manual' };
+  await mockShell(page);
+  await page.route('**/api/work/mcp/servers', route => {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON();
+      posted.push(body);
+      return route.fulfill({ status: 201, json: { server: { ...existing, ...body } } });
+    }
+    return route.fulfill({ json: { servers: [existing], projectConfig: false } });
+  });
+
+  await openMcpPanel(page);
+  await page.getByLabel('名称').fill('calc');
+  const allowlist = page.getByLabel('网络白名单（每行一个 host 或 .example.com）');
+  await expect(allowlist).toHaveValue('api.example.com');
+  await allowlist.fill('api.example.com\n*.Example.com:443');
+  await expect(page.getByText('网络白名单：api.example.com → api.example.com、*.Example.com:443')).toBeVisible();
+  await page.getByLabel('我确认修改命令、参数、环境变量、网络白名单与工具范围').check();
+  await page.getByRole('button', { name: '保存服务器' }).click();
+
+  await expect.poll(() => posted.length).toBe(1);
+  expect(posted[0].networkAllowlist).toEqual(['api.example.com', '*.Example.com:443']);
+  expect(posted[0].confirmChange).toBe(true);
 });

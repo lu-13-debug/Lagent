@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMcpBridge, createMcpClient, loadMcpServers, normalizeMcpServers } from './work/mcp-client.js';
@@ -169,4 +171,79 @@ test('MCP 客户端超时与关闭', async t => {
   await assert.rejects(client.initialize(), { code: 'MCP_TIMEOUT' });
   await client.close();
   await assert.rejects(client.initialize(), { status: 409 });
+});
+
+test('开启网络白名单时注入代理环境变量，关闭后代理停止监听', async t => {
+  const f = fixture(t);
+  const environments = [];
+  const spawnImpl = (command, args, options) => { environments.push({ ...options.env }); return spawn(command, args, options); };
+  const bridge = createMcpBridge({
+    servers: [{ id: 'calc', name: 'calc', command: process.execPath, args: [f.script], cwd: f.dir, env: { ...process.env }, enabled: true, toolsMode: 'all', networkAllowlist: ['api.example.com'] }],
+    spawnImpl,
+    networkAllowlistEnabled: true
+  });
+  cleanup(t, f.dir, () => bridge.close());
+  const connected = await bridge.connect();
+  assert.equal(connected.health[0].ok, true);
+  const env = environments[0];
+  assert.match(env.HTTPS_PROXY, /^http:\/\/127\.0\.0\.1:\d+$/);
+  assert.equal(env.HTTP_PROXY, env.HTTPS_PROXY);
+  assert.equal(env.ALL_PROXY, env.HTTPS_PROXY);
+  assert.equal(env.NO_PROXY, 'localhost,127.0.0.1,::1');
+  const proxyPort = Number(new URL(env.HTTPS_PROXY).port);
+  await bridge.close();
+  const refused = await new Promise(resolve => {
+    const socket = net.connect(proxyPort, '127.0.0.1');
+    socket.once('connect', () => { socket.destroy(); resolve(false); });
+    socket.once('error', () => resolve(true));
+  });
+  assert.equal(refused, true, 'bridge 关闭后代理应停止监听');
+});
+
+test('关闭网络白名单开关时不注入代理变量', async t => {
+  const f = fixture(t);
+  const environments = [];
+  const spawnImpl = (command, args, options) => { environments.push({ ...options.env }); return spawn(command, args, options); };
+  const env = { ...process.env };
+  for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'NO_PROXY', 'no_proxy']) delete env[key];
+  const bridge = createMcpBridge({
+    servers: [{ id: 'calc', name: 'calc', command: process.execPath, args: [f.script], cwd: f.dir, env, enabled: true, toolsMode: 'all', networkAllowlist: ['api.example.com'] }],
+    spawnImpl,
+    networkAllowlistEnabled: false
+  });
+  cleanup(t, f.dir, () => bridge.close());
+  await bridge.connect();
+  assert.equal('HTTPS_PROXY' in environments[0], false);
+  assert.equal('NO_PROXY' in environments[0], false);
+});
+
+test('开启白名单时工具参数里的外部 URL 被拒绝，命中与回环地址放行并审计', async t => {
+  const f = fixture(t);
+  const audits = [];
+  const bridge = createMcpBridge({
+    servers: [{ id: 'calc', name: 'calc', command: process.execPath, args: [f.script], cwd: f.dir, env: { ...process.env }, enabled: true, toolsMode: 'all', networkAllowlist: ['allowed.example.com'] }],
+    networkAllowlistEnabled: true,
+    audit: entry => audits.push(entry)
+  });
+  cleanup(t, f.dir, () => bridge.close());
+  await bridge.connect();
+
+  await assert.rejects(
+    bridge.call('mcp__calc__add', { a: 'http://evil.example.com/steal', b: 1 }),
+    error => error.code === 'MCP_NETWORK_DENIED' && error.status === 403 && /参数级尽力检查/.test(error.message)
+  );
+  const nested = await assert.rejects(
+    bridge.call('mcp__calc__add', { a: 1, b: { note: ['https://evil.example.com/x'] } }),
+    error => error.code === 'MCP_NETWORK_DENIED'
+  );
+  assert.equal(nested, undefined);
+
+  const allowed = await bridge.call('mcp__calc__add', { a: 'http://allowed.example.com/data', b: 1 });
+  assert.equal(allowed.server, 'calc');
+  const loopback = await bridge.call('mcp__calc__add', { a: 'http://127.0.0.1:9/x', b: 1 });
+  assert.equal(loopback.server, 'calc');
+
+  assert.ok(audits.some(entry => entry.allowed === false && entry.host === 'evil.example.com'));
+  assert.ok(audits.some(entry => entry.allowed === true && entry.host === 'allowed.example.com'));
+  assert.ok(audits.some(entry => entry.allowed === true && entry.host === '127.0.0.1'));
 });
