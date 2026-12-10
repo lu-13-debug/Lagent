@@ -400,3 +400,18 @@ test('Codex 的「MCP 工具 server.tool」活动也算外部内容', async t =>
   assert.ok(note);
   assert.equal(note.sourceTrust, 'external');
 });
+
+test('未设置 LAGENT_MEMORY_CAPTURE_V2 时默认关闭 V2 抽取', t => {
+  const previous = process.env.LAGENT_MEMORY_CAPTURE_V2;
+  delete process.env.LAGENT_MEMORY_CAPTURE_V2;
+  const dir = createTempDir('lagent-memory-capture-default-');
+  const store = new Store(dir);
+  const capture = createMemoryCapture({ store });
+  t.after(() => {
+    store.close();
+    removeTempDir(dir);
+    if (previous === undefined) delete process.env.LAGENT_MEMORY_CAPTURE_V2;
+    else process.env.LAGENT_MEMORY_CAPTURE_V2 = previous;
+  });
+  assert.equal(capture.v2, false);
+});
