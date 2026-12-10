@@ -22,6 +22,7 @@
     "gate:arch": "node scripts/check-architecture.mjs && node scripts/check-ratchets.mjs",
     "check:changed": "tsc --noEmit && npm run gate:arch && npm test",
     "p0:acceptance": "node scripts/p0-acceptance.mjs",
+    "mcp:acceptance": "node scripts/mcp-acceptance.mjs",
     "eval": "node scripts/eval.mjs",
     "eval:golden": "node scripts/eval.mjs --suite golden",
     "eval:smoke": "node scripts/eval.mjs --suite smoke",
