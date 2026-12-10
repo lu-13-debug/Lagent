@@ -98,19 +98,107 @@ test('最近对话逐条标出所属工作区', async ({ page }) => {
   await expect(page.locator('.mob-conv-row').filter({ hasText: '支付页配色' }).locator('.mob-conv-meta')).toContainText('支付重构');
 });
 
+test('抽屉可用返回键关闭', async ({ page }) => {
+  await open(page, '/m');
+  await page.getByRole('button', { name: '打开导航' }).click();
+  const drawer = page.getByRole('dialog', { name: '导航菜单' });
+  await expect(drawer).toBeVisible();
+  await page.goBack();
+  await expect(drawer).toHaveCount(0);
+});
+
 test('会话历史从左侧滑出，并按工作区分组', async ({ page }) => {
   await open(page, '/m');
   await page.getByRole('button', { name: '全部' }).click();
-  const drawer = page.getByRole('dialog', { name: '会话列表' });
+  const drawer = page.getByRole('dialog', { name: '导航菜单' });
   await expect(drawer).toBeVisible();
-  const groups = drawer.locator('.mob-drawer-group');
-  await expect(groups).toHaveCount(2);
-  await expect(drawer.locator('.mob-drawer-group').filter({ hasText: '默认工作区' })).toHaveCount(1);
-  await expect(drawer.locator('.mob-drawer-group').filter({ hasText: '支付重构' })).toHaveCount(1);
+  await expect(drawer.locator('.mob-drawer-workspace-label').filter({ hasText: '默认工作区' })).toHaveCount(1);
+  await expect(drawer.locator('.mob-drawer-workspace-label').filter({ hasText: '支付重构' })).toHaveCount(1);
   await expect(drawer.getByText('修复 CI')).toBeVisible();
   await expect(drawer.getByText('支付页配色')).toBeVisible();
-  await drawer.getByRole('button', { name: '关闭', exact: true }).click();
+  await drawer.getByRole('button', { name: '关闭导航' }).last().click();
   await expect(drawer).toHaveCount(0);
+});
+
+test('首页菜单按钮打开抽屉，入口包含对话、工作文件夹、运行、Agents 与设置', async ({ page }) => {
+  await open(page, '/m');
+  await page.getByRole('button', { name: '打开导航' }).click();
+  const drawer = page.getByRole('dialog', { name: '导航菜单' });
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByText('对话', { exact: true })).toBeVisible();
+  await expect(drawer.getByText('工作文件夹', { exact: true })).toBeVisible();
+  await expect(drawer.getByRole('button', { name: '运行' })).toBeVisible();
+  await expect(drawer.getByRole('button', { name: 'Agents' })).toBeVisible();
+  await expect(drawer.getByRole('button', { name: '设置' })).toBeVisible();
+  await expect(drawer.getByRole('button', { name: /我的手机/ })).toBeVisible();
+});
+
+test('抽屉里点会话会打开会话并关闭抽屉', async ({ page }) => {
+  await open(page, '/m');
+  await page.getByRole('button', { name: '打开导航' }).click();
+  const drawer = page.getByRole('dialog', { name: '导航菜单' });
+  await drawer.getByRole('button', { name: /修复 CI/ }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(page.locator('.mob-msg.user').filter({ hasText: '修复 CI' })).toBeVisible();
+  await expect(page.locator('.mob-topbar-page')).toHaveText('对话');
+  await expect.poll(() => new URL(page.url()).searchParams.get('conversation')).toBe('c1');
+});
+
+test('抽屉里点工作文件夹会切换工作区并开新会话', async ({ page }) => {
+  await open(page, '/m');
+  await page.getByRole('button', { name: '打开导航' }).click();
+  const drawer = page.getByRole('dialog', { name: '导航菜单' });
+  await drawer.getByRole('button', { name: '支付重构' }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '支付重构', exact: true })).toBeVisible();
+  await expect(page.locator('.mob-msg.user')).toHaveCount(0);
+});
+
+test('抽屉里点运行会切到运行 tab', async ({ page }) => {
+  await open(page, '/m');
+  await page.getByRole('button', { name: '打开导航' }).click();
+  const drawer = page.getByRole('dialog', { name: '导航菜单' });
+  await drawer.getByRole('button', { name: '运行' }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '运行', level: 1 })).toBeVisible();
+});
+
+test('我的首页进入账户子页、返回，并记录 URL', async ({ page }) => {
+  await open(page, '/m?tab=me');
+  await expect(page.getByRole('heading', { name: '我的', level: 1 })).toBeVisible();
+  await page.getByRole('button', { name: /账户与设备/ }).click();
+  await expect(page.getByRole('heading', { name: '账户与设备', level: 1 })).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.get('page')).toBe('account');
+  await page.getByRole('button', { name: '返回' }).click();
+  await expect(page.getByRole('heading', { name: '我的', level: 1 })).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.get('page')).toBeNull();
+});
+
+test('我的子页可用返回键回到首页', async ({ page }) => {
+  await open(page, '/m?tab=me');
+  await page.getByRole('button', { name: /外观/ }).click();
+  await expect(page.getByRole('heading', { name: '外观', level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: '我的', level: 1 })).toBeVisible();
+});
+
+test('查看全部进入完整对话历史并返回工作台', async ({ page }) => {
+  await open(page, '/m');
+  await page.getByRole('button', { name: '打开导航' }).click();
+  const drawer = page.getByRole('dialog', { name: '导航菜单' });
+  await drawer.getByRole('button', { name: '查看全部' }).click();
+  await expect(page.getByRole('heading', { name: '全部对话', level: 1 })).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.get('history')).toBe('1');
+  await page.getByRole('button', { name: '返回' }).click();
+  await expect(page.getByRole('heading', { name: '今天要做什么？' })).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.get('history')).toBeNull();
+});
+
+test('?mobile=0 保留旧界面，不显示新抽屉入口', async ({ page }) => {
+  await open(page, '/m?mobile=0');
+  await expect(page.getByRole('button', { name: '对话', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /收件箱/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: '打开导航' })).toHaveCount(0);
 });
 
 test('最近对话打开会话并把 conversation 写进深链', async ({ page }) => {
@@ -123,6 +211,8 @@ test('最近对话打开会话并把 conversation 写进深链', async ({ page }
 
 test('我的把后台通知压成开关说明与条件提示', async ({ page }) => {
   await open(page, '/m?tab=me');
+  await page.getByRole('button', { name: /通知与推送/ }).click();
+  await expect(page.getByRole('heading', { name: '通知与推送', level: 1 })).toBeVisible();
   await expect(page.getByText('任务需要你时即使浏览器在后台也会提醒，只包含标题与摘要。')).toBeVisible();
   await expect(page.getByText('服务端已关闭后台通知（LAGENT_WEB_PUSH=0）。')).toBeVisible();
   await expect(page.locator('.mob-avatar svg')).toBeVisible();
@@ -130,13 +220,16 @@ test('我的把后台通知压成开关说明与条件提示', async ({ page }) 
 
 test('退出登录只清本机凭证，不撤销设备', async ({ page }) => {
   const { revokes } = await open(page, '/m?tab=me');
-  await page.getByRole('button', { name: '退出登录' }).click();
+  await page.getByRole('button', { name: /退出登录/ }).click();
+  await expect(page.getByRole('heading', { name: '退出登录', level: 1 })).toBeVisible();
+  await page.getByRole('button', { name: '退出登录', exact: true }).click();
   await expect(page.getByRole('heading', { name: '连接你的指挥台' })).toBeVisible();
   expect(revokes).toHaveLength(0);
 });
 
 test('撤销设备会调用 DELETE 并回到配对页', async ({ page }) => {
   const { revokes } = await open(page, '/m?tab=me');
+  await page.getByRole('button', { name: /账户与设备/ }).click();
   await page.getByRole('button', { name: '撤销这台设备' }).click();
   await expect.poll(() => revokes.length).toBe(1);
   expect(revokes[0]).toBe('DELETE');
@@ -145,6 +238,7 @@ test('撤销设备会调用 DELETE 并回到配对页', async ({ page }) => {
 
 test('外观切换写入 boot 并在刷新后保持', async ({ page }) => {
   await open(page, '/m?tab=me');
+  await page.getByRole('button', { name: /外观/ }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await page.getByRole('radio', { name: '深色' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
@@ -152,8 +246,32 @@ test('外观切换写入 boot 并在刷新后保持', async ({ page }) => {
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('lagent:appearance:boot:v1') || 'null')?.theme)).toBe('dark');
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.getByRole('heading', { name: '外观', level: 1 })).toBeVisible();
   await page.getByRole('radio', { name: '浅色' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+});
+
+test('360/375/390 宽度与明暗主题都不横向溢出', async ({ page }) => {
+  await open(page, '/m');
+  const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+  for (const width of [360, 375, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await noOverflow()).toBe(true);
+    await page.getByRole('button', { name: '打开导航' }).click();
+    const drawer = page.getByRole('dialog', { name: '导航菜单' });
+    await expect(drawer).toBeVisible();
+    expect(await noOverflow()).toBe(true);
+    await drawer.getByRole('button', { name: '关闭导航' }).last().click();
+    await expect(drawer).toHaveCount(0);
+
+    await page.locator('.mob-nav').getByRole('button', { name: '我的' }).click();
+    await expect(page.getByRole('heading', { name: '我的', level: 1 })).toBeVisible();
+    expect(await noOverflow()).toBe(true);
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+    expect(await noOverflow()).toBe(true);
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+    await page.locator('.mob-nav').getByRole('button', { name: '工作台' }).click();
+  }
 });
 
 test('Agents 详情只读，用它开始回到工作台并预选', async ({ page }) => {

@@ -228,14 +228,23 @@ function MarketPanel({ market, installed, projects, notify, busy, setBusy, reloa
   const install = async (onConflict?: 'overwrite') => {
     if (!pick) return;
     setBusy('market-install'); setError('');
+    // 覆盖安装可能替换已有 MCP 配置；服务端要求确认时，确认后带 confirmChange 重试。
+    const runInstall = (confirmChange: boolean) => api.workMarketInstall({
+      name: pick.plugin.name,
+      version: pick.version,
+      scope: pick.scope,
+      ...(pick.scope === 'project' ? { projectId: pick.projectId } : {}),
+      ...(onConflict ? { onConflict } : {}),
+      ...(confirmChange ? { confirmChange: true } : {}),
+    });
     try {
-      const result = await api.workMarketInstall({
-        name: pick.plugin.name,
-        version: pick.version,
-        scope: pick.scope,
-        ...(pick.scope === 'project' ? { projectId: pick.projectId } : {}),
-        ...(onConflict ? { onConflict } : {}),
-      });
+      let result;
+      try { result = await runInstall(false); }
+      catch (cause) {
+        if ((cause as { code?: string }).code !== 'MCP_CONFIG_CHANGED') throw cause;
+        if (!window.confirm(`${(cause as Error).message}\n\n确认用这个版本替换现有 MCP 配置？`)) { setError('已取消安装。'); return; }
+        result = await runInstall(true);
+      }
       notify(result.warnings?.length ? `插件已安装；${result.warnings.join('；')}` : '插件已安装。');
       setPick(null); setConflict(false);
       await reload(query);
@@ -252,6 +261,22 @@ function MarketPanel({ market, installed, projects, notify, busy, setBusy, reloa
       await reload(query);
     }
     catch (cause) { notify((cause as Error).message || '操作失败', true); }
+    finally { setBusy(''); }
+  };
+  // 插件更新可能改掉 MCP 命令；服务端拒绝时让用户看清楚再决定，不静默替换。
+  const updatePlugin = async (key: string, id: string, message: string) => {
+    setBusy(key);
+    try {
+      let result;
+      try { result = await api.workMarketUpdate(id); }
+      catch (cause) {
+        if ((cause as { code?: string }).code !== 'MCP_CONFIG_CHANGED') throw cause;
+        if (!window.confirm(`${(cause as Error).message}\n\n确认用新版本替换现有 MCP 配置？`)) { notify('已取消更新。'); return; }
+        result = await api.workMarketUpdate(id, true);
+      }
+      notify(result.warnings?.length ? `${message} ${result.warnings.join('；')}` : message);
+      await reload(query);
+    } catch (cause) { notify((cause as Error).message || '操作失败', true); }
     finally { setBusy(''); }
   };
 
@@ -273,7 +298,7 @@ function MarketPanel({ market, installed, projects, notify, busy, setBusy, reloa
             {plugin.components.mcp.length > 0 && <button type="button" className="sa-link" disabled={Boolean(busy)} onClick={() => void act(`mcp-${plugin.id}`, () => api.workMarketSetMcp(plugin.id, !mcpOn), mcpOn ? '插件 MCP 已停用。' : '插件 MCP 已启用，下次连接时生效。')}>{mcpOn ? '停用 MCP' : '启用 MCP'}</button>}
             <button type="button" className="sa-link" disabled={plugin.enabled || plugin.missing || Boolean(busy)} onClick={() => void act(`enable-${plugin.id}`, () => api.workMarketEnable(plugin.id), '插件已启用。')}>启用</button>
             <button type="button" className="sa-link" disabled={!plugin.enabled || Boolean(busy)} onClick={() => void act(`disable-${plugin.id}`, () => api.workMarketDisable(plugin.id), '插件已停用。')}>停用</button>
-            <button type="button" className="sa-link" disabled={Boolean(busy)} onClick={() => void act(`update-${plugin.id}`, () => api.workMarketUpdate(plugin.id), '插件已更新，旧版本已备份。')}>更新</button>
+            <button type="button" className="sa-link" disabled={Boolean(busy)} onClick={() => void updatePlugin(`update-${plugin.id}`, plugin.id, '插件已更新，旧版本已备份。')}>更新</button>
             <button type="button" className="sa-link" disabled={Boolean(busy)} onClick={() => { if (confirm(`卸载 ${plugin.displayName}？技能与插件目录会先备份。`)) void act(`remove-${plugin.id}`, () => api.workMarketUninstall(plugin.id), '插件已卸载。'); }}><Trash2 size={12} />卸载</button>
           </div>
         </div>;
@@ -320,7 +345,7 @@ function MarketPanel({ market, installed, projects, notify, busy, setBusy, reloa
         </div>
         <div className="sa-ops-row-actions">
           <button type="button" className="sa-button" onClick={() => openPlugin(plugin)}>{current ? '详情' : '安装'}</button>
-          {current && plugin.latest !== current.version && <button type="button" className="sa-link" disabled={Boolean(busy)} onClick={() => void act(`update-${current.id}`, () => api.workMarketUpdate(current.id), '插件已更新。')}>更新到 {plugin.latest}</button>}
+          {current && plugin.latest !== current.version && <button type="button" className="sa-link" disabled={Boolean(busy)} onClick={() => void updatePlugin(`update-${current.id}`, current.id, '插件已更新。')}>更新到 {plugin.latest}</button>}
         </div>
       </div>;
     })}</div>

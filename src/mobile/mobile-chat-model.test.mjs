@@ -62,6 +62,19 @@ test('会话历史按工作区分组，组内按更新时间倒序', () => {
   assert.deepEqual(groups[0].items.map(item => item.id), ['a', 'c']);
 });
 
+test('抽屉最近会话最多 8 条，再按工作区分组', () => {
+  const items = Array.from({ length: 12 }, (_, index) => ({
+    id: `c${index}`,
+    projectId: index % 3 === 0 ? 'p1' : null,
+    updatedAt: `2026-11-${String(25 - index).padStart(2, '0')}T10:00:00.000Z`
+  }));
+  const groups = model.recentConversationsByWorkspace(items, [{ id: 'p1', name: '销售看板' }]);
+  assert.equal(groups.reduce((total, group) => total + group.items.length, 0), 8);
+  assert.deepEqual(groups.map(group => group.label), ['销售看板', '默认工作区']);
+  assert.deepEqual(groups[0].items.map(item => item.id), ['c0', 'c3', 'c6']);
+  assert.deepEqual(groups[1].items.map(item => item.id), ['c1', 'c2', 'c4', 'c5', 'c7']);
+});
+
 test('模型选项：Lagent 按能力过滤，协作方全档位', () => {
   assert.deepEqual(model.lagentEfforts({ efforts: ['low', 'high', 'bogus'] }), ['default', 'low', 'high']);
   assert.deepEqual(model.collaboratorEfforts(), ['default', 'low', 'medium', 'high', 'xhigh', 'max']);

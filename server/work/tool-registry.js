@@ -42,6 +42,9 @@ export function createToolRegistry({ store, listExecutors = () => [], listSkills
   function mcpTools() {
     return listOf(listMcpServers()).flatMap(server => {
       const serverName = text(server.name || server.id, 80);
+      // 设为「禁用」时桥不会暴露任何工具，注册表也不该再列已停用的白名单。
+      const mode = server.toolsMode || (listOf(server.tools).length ? 'list' : 'all');
+      if (mode === 'none') return [];
       return listOf(server.tools).map(tool => {
         const name = text(typeof tool === 'string' ? tool : tool?.name, 120);
         if (!serverName || !name) return null;

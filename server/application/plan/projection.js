@@ -5,6 +5,8 @@ export const publicPlan = (plan, ticketOf = () => null) => ({
   status: plan.status,
   autoRun: plan.autoRun === true,
   ...(typeof plan.summary === 'string' && plan.summary ? { summary: plan.summary } : {}),
+  // 旧计划被重规划后指向后继计划；界面据此提供「查看后继计划」。
+  ...(typeof plan.replannedTo === 'string' && plan.replannedTo ? { replannedTo: plan.replannedTo } : {}),
   ...(typeof plan.replanOf === 'string' && plan.replanOf ? {
     replanOf: plan.replanOf,
     replanFromStep: Number.isSafeInteger(plan.replanFromStep) ? plan.replanFromStep : null,
