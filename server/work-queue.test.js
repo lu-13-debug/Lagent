@@ -1,16 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const stamp = '2026-11-15T10:00:00.000Z';
 
 function fixture(t, overrides = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-work-queue-'));
+  const dir = createTempDir('lagent-work-queue-');
   const store = new Store(dir);
   const executor = { id: 'codex', name: 'Codex CLI', kind: 'cli', available: true, capabilities: [], start() { throw new Error('not used'); }, get() { return null; }, ...overrides };
   const engine = createWorkEngine(store, createExecutorRegistry([executor]), () => {}, {
@@ -19,7 +20,7 @@ function fixture(t, overrides = {}) {
     policy: { allowedExecutors: ['analysis', 'terminal', 'codex'] },
     env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1' }
   });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   return { engine, store };
 }
 

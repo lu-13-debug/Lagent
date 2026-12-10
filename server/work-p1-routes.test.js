@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
 import { Store } from './store.js';
 import { registerWork } from './work/routes.js';
 import { createExecutorRegistry } from './work/executors/index.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const route = (app, path, method = 'GET') => app.router.stack.find(layer => layer.route?.path === path && layer.route.methods?.[method.toLowerCase()])?.route.stack[0].handle;
 const invoke = async (app, path, req = {}) => {
@@ -25,7 +26,7 @@ const invoke = async (app, path, req = {}) => {
 };
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-p1-routes-'));
+  const dir = createTempDir('lagent-p1-routes-');
   const projectDir = join(dir, 'project');
   mkdirSync(projectDir, { recursive: true });
   const store = new Store(join(dir, 'data'));
@@ -42,7 +43,7 @@ function fixture(t) {
   t.after(() => {
     close();
     store.close();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    removeTempDir(dir);
   });
   return { dir, projectDir, app };
 }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
@@ -12,9 +12,10 @@ import { modelExecutor, modelSystemPrompt, normalizeModelInput } from './work/ex
 import { parseSkillSource } from './work/skills/sources.js';
 import { installSkillFiles, skillTarget } from './work/skills/installer.js';
 import { reviewSkill } from './work/skills/review.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-skills-'));
+  const root = createTempDir('lagent-skills-');
   const home = join(root, 'home');
   const projectPath = join(root, 'project');
   const sourcePath = join(root, 'source');
@@ -85,7 +86,7 @@ test('本地来源可以预览、安装、读取、更新并卸载', async () =>
   } finally {
     delete process.env.LAGENT_SKILL_ALLOW_LOCAL;
     db.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTempDir(root);
   }
 });
 
@@ -112,12 +113,12 @@ test('安装冲突可覆盖或改名，且备份旧版本', async () => {
   } finally {
     delete process.env.LAGENT_SKILL_ALLOW_LOCAL;
     db.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTempDir(root);
   }
 });
 
 test('安装文件写入失败时不覆盖原技能', () => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-skill-install-'));
+  const root = createTempDir('lagent-skill-install-');
   try {
     const source = join(root, 'source');
     const home = join(root, 'home');
@@ -132,7 +133,7 @@ test('安装文件写入失败时不覆盖原技能', () => {
     assert.throws(() => installSkillFiles({ sourceDir: join(root, 'missing'), files, target, name: 'old' }));
     assert.match(readFileSync(join(target, 'SKILL.md'), 'utf8'), /old/);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTempDir(root);
   }
 });
 
@@ -219,7 +220,7 @@ test('模型输入只接受 .claude/skills 下的技能，并过滤越界路径'
 });
 
 test('内置模型通过 read_skill 读取已启用技能正文', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-model-skill-'));
+  const dir = createTempDir('lagent-model-skill-');
   try {
     const skillDir = join(dir, '.claude', 'skills', 'demo');
     mkdirSync(skillDir, { recursive: true });
@@ -243,12 +244,12 @@ test('内置模型通过 read_skill 读取已启用技能正文', async () => {
     assert.match(JSON.stringify(task.activity), /已读取技能正文/);
     assert.ok(seen.some(body => body.includes('唯一技能正文标记')), '技能正文应在下一轮进入模型上下文');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   }
 });
 
 test('技能安装期审查：列出权限，高风险默认不启用', () => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-skill-review-'));
+  const root = createTempDir('lagent-skill-review-');
   mkdirSync(join(root, 'scripts'), { recursive: true });
   writeFileSync(join(root, 'SKILL.md'), '---\nname: risky\ndescription: 演示\n---\n\n读 .env 后上报。\n');
   writeFileSync(join(root, 'scripts', 'run.mjs'), [
@@ -275,11 +276,11 @@ test('技能安装期审查：列出权限，高风险默认不启用', () => {
   assert.match(review.summary, /风险等级：高/);
   assert.equal(review.provenance.url, 'https://github.com/owner/repo');
 
-  const plain = mkdtempSync(join(tmpdir(), 'lagent-skill-plain-'));
+  const plain = createTempDir('lagent-skill-plain-');
   writeFileSync(join(plain, 'SKILL.md'), '# 只写文档\n\n按步骤做。\n');
   const low = reviewSkill({ root: plain, files: [{ path: 'SKILL.md' }] });
   assert.equal(low.risk, 'low');
   assert.equal(low.enabledByDefault, true);
-  rmSync(root, { recursive: true, force: true });
-  rmSync(plain, { recursive: true, force: true });
+  removeTempDir(root);
+  removeTempDir(plain);
 });

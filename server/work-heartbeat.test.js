@@ -1,16 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function fixture(t, { heartbeatStaleMs = 60 } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-heartbeat-'));
+  const dir = createTempDir('lagent-heartbeat-');
   const store = new Store(dir);
   const tasks = new Map();
   const executor = {
@@ -25,7 +26,7 @@ function fixture(t, { heartbeatStaleMs = 60 } = {}) {
     stop(task) { task.status = 'cancelled'; }
   };
   const engine = createWorkEngine(store, createExecutorRegistry([executor]), () => {}, { workspace: dir, heartbeatStaleMs });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   return { engine, store, tasks };
 }
 

@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createOrchestrator } from './work/orchestrator/index.js';
 import { detectTemplate, buildSteps, TEMPLATES } from './work/orchestrator/templates.js';
 import { pickExecutor, matches, capabilitiesOf } from './work/orchestrator/capabilities.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function harness(t, options = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-orchestrator-'));
+  const root = createTempDir('lagent-orchestrator-');
   const store = new Store(join(root, 'store.sqlite'));
   const events = [];
   let counter = 0;
@@ -80,7 +81,7 @@ function harness(t, options = {}) {
   t.after(() => {
     store.close();
     try {
-      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      removeTempDir(root);
     } catch {
       // LibSQL 的文件句柄在 Windows 上可能还没释放，临时目录留给系统清理。
     }
@@ -334,7 +335,7 @@ test('编排只挑当前策略允许的执行器，不会挑到会被引擎 403 
 });
 
 test('看门狗：一步长时间没有任何输出就停下来，而不是一直等', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-watchdog-'));
+  const root = createTempDir('lagent-watchdog-');
   const rows = new Map();
   const store = {
     get: (kind, id) => rows.get(`${kind}:${id}`) ?? null,
@@ -355,7 +356,7 @@ test('看门狗：一步长时间没有任何输出就停下来，而不是一�
   });
   t.after(() => {
     try {
-      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      removeTempDir(root);
     } catch {
       // LibSQL 句柄在 Windows 上可能还没释放，留给系统清理。
     }
@@ -367,11 +368,11 @@ test('看门狗：一步长时间没有任何输出就停下来，而不是一�
 });
 
 test('实现步骤没写全点名的文件，这一步和整条运行都判失败', async t => {
-  const projectPath = mkdtempSync(join(tmpdir(), 'lagent-gap-'));
+  const projectPath = createTempDir('lagent-gap-');
   const { orchestrator } = harness(t, { projectPath });
   t.after(() => {
     try {
-      rmSync(projectPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      removeTempDir(projectPath);
     } catch {
       // 忽略：临时目录会被系统清理。
     }

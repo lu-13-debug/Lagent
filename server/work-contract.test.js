@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { contractBrief, missingDeliverables, normalizeContract } from './work/contract.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-contract-'));
+  const dir = createTempDir('lagent-contract-');
   const store = new Store(dir);
   const terminal = {
     id: 'terminal', name: '受控终端', kind: 'tool', available: true, requiresDataset: false, capabilities: ['commands'],
@@ -24,7 +25,7 @@ function fixture(t) {
     // 这个文件只验证契约本身，关掉自动续跑，避免缺交付文件时又排一轮队列。
     env: { ...process.env, LAGENT_AUTO_CONTINUE: '0' }
   });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   return { engine, store, dir };
 }
 
@@ -137,8 +138,8 @@ test('声明了交付清单但文件没落盘时，工单不能报完成', async
 });
 
 test('交付清单缺文件时能逐项报出来', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-deliverables-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('lagent-deliverables-');
+  t.after(() => removeTempDir(dir));
   mkdirSync(join(dir, 'docs'));
   writeFileSync(join(dir, 'docs', '需求分析.md'), '# 需求');
   const contract = normalizeContract({ deliverables: ['docs/需求分析.md', 'docs/实验报告.md', 'sql/schema.sql'] });

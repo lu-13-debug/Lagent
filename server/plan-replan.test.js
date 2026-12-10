@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createWorkEngine } from './work/engine.js';
 import { createApp } from './app.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t, { replan = true, planner } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-plan-replan-'));
+  const dir = createTempDir('lagent-plan-replan-');
   const store = new Store(dir);
   const events = [];
   const executor = {
@@ -33,7 +34,7 @@ function fixture(t, { replan = true, planner } = {}) {
     ...(planner ? { planner } : {}),
   });
   engine.updatePolicy({ requireApproval: true, allowedExecutors: ['terminal'] });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   return { engine, store, events };
 }
 
@@ -246,7 +247,7 @@ test('第二次重规划会合并前一计划的已完成步骤', async t => {
 });
 
 test('开关开启时重规划路由返回后继计划', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-plan-replan-route-on-'));
+  const dir = createTempDir('lagent-plan-replan-route-on-');
   const previous = process.env.LAGENT_PLAN_REPLAN;
   process.env.LAGENT_PLAN_REPLAN = '1';
   const app = createApp({
@@ -261,7 +262,7 @@ test('开关开启时重规划路由返回后继计划', async t => {
   });
   t.after(() => {
     app.locals.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
     if (previous === undefined) delete process.env.LAGENT_PLAN_REPLAN;
     else process.env.LAGENT_PLAN_REPLAN = previous;
   });
@@ -298,13 +299,13 @@ test('开关关闭时重规划接口返回 404，引擎行为不变', async t =>
     error => error.status === 404 && /未启用/.test(error.message),
   );
 
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-plan-replan-route-'));
+  const dir = createTempDir('lagent-plan-replan-route-');
   const previous = process.env.LAGENT_PLAN_REPLAN;
   delete process.env.LAGENT_PLAN_REPLAN;
   const app = createApp({ dataDir: dir, cloud: true, workEnabled: true, serveStatic: false });
   t.after(() => {
     app.locals.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
     if (previous === undefined) delete process.env.LAGENT_PLAN_REPLAN;
     else process.env.LAGENT_PLAN_REPLAN = previous;
   });
@@ -314,7 +315,7 @@ test('开关关闭时重规划接口返回 404，引擎行为不变', async t =>
 });
 
 test('HTTP 层：第三次重规划返回 409 PLAN_REPLAN_LIMIT', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-plan-replan-http-limit-'));
+  const dir = createTempDir('lagent-plan-replan-http-limit-');
   const previous = process.env.LAGENT_PLAN_REPLAN;
   process.env.LAGENT_PLAN_REPLAN = '1';
   const app = createApp({
@@ -326,7 +327,7 @@ test('HTTP 层：第三次重规划返回 409 PLAN_REPLAN_LIMIT', async t => {
   });
   t.after(() => {
     app.locals.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
     if (previous === undefined) delete process.env.LAGENT_PLAN_REPLAN;
     else process.env.LAGENT_PLAN_REPLAN = previous;
   });
@@ -353,7 +354,7 @@ test('HTTP 层：第三次重规划返回 409 PLAN_REPLAN_LIMIT', async t => {
 });
 
 test('HTTP 层：并发重规划只有一个 201，落败方返回 409', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-plan-replan-http-race-'));
+  const dir = createTempDir('lagent-plan-replan-http-race-');
   const previous = process.env.LAGENT_PLAN_REPLAN;
   process.env.LAGENT_PLAN_REPLAN = '1';
   let release;
@@ -373,7 +374,7 @@ test('HTTP 层：并发重规划只有一个 201，落败方返回 409', async t
   });
   t.after(() => {
     app.locals.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
     if (previous === undefined) delete process.env.LAGENT_PLAN_REPLAN;
     else process.env.LAGENT_PLAN_REPLAN = previous;
   });

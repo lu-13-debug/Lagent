@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
@@ -9,6 +9,7 @@ import { Store } from './store.js';
 import { registerWork } from './work/routes.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { createCheckpointService } from './work/checkpoints.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const git = (root, args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const route = (app, path, method = 'GET') => app.router.stack
@@ -28,10 +29,10 @@ const invoke = async (app, path, req = {}) => {
 };
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-checkpoint-routes-'));
+  const dir = createTempDir('lagent-checkpoint-routes-');
   // 应用自己的数据库不能放在被检查点的项目目录里：回滚时会把还在使用的 sqlite/-shm
   // 当成项目文件覆盖，Windows 上直接报 UNKNOWN copyfile 错误。
-  const storeDir = mkdtempSync(join(tmpdir(), 'lagent-checkpoint-store-'));
+  const storeDir = createTempDir('lagent-checkpoint-store-');
   const store = new Store(storeDir);
   git(dir, ['init']);
   git(dir, ['config', 'user.email', 'test@example.com']);
@@ -50,7 +51,7 @@ function fixture(t) {
   const app = express();
   app.use(express.json());
   const close = registerWork(app, store, createExecutorRegistry([executor]), { workspace: dir, ownerId: 'local' });
-  t.after(() => { close(); store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); rmSync(storeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+  t.after(() => { close(); store.close(); removeTempDir(dir); removeTempDir(storeDir); });
   return { dir, store, app };
 }
 

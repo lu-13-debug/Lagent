@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
 import { Store } from './store.js';
 import { registerWork } from './work/routes.js';
 import { createExecutorRegistry } from './work/executors/index.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 // 审批中心按开关启用；本文件单独跑，开关只影响这个进程。
 process.env.LAGENT_APPROVALS = '1';
@@ -30,7 +31,7 @@ const invoke = async (app, path, req = {}) => {
 };
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-approvals-routes-'));
+  const dir = createTempDir('lagent-approvals-routes-');
   const store = new Store(join(dir, 'data'));
   const app = express();
   app.use(express.json());
@@ -64,7 +65,7 @@ function fixture(t) {
   t.after(() => {
     close();
     store.close();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    removeTempDir(dir);
   });
   return { app, engine, store, executor };
 }

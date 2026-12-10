@@ -1,18 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from './app.js';
 import { normalizeMcpServers } from './work/mcp-client.js';
 import { createToolRegistry } from './work/tool-registry.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-mcp-routes-'));
+  const dir = createTempDir('lagent-mcp-routes-');
   const app = createApp({ dataDir: dir, cloud: true, workEnabled: true, serveStatic: false });
   t.after(() => {
     app.locals.close();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    removeTempDir(dir);
   });
   return { app, store: app.locals.store, dir };
 }

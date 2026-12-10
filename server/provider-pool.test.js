@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { CredentialVault } from './credential-vault.js';
 import { createProviderPool } from './provider-pool.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-pool-'));
+  const dir = createTempDir('lagent-pool-');
   const store = new Store(dir);
   let time = Date.parse('2026-11-14T08:00:00.000Z');
   const vault = new CredentialVault({ store, ownerId: 'alice', masterKey: Buffer.alloc(32, 7) });
@@ -16,7 +17,7 @@ function fixture(t) {
   const make = name => vault.create({ name, provider: 'OpenAI 兼容', baseUrl: 'https://api.example.com/v1', protocol: 'chat-completions', apiKey: `${name}-${'x'.repeat(20)}` });
   const a = make('key-a');
   const b = make('key-b');
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   return { dir, store, vault, pool, a, b, advance: ms => { time += ms; }, now: () => time };
 }
 

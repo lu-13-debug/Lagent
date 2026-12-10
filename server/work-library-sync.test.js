@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { workStore } from './work/store.js';
 import { createLibrarySync } from './work/library-sync.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-library-'));
+  const dir = createTempDir('lagent-library-');
   const projectPath = join(dir, 'project');
   const store = new Store(join(dir, 'data'));
   const db = workStore(store, () => {});
@@ -22,7 +23,7 @@ function fixture(t) {
   const state = { digest: '项目记忆：上次改过同步器。' };
   const memory = { digest: () => state.digest };
   const library = createLibrarySync(db, { projects, memory, now: () => Date.parse('2026-11-14T09:00:00.000Z') });
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   return { dir, projectPath, store, db, library, changes, state };
 }
 

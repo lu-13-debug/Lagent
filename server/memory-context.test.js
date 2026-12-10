@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createMemoryNotes } from './work/memory-notes.js';
 import { createMemoryInjection } from './work/memory-inject.js';
 import { createProjectMemoryContext } from './work/memory-context.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 test('没有可注入笔记时继续使用旧 digest，第一条 confirmed 后才切换', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-memory-context-'));
+  const dir = createTempDir('lagent-memory-context-');
   const store = new Store(dir);
   const notes = createMemoryNotes(store, { ownerId: 'local', masterEnabled: true });
   const injection = createMemoryInjection({ store, memoryNotes: notes });
@@ -20,7 +21,7 @@ test('没有可注入笔记时继续使用旧 digest，第一条 confirmed 后�
   const context = createProjectMemoryContext({ memory, memoryInjection: injection });
   t.after(() => {
     store.close();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    removeTempDir(dir);
   });
   notes.saveSettings('p1', { enabled: true });
   const project = { id: 'p1', name: 'Lagent' };

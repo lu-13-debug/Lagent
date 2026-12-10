@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
@@ -8,6 +8,7 @@ import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { browserExecutor, validateBrowserInput } from './work/executors/browser.js';
 import { githubExecutor, validateGithubInput } from './work/executors/github.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 async function waitFor(predicate, message = '等待条件超时', timeoutMs = 2500) {
   const deadline = Date.now() + timeoutMs;
@@ -19,9 +20,9 @@ async function waitFor(predicate, message = '等待条件超时', timeoutMs = 25
 }
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-external-'));
+  const dir = createTempDir('lagent-external-');
   const store = new Store(dir);
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   return { dir, store };
 }
 
@@ -362,7 +363,7 @@ test('E3 GitHub file/checks 摘要、大小上限、HTTP 错误与超时脱敏',
 });
 
 test('E3 Work 对 browser/github 先审批后执行并只公开白名单 artifacts', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-e3-work-'));
+  const dir = createTempDir('lagent-e3-work-');
   const store = new Store(dir);
   const events = [];
   const harness = browserHarness({ evaluate: async () => ({ title: 'Public', text: 'visible', links: [], truncated: false }) });
@@ -387,7 +388,7 @@ test('E3 Work 对 browser/github 先审批后执行并只公开白名单 artifac
   };
   const registry = createExecutorRegistry([analysis, browser, github]);
   const engine = createWorkEngine(store, registry, event => events.push(event), { policy: { allowedExecutors: ['browser', 'github'], requireApproval: true }, env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1' } });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
 
   const agents = engine.bootstrap().agents;
   assert.equal(agents.find(agent => agent.id === 'browser').status, 'available');

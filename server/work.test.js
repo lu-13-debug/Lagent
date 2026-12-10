@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { EventEmitter } from 'node:events';
@@ -11,9 +11,10 @@ import { workStore } from './work/store.js';
 import { createApp } from './app.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { terminalExecutor, validateTerminalInput } from './work/executors/terminal.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t, options = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-work-'));
+  const dir = createTempDir('lagent-work-');
   const store = new Store(dir);
   const events = [];
   const starts = [];
@@ -44,7 +45,7 @@ function fixture(t, options = {}) {
   open();
   // 这些用例验证的是「先批准再执行」的审批链路，需要显式打开该策略；产品默认已改成直接执行。
   engine.updatePolicy({ requireApproval: true, allowedExecutors: ['terminal'] });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   return {
     engine,
     store,
@@ -237,9 +238,9 @@ test('Work SSE 支持 Last-Event-ID 断线重放', () => {
 });
 
 test('创建接口支持 Idempotency-Key 重放与冲突', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-idem-'));
+  const dir = createTempDir('lagent-idem-');
   const app = createApp({ dataDir: join(dir, 'data'), workEnabled: true });
-  t.after(() => { app.locals.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+  t.after(() => { app.locals.close(); removeTempDir(dir); });
   const invoke = (body, key) => {
     let output; const headers = {};
     const req = { body, get: name => String(name).toLowerCase() === 'idempotency-key' ? key : '' };
@@ -275,9 +276,9 @@ test('创建接口支持 Idempotency-Key 重放与冲突', async t => {
 });
 
 test('运行详情汇总各步骤工单的共享用量', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-work-run-usage-'));
+  const dir = createTempDir('lagent-work-run-usage-');
   const app = createApp({ dataDir: dir, cloud: true, workEnabled: true, serveStatic: false });
-  t.after(() => { app.locals.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.locals.close(); removeTempDir(dir); });
   const plan = call(app, '/api/work/plans', {
     body: { goal: '用量汇总', autoRun: false, steps: [
       { executorId: 'terminal', text: '第一步', executorInput: { program: 'pwd', args: [] } },
@@ -297,10 +298,10 @@ test('运行详情汇总各步骤工单的共享用量', async t => {
 });
 
 test('Work默认关闭，开启后契约路由与 SSE 可用', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-work-app-'));
+  const dir = createTempDir('lagent-work-app-');
   const app = createApp({ dataDir: join(dir, 'enabled'), workEnabled: true });
   const old = createApp({ dataDir: join(dir, 'old'), workEnabled: false });
-  t.after(() => { app.locals.close(); old.locals.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.locals.close(); old.locals.close(); removeTempDir(dir); });
   assert.equal(route(old, '/api/work/bootstrap'), undefined);
   assert.equal(call(old, '/api/runtime').capabilities.superagent, undefined);
   assert.equal(call(app, '/api/runtime').capabilities.superagent, true);
@@ -475,11 +476,11 @@ test('E1 执行器注册表校验 ID、可用性与真实 bootstrap 投影', t =
   assert.throws(() => registry.requireAvailable('offline'), /不可用/);
   assert.throws(() => createExecutorRegistry([terminal, { ...terminal }]), /重复/);
 
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-executor-registry-'));
+  const dir = createTempDir('lagent-executor-registry-');
   const store = new Store(dir);
   const engine = createWorkEngine(store, registry);
   engine.updatePolicy({ requireApproval: true, allowedExecutors: ['terminal'] });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   assert.throws(() => engine.command({ text: '未知执行器', executorId: 'missing' }), { status: 400 });
   assert.throws(() => engine.command({ text: '不可用执行器', executorId: 'offline' }), { status: 400 });
   const ticket = engine.command({ text: '默认执行器' });
@@ -494,7 +495,7 @@ test('E1 执行器注册表校验 ID、可用性与真实 bootstrap 投影', t =
 });
 
 test('E1 terminal command 批准前冻结输入，批准后才启动并生成 terminal report', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-terminal-engine-'));
+  const dir = createTempDir('lagent-terminal-engine-');
   const store = new Store(dir);
   const spawned = [];
   const terminal = terminalExecutor({
@@ -508,7 +509,7 @@ test('E1 terminal command 批准前冻结输入，批准后才启动并生成 te
   });
   const engine = createWorkEngine(store, createExecutorRegistry([terminal]));
   engine.updatePolicy({ requireApproval: true, allowedExecutors: ['terminal'] });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
 
   const ticket = engine.command({
     text: '检查工作区状态',
@@ -560,9 +561,9 @@ test('E1 terminal 白名单、输出截断、环境过滤、超时、非零退�
   assert.throws(() => validateTerminalInput({ program: 'ls', args: ['../secret'] }), { status: 400 });
   assert.throws(() => validateTerminalInput({ program: 'pwd', args: ['-a'] }), { status: 400 });
 
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-terminal-unit-'));
+  const dir = createTempDir('lagent-terminal-unit-');
   const store = new Store(dir);
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   const run = async (name, child, options = {}) => {
     let captured;
     const executor = terminalExecutor({
@@ -634,7 +635,7 @@ test('E1 terminal 白名单、输出截断、环境过滤、超时、非零退�
 });
 
 test('E1 terminal 非零退出通过 Work failed report 暴露退出码', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-terminal-report-'));
+  const dir = createTempDir('lagent-terminal-report-');
   const store = new Store(dir);
   const terminal = terminalExecutor({
     store,
@@ -644,7 +645,7 @@ test('E1 terminal 非零退出通过 Work failed report 暴露退出码', async 
   });
   const engine = createWorkEngine(store, createExecutorRegistry([terminal]));
   engine.updatePolicy({ requireApproval: true, allowedExecutors: ['terminal'] });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   const ticket = engine.command({
     text: '失败命令',
     executorId: 'terminal',
@@ -659,11 +660,11 @@ test('E1 terminal 非零退出通过 Work failed report 暴露退出码', async 
 });
 
 test('E1 Work app 注册 terminal，cloud 账号使用各自 dataDir 作为 cwd', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-terminal-app-'));
+  const dir = createTempDir('lagent-terminal-app-');
   const apps = [];
   t.after(() => {
     for (const app of apps) app.locals.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
   const run = async account => {
     const app = createApp({ dataDir: join(dir, account), cloud: true, workEnabled: true });
@@ -813,9 +814,9 @@ test('E8 父子工单按工作区隔离，其他工作区不可查看或交接',
 });
 
 test('E8 handoff action 首次返回 201，重复交接返回 200 和同一子工单', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-work-handoff-route-'));
+  const dir = createTempDir('lagent-work-handoff-route-');
   const app = createApp({ dataDir: dir, cloud: true, workEnabled: true });
-  t.after(() => { app.locals.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.locals.close(); removeTempDir(dir); });
   const source = call(app, '/api/work/command', {
     body: { text: 'HTTP 交接源', executorId: 'terminal', executorInput: { program: 'pwd', args: [] } }
   }).ticket;
@@ -906,9 +907,9 @@ test('E9 计划推进在重启后保持幂等', async t => {
 });
 
 test('E9 计划路由创建、查询与取消', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-work-plan-route-'));
+  const dir = createTempDir('lagent-work-plan-route-');
   const app = createApp({ dataDir: dir, cloud: true, workEnabled: true, serveStatic: false });
-  t.after(() => { app.locals.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.locals.close(); removeTempDir(dir); });
   const created = call(app, '/api/work/plans', {
     body: { goal: '路由计划', clientRequestId: 'plan-route', autoRun: false, steps: [
       { executorId: 'terminal', text: '第一步', executorInput: { program: 'pwd', args: [] } },
@@ -1001,7 +1002,7 @@ test('E10 前序步骤把完整报告传给后续步骤，而不是只传 300 �
   const artifact = readFileSync(join(tmpdir(), 'lagent-runs', plan.id, '01-terminal.md'), 'utf8');
   assert.match(artifact, /审查结论尾部/);
   assert.ok(artifact.length > 3000, '步骤产物不能只剩摘要开头');
-  t.after(() => rmSync(join(tmpdir(), 'lagent-runs', plan.id), { recursive: true, force: true }));
+  t.after(() => removeTempDir(join(tmpdir(), 'lagent-runs', plan.id)));
 });
 
 test('E10 窗口桥不可用时仍能生成规划建议', async t => {
@@ -1026,9 +1027,9 @@ test('E10 规划输出非法或规划器缺失时拒绝', async t => {
 });
 
 test('E10 规划建议路由只返回步骤且不创建工单', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-work-plan-suggest-'));
+  const dir = createTempDir('lagent-work-plan-suggest-');
   const app = createApp({ dataDir: dir, cloud: true, workEnabled: true, serveStatic: false, workPlanner: async () => ({ steps: [{ executorId: 'terminal', text: '查看目录' }, { executorId: 'terminal', text: '确认版本' }] }) });
-  t.after(() => { app.locals.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.locals.close(); removeTempDir(dir); });
   let output;
   const res = { status() { return this; }, json(value) { output = value; return this; }, set() { return this; }, flushHeaders() {}, write() {}, end() {} };
   await route(app, '/api/work/plans/suggest')({ body: { goal: '查看项目', executors: ['terminal'] } }, res);
@@ -1118,7 +1119,7 @@ test('P1 计划步骤 reject 后可 resume，失败计划可 retry 复活', asyn
 });
 
 test('CLI 完成摘要优先使用执行器报告正文，而不是通用「执行完成」', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-cli-summary-'));
+  const dir = createTempDir('lagent-cli-summary-');
   const store = new Store(dir);
   const executor = {
     id: 'opencode', name: 'OpenCode', kind: 'cli', available: true, requiresDataset: false, capabilities: ['cli'],
@@ -1132,7 +1133,7 @@ test('CLI 完成摘要优先使用执行器报告正文，而不是通用「执�
     resume() {}
   };
   const engine = createWorkEngine(store, createExecutorRegistry([executor]), () => {}, { env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1', LAGENT_ALLOW_UNMANAGED_EXTERNAL: '1' } });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   engine.updatePolicy({ requireApproval: false, allowedExecutors: ['opencode'] });
   const ticket = engine.command({ text: '只读评审', executorId: 'opencode' });
   if (engine.detail(ticket.id).ticket.status === 'awaiting_review') engine.action(ticket.id, 'approve');
@@ -1210,7 +1211,7 @@ test('P1 重启后读取已持久化策略不因实体 id 字段崩溃', async t
 });
 
 test('P2 窗口桥 API 列出、读取、发送并写脱敏审计', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-window-api-'));
+  const dir = createTempDir('lagent-window-api-');
   const calls = [];
   const bridge = {
     listWindows: async () => [{ id: '42', handle: 42, pid: 7, process: 'Codex', title: 'Codex 窗口' }],
@@ -1218,7 +1219,7 @@ test('P2 窗口桥 API 列出、读取、发送并写脱敏审计', async t => {
     sendToWindow: async (handle, text, options) => { calls.push(['send', handle, text, options.submit]); return { ok: true, process: 'Codex', submitted: options.submit }; }
   };
   const app = createApp({ dataDir: dir, workEnabled: true, serveStatic: false, windowBridge: bridge });
-  t.after(() => { app.locals.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.locals.close(); removeTempDir(dir); });
   const invoke = async (path, req = {}) => {
     let output;
     const res = { status() { return this; }, json(value) { output = value; return this; }, set() { return this; }, flushHeaders() {}, write() {}, end() {} };

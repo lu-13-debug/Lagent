@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Store } from './store.js';
@@ -9,6 +9,7 @@ import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { codexExecutor } from './work/executors/codex.js';
 import { claudeCodeExecutor } from './work/executors/claude-code.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 async function waitFor(predicate, message = '等待条件超时', timeoutMs = 2500) {
   const deadline = Date.now() + timeoutMs;
@@ -38,7 +39,7 @@ function fakeCliChild(stdout) {
 const jsonl = events => events.map(event => JSON.stringify(event)).join('\n') + '\n';
 
 test('E2 Work CLI approval freezes input and projects sanitized report/SSE', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-cli-work-'));
+  const dir = createTempDir('lagent-cli-work-');
   const store = new Store(dir);
   const spawned = { codex: [], 'claude-code': [] };
   const events = [];
@@ -85,7 +86,7 @@ test('E2 Work CLI approval freezes input and projects sanitized report/SSE', asy
   t.after(() => {
     engine.close();
     store.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
 
   const codexTicket = engine.command({

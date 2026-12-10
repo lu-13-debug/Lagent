@@ -1,17 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Store } from './store.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 const module = await import('./credential-vault.js').catch(() => ({}));
 const masterKey = Buffer.alloc(32, 7).toString('base64');
 const input = { name: '工作凭据', provider: 'OpenAI', baseUrl: 'https://api.openai.com/v1', protocol: 'responses', apiKey: 'fake-secret-key-1234' };
 function setup(t) {
   assert.equal(typeof module.CredentialVault, 'function', '必须提供加密凭据库');
-  const dir = mkdtempSync(path.join(tmpdir(), 'vault-test-'));
+  const dir = createTempDir('vault-test-');
   let store = new Store(dir);
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   return { get store() { return store; }, restart() { store.close(); store = new Store(dir); return store; } };
 }
 test('凭据密文持久保存，重启可解密且公开数据不含秘密', t => {

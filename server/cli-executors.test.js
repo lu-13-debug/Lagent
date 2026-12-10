@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Store } from './store.js';
 import { codexExecutor, parseCodexOutput } from './work/executors/codex.js';
 import { claudeCodeExecutor, parseClaudeOutput } from './work/executors/claude-code.js';
 import { cliEnvironment, createCliExecutor, normalizeCliInput, writablePrompt } from './work/executors/cli.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 async function waitFor(predicate, message = '等待条件超时', timeoutMs = 2500) {
   const deadline = Date.now() + timeoutMs;
@@ -19,12 +20,12 @@ async function waitFor(predicate, message = '等待条件超时', timeoutMs = 25
 }
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-cli-'));
+  const dir = createTempDir('lagent-cli-');
   const binary = join(dir, 'fake-cli.exe');
   writeFileSync(binary, '');
   if (process.platform !== 'win32') chmodSync(binary, 0o755);
   const store = new Store(dir);
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   return { dir, binary, store };
 }
 

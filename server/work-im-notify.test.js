@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHmac } from 'node:crypto';
 import { Store } from './store.js';
 import { createImNotifier } from './work/im-notify.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-im-'));
+  const dir = createTempDir('lagent-im-');
   const store = new Store(join(dir, 'data'));
   const calls = [];
   const requests = [];
@@ -27,7 +28,7 @@ function fixture(t) {
       return { ok: true, status: 200 };
     }
   });
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   return { dir, store, engine, im, calls, requests };
 }
 
@@ -114,7 +115,7 @@ test('通知按渠道事件过滤，用量告警单独推送', async t => {
 });
 
 test('容器部署只设置 PUBLIC_URL 时也能生成审批链接', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-im-'));
+  const dir = createTempDir('lagent-im-');
   const store = new Store(join(dir, 'data'));
   const requests = [];
   const im = createImNotifier({
@@ -123,7 +124,7 @@ test('容器部署只设置 PUBLIC_URL 时也能生成审批链接', async t => 
     env: { PUBLIC_URL: 'https://cloud.example' },
     fetchImpl: async (url, init) => { requests.push({ url, body: JSON.parse(init.body) }); return { ok: true, status: 200 }; }
   });
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   im.saveChannel({ name: '研发群', kind: 'slack', webhookUrl: 'https://hooks.example/services/abc', events: ['ticket'] });
   assert.equal(im.list().baseUrl, 'https://cloud.example');
   await im.onEvent({ id: 'evt-1', type: 'ticket', ticketId: 'ticket-1', payload: { id: 'ticket-1', title: '发布前检查', status: 'awaiting_review', summary: '请确认' } });

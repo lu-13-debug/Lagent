@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
@@ -9,8 +9,9 @@ import { workStore } from './work/store.js';
 import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { claudeCodeExecutor } from './work/executors/claude-code.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
-const scratch = () => mkdtempSync(join(tmpdir(), 'lagent-rename-'));
+const scratch = () => createTempDir('lagent-rename-');
 
 test('P1 工作文件夹与会话可重命名，首条消息自动命名且项目摘要带工单计数', t => {
   const root = scratch();
@@ -20,7 +21,7 @@ test('P1 工作文件夹与会话可重命名，首条消息自动命名且项�
   const home = join(root, 'home');
   mkdirSync(home, { recursive: true });
   const service = projectService(workStore(store, () => {}), { home });
-  t.after(() => { store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { store.close(); removeTempDir(root); });
 
   const { project } = service.importProject({ path: projectDir });
   const chat = service.createChat(project.id, { executorId: 'claude-code' });

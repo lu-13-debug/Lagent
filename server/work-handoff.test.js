@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
@@ -8,9 +8,10 @@ import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { handoffBrief, normalizeHandoff } from './work/handoff.js';
 import { createMcpHandler } from './work/mcp.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-handoff-'));
+  const dir = createTempDir('lagent-handoff-');
   const store = new Store(dir);
   const cli = {
     id: 'codex', name: 'Codex Mock', kind: 'cli', available: true, requiresDataset: false, capabilities: ['code'],
@@ -22,7 +23,7 @@ function fixture(t) {
     get() { return null; }
   };
   const engine = createWorkEngine(store, createExecutorRegistry([cli]), () => {}, { workspace: dir, env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1', LAGENT_ALLOW_UNMANAGED_EXTERNAL: '1' }, policy: { allowedExecutors: ['codex'] } });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   return { engine, store, dir };
 }
 

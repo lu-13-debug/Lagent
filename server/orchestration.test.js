@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createOrchestrationService } from './work/orchestration.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-orch-'));
+  const dir = createTempDir('lagent-orch-');
   const store = new Store(dir);
   let time = Date.parse('2026-11-28T10:00:00.000Z');
   const events = [];
@@ -17,7 +18,7 @@ function fixture(t) {
     clock: () => new Date(time).toISOString(),
     unverifiableMs: 60_000
   });
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   return { orch, events, store, advance: ms => { time += ms; } };
 }
 

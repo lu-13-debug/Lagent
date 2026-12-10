@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createToolRegistry } from './work/tool-registry.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-tools-'));
+  const dir = createTempDir('lagent-tools-');
   const store = new Store(dir);
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   const registry = createToolRegistry({
     store,
     listExecutors: () => [
@@ -68,9 +69,9 @@ test('工具注册表：启停与风险级别落库，可恢复默认', t => {
 });
 
 test('工具注册表：停用的 MCP 服务器与技能仍列出，但标记不可用', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-tools-off-'));
+  const dir = createTempDir('lagent-tools-off-');
   const store = new Store(dir);
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   const registry = createToolRegistry({
     store,
     listExecutors: () => [],

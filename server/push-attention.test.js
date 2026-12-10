@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
 import { Store } from './store.js';
 import { registerWork } from './work/routes.js';
 import { createExecutorRegistry } from './work/executors/index.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-push-attention-'));
+  const dir = createTempDir('lagent-push-attention-');
   const store = new Store(join(dir, 'data'));
   const sent = [];
   const fakePush = {
@@ -25,7 +26,7 @@ function fixture(t) {
   const app = express();
   app.use(express.json());
   const close = registerWork(app, store, createExecutorRegistry([executor]), { workspace: dir, ownerId: 'local', webPush: fakePush });
-  t.after(() => { close(); store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+  t.after(() => { close(); store.close(); removeTempDir(dir); });
   return { app, store, sent };
 }
 

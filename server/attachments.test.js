@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import http from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -11,9 +11,10 @@ import sharp from 'sharp';
 import { createAttachmentService, sanitizeAttachmentName, sanitizeTaskId } from './work/attachments.js';
 import { registerAttachmentRoutes } from './work/attachment-routes.js';
 import { createWorkTelemetry } from './work/telemetry.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t, { limits, projectPath, prepare } = {}) {
-  const root = mkdtempSync(path.join(tmpdir(), 'lagent-attachments-'));
+  const root = createTempDir('lagent-attachments-');
   const project = { id: 'p1', name: '演示项目', path: projectPath || path.join(root, 'project'), remote: false };
   mkdirSync(project.path, { recursive: true });
   const other = { id: 'p2', name: '另一个项目', path: path.join(root, 'other'), remote: false };
@@ -26,7 +27,7 @@ function fixture(t, { limits, projectPath, prepare } = {}) {
     limits,
     ...(prepare ? { prepare } : {})
   });
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeTempDir(root));
   return { root, project, other, attachments };
 }
 

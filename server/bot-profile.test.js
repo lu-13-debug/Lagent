@@ -1,18 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createBotProfileService } from './work/bot-profile.js';
 import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function profileFixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-bot-profile-'));
+  const dir = createTempDir('lagent-bot-profile-');
   const store = new Store(dir);
   const profiles = createBotProfileService(store, { now: () => '2026-11-28T08:00:00.000Z' });
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   return { store, profiles };
 }
 
@@ -49,7 +50,7 @@ test('身份档案：拒绝非文本、超长与疑似密钥', t => {
 });
 
 test('身份档案：作为稳定前缀注入项目任务的提示词', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-bot-inject-'));
+  const dir = createTempDir('lagent-bot-inject-');
   const store = new Store(dir);
   let captured = '';
   const executor = {
@@ -67,7 +68,7 @@ test('身份档案：作为稳定前缀注入项目任务的提示词', t => {
     policy: { allowedExecutors: ['model'], requireApproval: false },
     env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1' }
   });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
 
   engine.saveBotProfile('model', { soul: 'SOUL-固定身份', memory: 'MEMORY-长期记忆' });
   const { project } = engine.importProject({ path: dir });

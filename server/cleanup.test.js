@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, utimesSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync, utimesSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { CLUTTER, pruneClutter } from './work/cleanup.js';
+import { createTempDir } from './test-temp.js';
 
-const temp = (prefix = 'cleanup-') => mkdtempSync(path.join(os.tmpdir(), prefix));
+const temp = (prefix = 'cleanup-') => createTempDir(prefix);
 
 test('执行期间新出现的脚手架会被清掉，之前就在的不动', () => {
   const root = temp();

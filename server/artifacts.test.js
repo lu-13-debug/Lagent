@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { artifactGap, describeGap, expectedFiles, missingFiles } from './work/artifacts.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 test('从目标文本里认出被点名的文件，忽略链接与目录名', () => {
   const names = expectedFiles('做一个贪吃蛇：写 index.html、styles.css 与 game.js，README.md 里写说明；参考 https://example.com/a.js 和 node_modules/x/y.js');
@@ -13,8 +14,8 @@ test('从目标文本里认出被点名的文件，忽略链接与目录名', ()
 });
 
 test('缺文件能算出来，越界的名字不当产出', t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifacts-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('artifacts-');
+  t.after(() => removeTempDir(dir));
   fs.mkdirSync(path.join(dir, 'src'));
   fs.writeFileSync(path.join(dir, 'src/app.js'), '// ok');
   assert.deepEqual(missingFiles(dir, ['src/app.js', 'input.js']), ['input.js']);

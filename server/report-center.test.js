@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createReportCenter } from './work/report-center.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function seed(t) {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-reports-'));
+  const root = createTempDir('lagent-reports-');
   const store = new Store(join(root, 'store.sqlite'));
-  t.after(() => { store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { store.close(); removeTempDir(root); });
   store.put('work-project', { id: 'p1', name: '实验软件', path: root, createdAt: '2026-11-01T00:00:00.000Z' });
   store.put('work-project', { id: 'p2', name: '另一个项目', path: root, createdAt: '2026-11-01T00:00:00.000Z' });
   store.put('work-conversation', { id: 'c1', title: '鉴权审查', goal: '审查鉴权', projectId: 'p1', participants: ['model', 'claude-code'], turns: [], createdAt: '2026-11-02T00:00:00.000Z' });

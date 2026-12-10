@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import { createProviderRegistry, resolveLocalCommand, withNodeProviders } from './work/providers.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fakeSpawn(version = '1.2.3') {
   const calls = [];
@@ -25,8 +26,8 @@ function fakeSpawn(version = '1.2.3') {
 }
 
 test('Provider 按 PATH、PATHEXT 解析 Windows 命令', { skip: process.platform !== 'win32' }, t => {
-  const dir = mkdtempSync(join(tmpdir(), 'provider-path-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('provider-path-');
+  t.after(() => removeTempDir(dir));
   writeFileSync(join(dir, 'agent.CMD'), '');
   const resolved = resolveLocalCommand('agent', { PATH: dir, PATHEXT: '.EXE;.CMD' });
   assert.equal(resolved.command.toLowerCase(), join(dir, 'agent.CMD').toLowerCase());
@@ -35,8 +36,8 @@ test('Provider 按 PATH、PATHEXT 解析 Windows 命令', { skip: process.platfo
 });
 
 test('Provider 解析 npm 垫片里的 node 入口，绕开 cmd 代码页问题', { skip: process.platform !== 'win32' }, t => {
-  const dir = mkdtempSync(join(tmpdir(), 'provider-shim-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('provider-shim-');
+  t.after(() => removeTempDir(dir));
   const entry = join(dir, 'node_modules', '@scope', 'pkg', 'dist', 'cli.js');
   mkdirSync(join(entry, '..'), { recursive: true });
   writeFileSync(entry, '');
@@ -109,8 +110,8 @@ test('Provider 忽略桌面探测失败，其余探测保持正常', async () =>
 });
 
 test('Provider 探测版本、登录状态并缓存', { skip: process.platform !== 'win32' }, async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'provider-probe-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('provider-probe-');
+  t.after(() => removeTempDir(dir));
   writeFileSync(join(dir, 'dsh.exe'), '');
   const fake = fakeSpawn('9.8.7');
   let clock = 1000;

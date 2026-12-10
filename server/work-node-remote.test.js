@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import { createServer } from 'node:http';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
@@ -12,6 +12,7 @@ import { createNodeHub } from './work/node-hub.js';
 import { registerNodeRoutes } from './work/node-routes.js';
 import { projectService } from './work/projects.js';
 import { createWorkEngine } from './work/engine.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function memoryStore() {
   const rows = new Map();
@@ -183,7 +184,7 @@ test('节点进程重启：上一进程运行中的任务明确失败，令牌�
 });
 
 test('远程项目：导入不校验服务器本地路径，绑定后派发使用那台电脑的路径', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-node-remote-'));
+  const root = createTempDir('lagent-node-remote-');
   const home = join(root, 'home');
   mkdirSync(home, { recursive: true });
   const store = new Store(join(root, 'data'));
@@ -213,7 +214,7 @@ test('远程项目：导入不校验服务器本地路径，绑定后派发使�
     nodeHub: () => hub,
     home
   });
-  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(root); });
 
   // 服务器上不存在 D:\work\demo，远程导入不应报错。
   const imported = engine.importProject({ nodeId: 'pc-remote-1', path: 'D:\\work\\demo', name: '远程项目' });
@@ -263,7 +264,7 @@ test('远程项目：导入不校验服务器本地路径，绑定后派发使�
 });
 
 test('远程项目建计划不校验服务器本地路径，路径交给那台电脑执行', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-node-remote-plan-'));
+  const root = createTempDir('lagent-node-remote-plan-');
   const home = join(root, 'home');
   mkdirSync(home, { recursive: true });
   const store = new Store(join(root, 'data'));
@@ -279,7 +280,7 @@ test('远程项目建计划不校验服务器本地路径，路径交给那台�
     env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1', LAGENT_ALLOW_UNMANAGED_EXTERNAL: '1' },
     home
   });
-  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(root); });
 
   const imported = engine.importProject({ nodeId: 'pc-remote-1', path: 'E:\\remote\\demo', name: '远程计划' });
   assert.equal(imported.project.remote, true);
@@ -299,7 +300,7 @@ test('远程项目建计划不校验服务器本地路径，路径交给那台�
 });
 
 test('远程项目的受管回合：Lagent 拆解与汇总不挂服务器工作区，执行步骤用那台电脑的路径', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-node-remote-managed-'));
+  const root = createTempDir('lagent-node-remote-managed-');
   const home = join(root, 'home');
   mkdirSync(home, { recursive: true });
   const store = new Store(join(root, 'data'));
@@ -323,7 +324,7 @@ test('远程项目的受管回合：Lagent 拆解与汇总不挂服务器工作�
     env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1', LAGENT_ALLOW_UNMANAGED_EXTERNAL: '1' },
     home
   });
-  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(root); });
 
   const imported = engine.importProject({ nodeId: 'pc-remote-1', path: 'E:\\remote\\demo', name: '远程受管' });
   const { conversation } = engine.createConversation({ goal: '修远程项目', projectId: imported.project.id, agentIds: ['claude-code'] });
@@ -425,7 +426,7 @@ test('账号重建后旧节点令牌失效，节点改用桌面当前登录账�
 });
 
 test('远程项目里 Lagent 主控可以对话：用服务器侧工作区，不碰那台电脑的路径', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-node-remote-coordinator-'));
+  const root = createTempDir('lagent-node-remote-coordinator-');
   const home = join(root, 'home');
   mkdirSync(home, { recursive: true });
   const store = new Store(join(root, 'data'));
@@ -448,7 +449,7 @@ test('远程项目里 Lagent 主控可以对话：用服务器侧工作区，不
     env: { ...process.env },
     home
   });
-  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(root); });
 
   const imported = engine.importProject({ nodeId: 'pc-remote-1', path: 'E:/remote/demo', name: '远程单主控' });
   const { conversation } = engine.createConversation({ goal: '总结远程项目', projectId: imported.project.id });

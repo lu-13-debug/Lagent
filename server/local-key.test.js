@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { localCredentialKey, credentialKeyPath } from './local-key.js';
 import { CredentialVault } from './credential-vault.js';
 import { Store } from './store.js';
+import { createTempDir } from './test-temp.js';
 
-const dir = () => mkdtempSync(path.join(tmpdir(), 'datagent-key-'));
+const dir = () => createTempDir('datagent-key-');
 
 test('本机密钥是 32 字节 base64，重复调用保持同一把', () => {
   const home = dir();

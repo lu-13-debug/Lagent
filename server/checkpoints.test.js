@@ -1,22 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createCheckpointService, parseStatus, safeRelativePath } from './work/checkpoints.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const git = (root, args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
 function repoFixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-checkpoint-'));
-  const dataDir = mkdtempSync(join(tmpdir(), 'lagent-checkpoint-data-'));
+  const dir = createTempDir('lagent-checkpoint-');
+  const dataDir = createTempDir('lagent-checkpoint-data-');
   const store = new Store(dataDir);
   t.after(() => {
     store.close();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    removeTempDir(dir);
+    removeTempDir(dataDir);
   });
   git(dir, ['init']);
   git(dir, ['config', 'user.email', 'test@example.com']);
@@ -96,13 +97,13 @@ test('工作区回滚：恢复改动文件、删掉新建文件、找回被删�
 });
 
 test('整条会话回滚：以最早的检查点为基线', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-checkpoint-session-'));
-  const dataDir = mkdtempSync(join(tmpdir(), 'lagent-checkpoint-session-data-'));
+  const dir = createTempDir('lagent-checkpoint-session-');
+  const dataDir = createTempDir('lagent-checkpoint-session-data-');
   const store = new Store(dataDir);
   t.after(() => {
     store.close();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    removeTempDir(dir);
+    removeTempDir(dataDir);
   });
   git(dir, ['init']);
   git(dir, ['config', 'user.email', 'test@example.com']);
@@ -165,19 +166,19 @@ test('补改动时跳过执行前就有未提交改动的文件', t => {
 });
 
 test('非 git 目录与无改动时不留检查点', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-checkpoint-plain-'));
-  const dataDir = mkdtempSync(join(tmpdir(), 'lagent-checkpoint-plain-data-'));
+  const dir = createTempDir('lagent-checkpoint-plain-');
+  const dataDir = createTempDir('lagent-checkpoint-plain-data-');
   const store = new Store(dataDir);
   t.after(() => {
     store.close();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    removeTempDir(dir);
+    removeTempDir(dataDir);
   });
   const service = createCheckpointService(store, { dataDir });
   assert.equal(service.capture({ projectPath: dir }), null, '非 git 目录直接跳过');
 
-  const repo = mkdtempSync(join(tmpdir(), 'lagent-checkpoint-clean-'));
-  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const repo = createTempDir('lagent-checkpoint-clean-');
+  t.after(() => removeTempDir(repo));
   git(repo, ['init']);
   git(repo, ['config', 'user.email', 'test@example.com']);
   git(repo, ['config', 'user.name', 'Test']);

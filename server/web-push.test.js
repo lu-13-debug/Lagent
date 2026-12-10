@@ -1,17 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDecipheriv, createECDH, createHash, createHmac, createPublicKey, randomBytes, verify as cryptoVerify } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createWebPush, parseSubscription } from './work/web-push.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const b64url = buffer => Buffer.from(buffer).toString('base64url');
 const hmac = (key, data) => createHmac('sha256', key).update(data).digest();
 
 function fixture(t, { env = {}, response } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-web-push-'));
+  const dir = createTempDir('lagent-web-push-');
   const store = new Store(join(dir, 'data'));
   const calls = [];
   let tick = 0;
@@ -22,7 +23,7 @@ function fixture(t, { env = {}, response } = {}) {
     now: () => Date.UTC(2026, 10, 28, 8, 0, 0) + (tick++) * 1000,
     fetchImpl: async (url, init) => { calls.push({ url, init }); return reply(url, init); }
   });
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   return { dir, store, push, calls, setReply: value => { reply = value; } };
 }
 

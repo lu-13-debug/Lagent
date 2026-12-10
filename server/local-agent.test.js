@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
@@ -12,6 +12,7 @@ import {
   localAgentExecutors,
   parseTextOutput
 } from './work/executors/local-agent.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 async function waitFor(predicate, message = '等待条件超时', timeoutMs = 2500) {
   const deadline = Date.now() + timeoutMs;
@@ -23,12 +24,12 @@ async function waitFor(predicate, message = '等待条件超时', timeoutMs = 25
 }
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-local-agent-'));
+  const dir = createTempDir('lagent-local-agent-');
   const binary = join(dir, 'fake-agent.exe');
   writeFileSync(binary, '');
   if (process.platform !== 'win32') chmodSync(binary, 0o755);
   const store = new Store(dir);
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   return { dir, binary, store };
 }
 
@@ -137,11 +138,11 @@ test('L4 批量装配只生成 5 个本机 Agent 执行器', () => {
   const executors = localAgentExecutors({ store, cwd: dir, binary, spawnImpl: () => fakeChild() });
   assert.deepEqual(executors.map(item => item.id), [...LOCAL_AGENT_IDS]);
   store.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTempDir(dir);
 });
 
 function fixtureForBatch() {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-local-batch-'));
+  const dir = createTempDir('lagent-local-batch-');
   const binary = join(dir, 'fake-agent.exe');
   writeFileSync(binary, '');
   return { dir, binary, store: new Store(dir) };

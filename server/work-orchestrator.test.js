@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createRunStore, RUN_STATUS } from './work/orchestrator/runs.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 test('运行重启后活跃 run 被标为 paused，可续跑', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-runs-'));
+  const dir = createTempDir('lagent-runs-');
   const store = new Store(dir);
   const runs = createRunStore({ store, clock: () => '2026-11-12T00:00:00Z' });
   const a = runs.create({ goal: 'g1' });
@@ -28,11 +29,11 @@ test('运行重启后活跃 run 被标为 paused，可续跑', () => {
   assert.equal(resumed.error, null);
 
   store.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTempDir(dir);
 });
 
 test('updateStep 持久化步骤状态，续跑时可读取', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-runs-step-'));
+  const dir = createTempDir('lagent-runs-step-');
   const store = new Store(dir);
   const runs = createRunStore({ store, clock: () => '2026-11-12T00:00:00Z' });
   const run = runs.create({ goal: 'g' });
@@ -47,5 +48,5 @@ test('updateStep 持久化步骤状态，续跑时可读取', () => {
   assert.equal(reloaded.steps[1].status, 'running');
 
   store.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTempDir(dir);
 });

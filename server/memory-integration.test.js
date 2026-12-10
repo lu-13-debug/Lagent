@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
@@ -8,10 +8,11 @@ import { createRunEventLog } from './work/run-events.js';
 import { createMemoryNotes } from './work/memory-notes.js';
 import { createMemoryCapture } from './work/memory-capture.js';
 import { createMemoryInjection } from './work/memory-inject.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 // 串起一条完整链路：run finalize 抽候选 → 人工确认 → 编译注入 → 新会话复用 → 回滚。
 test('run finalize → candidate → approve → inject → rollback 全链路', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-memory-integration-'));
+  const dir = createTempDir('lagent-memory-integration-');
   const store = new Store(dir);
   const events = createRunEventLog(store, { ownerId: 'local' });
   let tick = 0;
@@ -22,7 +23,7 @@ test('run finalize → candidate → approve → inject → rollback 全链路',
   t.after(() => {
     events.close();
     store.close();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    removeTempDir(dir);
   });
   notes.saveSettings('p1', { enabled: true });
   events.record({ id: 'e1', type: 'ticket', ticketId: 'tk1', payload: { id: 'tk1', conversationId: 't1', status: 'working' } });

@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { recordTicketUsage, summarizeUsage, checkTokenBudget, ticketsTokensUsed } from './work/usage.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 test('工单执行后记录用量，可按项目/执行器/天汇总', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-usage-'));
+  const dir = createTempDir('lagent-usage-');
   const store = new Store(dir);
   recordTicketUsage(store, { ticket: { id: 't1' }, assignment: { executor: 'claude-code' }, task: { artifacts: { cli: { usage: { input_tokens: 100, output_tokens: 50, total_cost_usd: 0.01 } } } }, executorId: 'claude-code', projectId: 'p1' });
   recordTicketUsage(store, { ticket: { id: 't2' }, assignment: { executor: 'codex' }, task: { artifacts: { cli: { usage: { input_tokens: 200, output_tokens: 100 } } } }, executorId: 'codex', projectId: 'p1' });
@@ -24,11 +25,11 @@ test('工单执行后记录用量，可按项目/执行器/天汇总', () => {
   assert.equal(byProject.byExecutor.find(r => r.executorId === 'claude-code')?.costEstimate, 0.01);
 
   store.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTempDir(dir);
 });
 
 test('Token 预算硬闸在执行前拦截', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-usage-budget-'));
+  const dir = createTempDir('lagent-usage-budget-');
   const store = new Store(dir);
   recordTicketUsage(store, { ticket: { id: 't1' }, assignment: { executor: 'model' }, task: { report: { aiUsage: { inputTokens: 900, outputTokens: 100, totalTokens: 1000 } } }, executorId: 'model', projectId: 'p1' });
   const ok = checkTokenBudget(store, 't1', 2000);
@@ -41,11 +42,11 @@ test('Token 预算硬闸在执行前拦截', () => {
   assert.equal(store.listWhere('work-usage', 'ticketId', ['t1']).length, 1);
   assert.throws(() => store.listWhere('work-usage', 'ticketId; DROP TABLE entities', 'x'), /无效的字段名/);
   store.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTempDir(dir);
 });
 
 test('引擎在执行时检查 token 预算并记录用量', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-engine-usage-'));
+  const dir = createTempDir('lagent-engine-usage-');
   const store = new Store(dir);
   let started = 0;
   const terminal = {
@@ -59,7 +60,7 @@ test('引擎在执行时检查 token 预算并记录用量', async t => {
     get() { return null; }
   };
   const engine = createWorkEngine(store, createExecutorRegistry([terminal]), () => {}, { workspace: dir, policy: { budgets: { maxConcurrent: 2, maxCallsPerTicket: 12, maxRuntimeMs: 3600000, maxTokensPerTicket: 1000 } } });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
 
   const first = engine.command({ text: '第一次', executorId: 'terminal', executorInput: { program: 'pwd', args: [] } });
   assert.equal(first.status, 'failed');
@@ -75,7 +76,7 @@ test('引擎在执行时检查 token 预算并记录用量', async t => {
 });
 
 test('用量汇总带预算与 80% 告警', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-usage-alert-'));
+  const dir = createTempDir('lagent-usage-alert-');
   const store = new Store(dir);
   recordTicketUsage(store, { ticket: { id: 't1' }, assignment: { executor: 'model' }, task: { usage: { input_tokens: 850, output_tokens: 50 } }, executorId: 'model', projectId: 'p1' });
   recordTicketUsage(store, { ticket: { id: 't2' }, assignment: { executor: 'model' }, task: { usage: { input_tokens: 100, output_tokens: 20 } }, executorId: 'model', projectId: 'p1' });
@@ -93,11 +94,11 @@ test('用量汇总带预算与 80% 告警', () => {
   assert.equal(withoutBudget.budget, null);
   assert.equal(withoutBudget.byTicket.find(row => row.ticketId === 't1').warning, undefined);
   store.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTempDir(dir);
 });
 
 test('用量按执行与协调拆分，协调占比可单独查看', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-usage-role-'));
+  const dir = createTempDir('lagent-usage-role-');
   const store = new Store(dir);
   recordTicketUsage(store, {
     ticket: { id: 't1' }, assignment: { executor: 'model', role: 'coordination' },
@@ -114,5 +115,5 @@ test('用量按执行与协调拆分，协调占比可单独查看', () => {
   assert.equal(summary.coordination.share, 0.25);
   assert.equal(summary.byRole.coordination.calls, 1);
   store.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTempDir(dir);
 });

@@ -56,8 +56,8 @@ test('本机服务连接只接受 localhost，并兼容 local/cloud 两种模式
 test('保存本机连接写入无注释的 serverUrl 配置', async () => {
   const { saveLocalConnection } = require('./runtime.cjs');
   const fs = require('node:fs');
-  const os = require('node:os');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lagent-connection-'));
+  const { createTempDir, removeTempDir } = await import('../server/test-temp.js');
+  const dir = createTempDir('lagent-connection-');
   try {
     const file = path.join(dir, 'connection.json');
     const fakeFetch = async () => ({ ok: true, json: async () => ({ mode: 'local', serviceName: 'Lagent' }) });
@@ -65,7 +65,7 @@ test('保存本机连接写入无注释的 serverUrl 配置', async () => {
     assert.equal(origin, 'http://127.0.0.1:3001');
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { serverUrl: 'http://127.0.0.1:3001' });
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   }
 });
 

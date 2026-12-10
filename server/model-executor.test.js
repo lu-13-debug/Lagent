@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { modelExecutor, normalizeModelInput, safeSearchExpression, TOOL_SCHEMAS } from './work/executors/model.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function memoryStore() {
   const rows = new Map();
@@ -113,8 +114,8 @@ test('同一工具与参数重复调用会被拦截，不会重复执行', async
 
 test('连续三次拿到相同工具结果时停止，而不是继续烧步数', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-stall-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-stall-');
+  t.after(() => removeTempDir(dir));
   fs.writeFileSync(path.join(dir, 'a.txt'), 'only');
   // 参数写法不同，所以不会被「同工具同参数」拦截；返回结果完全一样。
   const hub = fakeModelHub([
@@ -136,8 +137,8 @@ test('连续三次拿到相同工具结果时停止，而不是继续烧步数',
 
 test('相同结果只出现两次后又变化，不触发停滞', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-stall-ok-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-stall-ok-');
+  t.after(() => removeTempDir(dir));
   fs.writeFileSync(path.join(dir, 'a.txt'), 'only');
   fs.mkdirSync(path.join(dir, 'sub'));
   fs.writeFileSync(path.join(dir, 'sub', 'b.txt'), 'other');
@@ -158,8 +159,8 @@ test('相同结果只出现两次后又变化，不触发停滞', async t => {
 
 test('写文件成功后重置相同结果计数，后续重复读取不算停滞', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-stall-reset-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-stall-reset-');
+  t.after(() => removeTempDir(dir));
   fs.writeFileSync(path.join(dir, 'a.txt'), 'only');
   const hub = fakeModelHub([
     '{"tool":"list_files","args":{"path":"."}}',
@@ -179,8 +180,8 @@ test('写文件成功后重置相同结果计数，后续重复读取不算停�
 
 test('连续三次工具错误时停止，并记录最后一次错误', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-error-streak-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-error-streak-');
+  t.after(() => removeTempDir(dir));
   const hub = fakeModelHub([
     '{"tool":"read_file","args":{"path":"missing-a.txt"}}',
     '{"tool":"read_file","args":{"path":"missing-b.txt"}}',
@@ -232,7 +233,7 @@ test('长结论保留完整正文，供计划后续步骤使用', async () => {
 
 test('没有写权限时拒绝写入，并记录失败原因', async () => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-agent-'));
+  const dir = createTempDir('model-agent-');
   const hub = fakeModelHub([
     '{"tool":"write_file","args":{"path":"note.txt","content":"hello"}}',
     '{"final":{"summary":"写不了，已说明原因","files":[]}}',
@@ -249,7 +250,7 @@ test('没有写权限时拒绝写入，并记录失败原因', async () => {
 
 test('写入被限制在工作目录内，越界路径要问一次，拒绝后不落盘', async () => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-agent-'));
+  const dir = createTempDir('model-agent-');
   const outside = path.join(os.tmpdir(), `escape-${Date.now()}.txt`);
   const hub = fakeModelHub([
     JSON.stringify({ tool: 'write_file', args: { path: '../' + path.basename(outside), content: 'x' } }),
@@ -268,7 +269,7 @@ test('写入被限制在工作目录内，越界路径要问一次，拒绝后�
 
 test('写权限打开后可以在工作目录里生成文件', async () => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-agent-'));
+  const dir = createTempDir('model-agent-');
   const hub = fakeModelHub([
     '{"tool":"write_file","args":{"path":"out/note.txt","content":"hello"}}',
     '{"final":{"summary":"写好了","files":["out/note.txt"]}}',
@@ -331,8 +332,8 @@ test('会话级模型与思考强度会一起传给模型中心', async () => {
 
 test('写权限打开后可以删文件，试运行只报数量不动手', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-delete-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-delete-');
+  t.after(() => removeTempDir(dir));
   fs.writeFileSync(path.join(dir, 'a.txt'), 'a');
   fs.mkdirSync(path.join(dir, 'sub'));
   fs.writeFileSync(path.join(dir, 'sub', 'b.txt'), 'b');
@@ -359,8 +360,8 @@ test('写权限打开后可以删文件，试运行只报数量不动手', async
 
 test('删除不能越界，也不能删工作目录本身', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-delete-guard-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-delete-guard-');
+  t.after(() => removeTempDir(dir));
   const outside = path.join(os.tmpdir(), `keep-${Date.now()}.txt`);
   fs.writeFileSync(outside, 'keep');
   fs.writeFileSync(path.join(dir, 'keep.txt'), 'keep');
@@ -384,8 +385,8 @@ test('删除不能越界，也不能删工作目录本身', async t => {
 
 test('没有写权限时 delete_path 被拒绝', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-delete-denied-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-delete-denied-');
+  t.after(() => removeTempDir(dir));
   fs.writeFileSync(path.join(dir, 'a.txt'), 'a');
   const hub = fakeModelHub([
     '{"tool":"delete_path","args":{"path":"a.txt"}}',
@@ -405,11 +406,11 @@ test('没有写权限时 delete_path 被拒绝', async t => {
 
 test('工作目录之外的读取会先问一次，批准后读到内容', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-out-read-'));
-  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'model-out-other-'));
+  const dir = createTempDir('model-out-read-');
+  const other = createTempDir('model-out-other-');
   t.after(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.rmSync(other, { recursive: true, force: true });
+    removeTempDir(dir);
+    removeTempDir(other);
   });
   fs.writeFileSync(path.join(other, 'note.txt'), '外部目录里的内容');
   const hub = fakeModelHub([
@@ -433,11 +434,11 @@ test('工作目录之外的读取会先问一次，批准后读到内容', async
 
 test('拒绝越界访问后不再执行，并留下可读的原因', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-out-deny-'));
-  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'model-out-deny2-'));
+  const dir = createTempDir('model-out-deny-');
+  const other = createTempDir('model-out-deny2-');
   t.after(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.rmSync(other, { recursive: true, force: true });
+    removeTempDir(dir);
+    removeTempDir(other);
   });
   const target = path.join(other, 'secret.txt');
   fs.writeFileSync(target, '不该被读走');
@@ -459,11 +460,11 @@ test('拒绝越界访问后不再执行，并留下可读的原因', async t => 
 
 test('长期授权的额外目录不再询问', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-roots-'));
-  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'model-roots-extra-'));
+  const dir = createTempDir('model-roots-');
+  const other = createTempDir('model-roots-extra-');
   t.after(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.rmSync(other, { recursive: true, force: true });
+    removeTempDir(dir);
+    removeTempDir(other);
   });
   fs.writeFileSync(path.join(other, 'lib.txt'), '共享目录');
   const hub = fakeModelHub([
@@ -483,11 +484,11 @@ test('长期授权的额外目录不再询问', async t => {
 
 test('完全权限模式下写工作目录外的文件不再询问', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-full-'));
-  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'model-full-extra-'));
+  const dir = createTempDir('model-full-');
+  const other = createTempDir('model-full-extra-');
   t.after(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.rmSync(other, { recursive: true, force: true });
+    removeTempDir(dir);
+    removeTempDir(other);
   });
   const outside = path.join(other, 'outside.txt');
   const hub = fakeModelHub([
@@ -506,8 +507,8 @@ test('完全权限模式下写工作目录外的文件不再询问', async t => 
 
 test('仅查看模式下写文件直接被拒绝，不等用户点允许', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-read-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-read-');
+  t.after(() => removeTempDir(dir));
   const target = path.join(dir, 'blocked.txt');
   const hub = fakeModelHub([
     JSON.stringify({ tool: 'write_file', args: { path: target, content: '不该落盘' } }),
@@ -526,8 +527,8 @@ test('仅查看模式下写文件直接被拒绝，不等用户点允许', async
 
 test('白名单外的命令要确认，拒绝就不执行', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-cmd-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-cmd-');
+  t.after(() => removeTempDir(dir));
   const command = 'node -e "require(\'fs\').writeFileSync(\'made.txt\',\'x\')"';
   const hub = fakeModelHub([
     JSON.stringify({ tool: 'run_command', args: { command } }),
@@ -546,8 +547,8 @@ test('白名单外的命令要确认，拒绝就不执行', async t => {
 
 test('只读白名单内的命令直接执行，不弹窗', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-cmd-ok-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-cmd-ok-');
+  t.after(() => removeTempDir(dir));
   fs.writeFileSync(path.join(dir, 'a.js'), 'const a = 1;\n');
   const hub = fakeModelHub([
     '{"tool":"run_command","args":{"command":"node --check a.js"}}',
@@ -567,8 +568,8 @@ test('只读白名单内的命令直接执行，不弹窗', async t => {
 // 用户抱怨过"点不完"：只是看看目录里有什么，不该每次都弹确认框。
 test('查看目录的命令不用逐次确认，直接执行', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-cmd-list-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-cmd-list-');
+  t.after(() => removeTempDir(dir));
   fs.writeFileSync(path.join(dir, 'readme.md'), 'hello\n');
   const hub = fakeModelHub([
     '{"tool":"run_command","args":{"command":"Get-ChildItem","shell":"powershell"}}',
@@ -591,8 +592,8 @@ test('查看目录的命令不用逐次确认，直接执行', async t => {
 // 管道让它掉出只读白名单，于是一个纯查看动作也要用户点一次允许。
 test('管道只是整理输出时也不用逐次确认', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-cmd-pipe-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-cmd-pipe-');
+  t.after(() => removeTempDir(dir));
   fs.writeFileSync(path.join(dir, 'notes.txt'), 'alpha\nbeta\ngamma\n');
   const hub = fakeModelHub([
     '{"tool":"run_command","args":{"command":"Get-Content notes.txt | Select-Object -First 2"}}',
@@ -613,8 +614,8 @@ test('管道只是整理输出时也不用逐次确认', async t => {
 // 分号让它掉出只读白名单，于是整条计划停在第一次确认上。
 test('分号连起来的只读命令也不用逐次确认', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-cmd-semi-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-cmd-semi-');
+  t.after(() => removeTempDir(dir));
   fs.writeFileSync(path.join(dir, 'a.txt'), 'x\n');
   const hub = fakeModelHub([
     '{"tool":"run_command","args":{"command":"Get-ChildItem; Get-Content a.txt"}}',
@@ -632,8 +633,8 @@ test('分号连起来的只读命令也不用逐次确认', async t => {
 // 反过来：分号里只要有一段会写文件，仍然要问。
 test('分号里有写操作时仍然要确认', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-cmd-semi-write-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-cmd-semi-write-');
+  t.after(() => removeTempDir(dir));
   const hub = fakeModelHub([
     '{"tool":"run_command","args":{"command":"Get-ChildItem; Set-Content -Path evil.txt -Value hi"}}',
     '{"final":{"summary":"没写成","files":[]}}'
@@ -651,8 +652,8 @@ test('分号里有写操作时仍然要确认', async t => {
 test('shell=powershell 的脚本带引号也能真正执行，不会被 cmd 吃掉', async t => {
   if (process.platform !== 'win32') { t.skip('只在 Windows 上有 cmd 引号问题'); return; }
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-pwsh-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-pwsh-');
+  t.after(() => removeTempDir(dir));
   fs.writeFileSync(path.join(dir, 'gone.txt'), 'x');
   fs.writeFileSync(path.join(dir, 'keep.txt'), 'y');
   const command = `Get-ChildItem -Path '${dir}' -Filter 'gone.txt' | Remove-Item -Force; Get-ChildItem -Path '${dir}' | Select-Object -ExpandProperty Name`;
@@ -675,8 +676,8 @@ test('shell=powershell 的脚本带引号也能真正执行，不会被 cmd 吃�
 
 test('步数用完还没做完的工单标成失败，不再报「已完成」', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-steps-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-steps-');
+  t.after(() => removeTempDir(dir));
   // 每一步都在读同一个文件，永远不给 final
   const hub = fakeModelHub(Array.from({ length: 8 }, () => '{"tool":"list_files","args":{"path":"."}}'));
   const executor = modelExecutor({ store, cwd: dir, context: () => hub.context(), fetchImpl: fakeFetch(hub) });
@@ -691,8 +692,8 @@ test('步数用完还没做完的工单标成失败，不再报「已完成」',
 
 test('协调/验收/汇总步骤的「没做完」是报告结论，不把报告本身判失败', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-report-role-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-report-role-');
+  t.after(() => removeTempDir(dir));
   const hub = fakeModelHub([
     '{"final":{"done":false,"summary":"只做了分工：两位协作 Agent 分别独立统计，再交叉验收。","files":[]}}'
   ]);
@@ -721,8 +722,8 @@ test('协调/验收/汇总步骤的「没做完」是报告结论，不把报告
 test('read_office 直接读出 pptx 文字，不需要 PowerShell 解压', async t => {
   const JSZip = (await import('jszip')).default;
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-office-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-office-');
+  t.after(() => removeTempDir(dir));
   const zip = new JSZip();
   zip.file('ppt/slides/slide1.xml', '<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:t>科学饮食系统</a:t><a:t>需求：记录每日摄入</a:t></p:sld>');
   fs.writeFileSync(path.join(dir, '课程要求.pptx'), await zip.generateAsync({ type: 'nodebuffer' }));
@@ -754,8 +755,8 @@ test('read_office 直接读出 pptx 文字，不需要 PowerShell 解压', async
 
 test('模型自己说「没有权限、没执行」时标成失败，而不是已完成', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-refuse-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-refuse-');
+  t.after(() => removeTempDir(dir));
   const hub = fakeModelHub([
     JSON.stringify({ final: { summary: '未执行删除：本 Agent 没有写权限，D:\\test 下没有删除任何文件。', files: [] } }),
   ]);
@@ -771,8 +772,8 @@ test('模型自己说「没有权限、没执行」时标成失败，而不是�
 
 test('确实改了文件又给出结论的，仍然是完成', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-done-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-done-');
+  t.after(() => removeTempDir(dir));
   const hub = fakeModelHub([
     JSON.stringify({ tool: 'write_file', args: { path: 'note.txt', content: 'hi' } }),
     JSON.stringify({ final: { summary: '写好了 note.txt', files: ['note.txt'] } }),
@@ -790,8 +791,8 @@ test('确实改了文件又给出结论的，仍然是完成', async t => {
 
 test('replace_in_file 精确替换，多处时要显式 all', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-replace-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-replace-');
+  t.after(() => removeTempDir(dir));
   fs.writeFileSync(path.join(dir, 'a.txt'), 'foo bar foo');
   const hub = fakeModelHub([
     '{"tool":"replace_in_file","args":{"path":"a.txt","find":"foo","replace":"baz"}}',
@@ -813,8 +814,8 @@ test('replace_in_file 精确替换，多处时要显式 all', async t => {
 
 test('受保护路径永远拒绝，连询问都不给', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-secret-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-secret-');
+  t.after(() => removeTempDir(dir));
   fs.writeFileSync(path.join(dir, '.env'), 'TOKEN=1');
   const hub = fakeModelHub([
     '{"tool":"read_file","args":{"path":".env"}}',
@@ -833,8 +834,8 @@ test('受保护路径永远拒绝，连询问都不给', async t => {
 
 test('project_changes 工具把项目改动清单交给模型，不必整篇重读文件', async t => {
   const store = memoryStore();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-changes-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('model-changes-');
+  t.after(() => removeTempDir(dir));
   fs.writeFileSync(path.join(dir, 'game.js'), '// 已经改过');
   const brief = ['【项目现状 · 由 Lagent 维护】', '最近的改动（新的在前）：', '- 08:40 · claude-code · 加了输入处理', '  动了：game.js、input.js'].join('\n');
   const hub = fakeModelHub([

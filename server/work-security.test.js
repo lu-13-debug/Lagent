@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
@@ -8,6 +8,7 @@ import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { classifyCommand, evaluateCommandPolicy } from './work/command-risk.js';
 import { createUntrustedGuard, wrapUntrusted } from './work/untrusted.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 test('命令风险分类：只读、写入、危险与阻断', () => {
   assert.equal(classifyCommand('git status').level, 'read');
@@ -47,7 +48,7 @@ test('不可信内容包裹为数据块', () => {
 });
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-security-'));
+  const dir = createTempDir('lagent-security-');
   const store = new Store(dir);
   const cli = {
     id: 'codex', name: 'Codex Mock', kind: 'cli', available: true, requiresDataset: false, capabilities: ['code'],
@@ -59,7 +60,7 @@ function fixture(t) {
     get() { return null; }
   };
   const engine = createWorkEngine(store, createExecutorRegistry([cli]), () => {}, { workspace: dir, env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1' }, policy: { allowedExecutors: ['codex'] } });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   return { engine, store, dir };
 }
 

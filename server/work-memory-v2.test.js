@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
@@ -8,13 +8,14 @@ import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { createProjectMemory } from './work/project-memory.js';
 import { workStore } from './work/store.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function memoryFixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-memory-v2-'));
+  const dir = createTempDir('lagent-memory-v2-');
   const store = new Store(dir);
   const db = workStore(store, () => {});
   const memory = createProjectMemory(db, { now: () => '2026-11-12T00:00:00.000Z' });
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   return { memory, store };
 }
 
@@ -64,7 +65,7 @@ test('记忆检索按关键词与 scope 过滤', t => {
 });
 
 test('引擎记忆摘要支持 query，自动写入 scope/tags', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-memory-engine-'));
+  const dir = createTempDir('lagent-memory-engine-');
   const store = new Store(dir);
   const cli = {
     id: 'codex', name: 'Codex Mock', kind: 'cli', available: true, requiresDataset: false, capabilities: ['code'],
@@ -76,7 +77,7 @@ test('引擎记忆摘要支持 query，自动写入 scope/tags', async t => {
     get() { return null; }
   };
   const engine = createWorkEngine(store, createExecutorRegistry([cli]), () => {}, { workspace: dir, env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1' }, policy: { allowedExecutors: ['codex'] } });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
 
   const { project } = engine.importProject({ path: dir });
   const chat = engine.createProjectChat(project.id, { executorId: 'codex', title: '测试' }).chat;

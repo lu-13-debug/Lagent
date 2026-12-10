@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMcpBridge, createMcpClient, loadMcpServers, normalizeMcpServers } from './work/mcp-client.js';
 import { modelExecutor } from './work/executors/model.js';
 import { Store } from './store.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const SERVER = String.raw`
 const readline = require('node:readline');
@@ -27,7 +28,7 @@ rl.on('line', line => {
 `;
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-mcp-client-'));
+  const dir = createTempDir('lagent-mcp-client-');
   const script = join(dir, 'server.cjs');
   writeFileSync(script, SERVER);
   return { dir, script };
@@ -38,7 +39,7 @@ function cleanup(t, dir, close) {
   t.after(async () => {
     try { await close?.(); } catch { /* 用例已失败时仍要清理。 */ }
     await new Promise(resolve => setTimeout(resolve, 100));
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    removeTempDir(dir);
   });
 }
 
@@ -105,10 +106,10 @@ test('旧配置没有 toolsMode：有白名单按 list，没有白名单按 all'
 });
 
 test('MCP 配置读取：托管配置可用，项目 .mcp.json 需显式开启', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-mcp-config-'));
+  const dir = createTempDir('lagent-mcp-config-');
   const store = new Store(join(dir, 'data'));
   writeFileSync(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { calc: { command: process.execPath, args: ['server.cjs'] } } }));
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   store.config('mcp-servers-v1:alice', [{ id: 'managed', name: 'managed', command: 'npx', args: ['-y', 'some-server'], env: { PATH: process.env.PATH, SECRET_TOKEN: 'x'.repeat(20) }, enabled: true }]);
   const managed = loadMcpServers({ store, ownerId: 'alice', workspace: dir, env: {} });
   assert.equal(managed.length, 1);

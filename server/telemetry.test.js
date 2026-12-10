@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createWorkTelemetry } from './work/telemetry.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 test('遥测：只累计聚合次数，未知类型与失败码归一化', () => {
   let clock = 1000;
@@ -63,8 +64,8 @@ test('遥测：计数键长度受限，超长失败码不会撑爆快照', () =>
 });
 
 const withDir = t => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'lagent-telemetry-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('lagent-telemetry-');
+  t.after(() => removeTempDir(dir));
   return dir;
 };
 

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { saveEvalReport } from './report-file.js';
 import { createEvalRecord, reportOf } from './record.js';
+import { createTempDir, removeTempDir } from '../test-temp.js';
 
 function report() {
   return reportOf([createEvalRecord({
@@ -15,8 +16,8 @@ function report() {
 }
 
 function workspace() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lagent-eval-file-'));
-  return { dir, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+  const dir = createTempDir('lagent-eval-file-');
+  return { dir, cleanup: () => removeTempDir(dir) };
 }
 
 test('报告落盘：文件名带时间与规范化标签，内容可被重新读取', () => {

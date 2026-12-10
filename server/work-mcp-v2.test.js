@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { createMcpHandler } from './work/mcp.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, timeoutMs = 8000) {
@@ -24,7 +25,7 @@ async function callTool(handler, name, args) {
 }
 
 test('MCP v2：契约、验收、产物读取', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-mcp-v2-'));
+  const dir = createTempDir('lagent-mcp-v2-');
   const store = new Store(dir);
   const terminal = {
     id: 'terminal', name: '受控终端', kind: 'tool', available: true, requiresDataset: false, capabilities: ['commands'],
@@ -35,7 +36,7 @@ test('MCP v2：契约、验收、产物读取', async t => {
     get() { return null; }
   };
   const engine = createWorkEngine(store, createExecutorRegistry([terminal]), () => {}, { workspace: dir });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
 
   const ticket = engine.command({
     text: '带契约与验收',
@@ -65,7 +66,7 @@ test('MCP v2：契约、验收、产物读取', async t => {
 });
 
 test('MCP v2：项目记忆检索', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-mcp-memory-'));
+  const dir = createTempDir('lagent-mcp-memory-');
   const store = new Store(dir);
   const cli = {
     id: 'codex', name: 'Codex Mock', kind: 'cli', available: true, requiresDataset: false, capabilities: ['code'],
@@ -77,7 +78,7 @@ test('MCP v2：项目记忆检索', async t => {
     get() { return null; }
   };
   const engine = createWorkEngine(store, createExecutorRegistry([cli]), () => {}, { workspace: dir, env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1' }, policy: { allowedExecutors: ['codex'] } });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
 
   const { project } = engine.importProject({ path: dir });
   const chat = engine.createProjectChat(project.id, { executorId: 'codex', title: '测试' }).chat;

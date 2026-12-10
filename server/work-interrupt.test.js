@@ -1,16 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-interrupt-'));
+  const dir = createTempDir('lagent-interrupt-');
   const store = new Store(dir);
   const tasks = new Map();
   let engine;
@@ -46,7 +47,7 @@ function fixture(t) {
     env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1' },
     policy: { allowedExecutors: ['terminal'] }
   });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   return { engine, store, tasks };
 }
 

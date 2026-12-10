@@ -1,24 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createWorktreeService } from './work/worktrees.js';
 import { createCheckpointService } from './work/checkpoints.js';
 import { createReviewService } from './work/reviews.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const git = (root, args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
 function fixture(t) {
-  const project = mkdtempSync(join(tmpdir(), 'lagent-review-project-'));
-  const dataDir = mkdtempSync(join(tmpdir(), 'lagent-review-data-'));
+  const project = createTempDir('lagent-review-project-');
+  const dataDir = createTempDir('lagent-review-data-');
   const store = new Store(dataDir);
   t.after(() => {
     store.close();
-    rmSync(project, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    removeTempDir(project);
+    removeTempDir(dataDir);
   });
   git(project, ['init']);
   git(project, ['config', 'user.email', 'test@example.com']);
@@ -113,13 +114,13 @@ test('批注校验：越界路径、非法行号、超长正文、超长提示�
 });
 
 test('直接模式（无工作区）基于检查点基线评审', t => {
-  const project = mkdtempSync(join(tmpdir(), 'lagent-review-direct-'));
-  const dataDir = mkdtempSync(join(tmpdir(), 'lagent-review-direct-data-'));
+  const project = createTempDir('lagent-review-direct-');
+  const dataDir = createTempDir('lagent-review-direct-data-');
   const store = new Store(dataDir);
   t.after(() => {
     store.close();
-    rmSync(project, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    removeTempDir(project);
+    removeTempDir(dataDir);
   });
   git(project, ['init']);
   git(project, ['config', 'user.email', 'test@example.com']);

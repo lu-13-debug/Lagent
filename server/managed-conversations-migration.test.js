@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
@@ -8,9 +8,10 @@ import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { claudeCodeExecutor } from './work/executors/claude-code.js';
 import { modelExecutor } from './work/executors/model.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function harness(t) {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-migrate-'));
+  const root = createTempDir('lagent-migrate-');
   const home = join(root, 'home');
   mkdirSync(home, { recursive: true });
   const store = new Store(join(home, 'store.sqlite'));
@@ -28,7 +29,7 @@ function harness(t) {
     brain: { availability: () => ({ ok: true, model: 'deepseek-chat' }) },
     home
   });
-  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(root); });
   return { engine, store, root };
 }
 

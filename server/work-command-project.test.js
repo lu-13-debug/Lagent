@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-command-project-'));
+  const dir = createTempDir('lagent-command-project-');
   const store = new Store(dir);
   const executor = id => ({
     id,
@@ -27,7 +28,7 @@ function fixture(t) {
     policy: { allowedExecutors: ['model', 'codex'] },
     env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1' }
   });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   return { dir, store, engine };
 }
 

@@ -1,18 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { projectStateOf, registerWork } from './work/routes.js';
 import { createExecutorRegistry } from './work/executors/index.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 // 模型 Agent 需要在不读整个文件的前提下知道「这个目录最近被谁改过」。
 // 这条链路横跨 routes（登记引擎）→ engine（按路径反查项目）→ projectStateBrief，
 // 所以用一个真实端口的 app 来验证，而不是只测纯函数。
 test('执行器按工作目录能拿到项目最近改动，包含文件名', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'stateof-'));
+  const root = createTempDir('stateof-');
   const projectDir = join(root, 'proj');
   mkdirSync(projectDir, { recursive: true });
   writeFileSync(join(projectDir, 'README.md'), '# proj\n');
@@ -41,7 +42,7 @@ test('执行器按工作目录能拿到项目最近改动，包含文件名', as
     server.close();
     try { close?.(); } catch { /* 关闭失败不影响断言 */ }
     store.close();
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    removeTempDir(root);
   });
 
   const { project } = await call('POST', '/api/work/projects', { path: projectDir, name: 'proj' });

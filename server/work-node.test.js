@@ -58,7 +58,7 @@ test('密钥落在数据目录里，重启后仍然是同一个', () => {
   assert.equal(first, second);
   assert.ok(first.length >= 32);
   assert.equal(loadNodeSecret(dir, { LAGENT_NODE_SECRET: 'z'.repeat(20) }), 'z'.repeat(20));
-  import('node:fs').then(({ rmSync }) => rmSync(dir, { recursive: true, force: true }));
+  import('./test-temp.js').then(({ removeTempDir }) => removeTempDir(dir));
 });
 
 test('节点注册后执行器出现、进入策略白名单，断开后全部收回', () => {

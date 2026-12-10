@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
 import { Store } from './store.js';
 import { registerWork } from './work/routes.js';
 import { createExecutorRegistry } from './work/executors/index.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 process.env.LAGENT_WORKTREE = '1';
 process.env.LAGENT_ALLOW_EXTERNAL_EXECUTORS = '1';
@@ -30,7 +31,7 @@ const invoke = async (app, path, req = {}) => {
 };
 
 function fixture(t, { cli = false } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-worktree-routes-'));
+  const dir = createTempDir('lagent-worktree-routes-');
   const store = new Store(join(dir, 'data'));
   const project = join(dir, 'repo');
   mkdirSync(project, { recursive: true });
@@ -64,7 +65,7 @@ function fixture(t, { cli = false } = {}) {
   const app = express();
   app.use(express.json());
   const close = registerWork(app, store, createExecutorRegistry(cli ? [executor, cliExecutor] : [executor]), { workspace: dir, ownerId: 'local' });
-  t.after(() => { close(); store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+  t.after(() => { close(); store.close(); removeTempDir(dir); });
   return { dir, store, app };
 }
 

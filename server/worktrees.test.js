@@ -1,22 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createWorktreeService } from './work/worktrees.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const git = (root, args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
 function fixture(t, { enabled = true } = {}) {
-  const project = mkdtempSync(join(tmpdir(), 'lagent-worktree-project-'));
-  const dataDir = mkdtempSync(join(tmpdir(), 'lagent-worktree-data-'));
+  const project = createTempDir('lagent-worktree-project-');
+  const dataDir = createTempDir('lagent-worktree-data-');
   const store = new Store(dataDir);
   t.after(() => {
     store.close();
-    rmSync(project, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    removeTempDir(project);
+    removeTempDir(dataDir);
   });
   git(project, ['init']);
   git(project, ['config', 'user.email', 'test@example.com']);
@@ -32,10 +33,10 @@ test('未启用或非 git 项目不创建隔离工作树', t => {
   const disabled = fixture(t, { enabled: false });
   assert.equal(disabled.service.prepare({ projectPath: disabled.project, ticketId: 't-1' }), null);
 
-  const plainDir = mkdtempSync(join(tmpdir(), 'lagent-worktree-plain-'));
-  const dataDir = mkdtempSync(join(tmpdir(), 'lagent-worktree-plain-data-'));
+  const plainDir = createTempDir('lagent-worktree-plain-');
+  const dataDir = createTempDir('lagent-worktree-plain-data-');
   const store = new Store(dataDir);
-  t.after(() => { store.close(); rmSync(plainDir, { recursive: true, force: true }); rmSync(dataDir, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(plainDir); removeTempDir(dataDir); });
   const service = createWorktreeService(store, { dataDir, enabled: true });
   assert.equal(service.prepare({ projectPath: plainDir, ticketId: 't-1' }), null);
 });

@@ -1,24 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { createApp } from './app.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const stamp = '2026-11-15T10:00:00.000Z';
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-work-sheet-'));
+  const dir = createTempDir('lagent-work-sheet-');
   const store = new Store(dir);
   const executors = createExecutorRegistry([
     { id: 'codex', name: 'Codex CLI', kind: 'cli', available: true, capabilities: [], start() { throw new Error('not used'); }, get() { return null; } },
     { id: 'claude-code', name: 'Claude Code', kind: 'cli', available: true, capabilities: [], start() { throw new Error('not used'); }, get() { return null; } }
   ]);
   const engine = createWorkEngine(store, executors, () => {}, { workspace: dir });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   return { engine, store, dir };
 }
 
@@ -93,10 +94,10 @@ test('计划不存在时交接单返回 404', t => {
 });
 
 test('交接单路由返回可下载的 Markdown', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-work-sheet-route-'));
+  const dir = createTempDir('lagent-work-sheet-route-');
   const app = createApp({ dataDir: dir, workEnabled: true, serveStatic: false });
   seed(app.locals.store, dir);
-  t.after(() => { app.locals.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.locals.close(); removeTempDir(dir); });
   const handler = app.router.stack.find(layer => layer.route?.path === '/api/work/plans/:id/sheet')?.route.stack[0].handle;
   assert.equal(typeof handler, 'function');
   let output;

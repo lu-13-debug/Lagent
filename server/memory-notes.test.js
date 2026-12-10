@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createMemoryNotes, ruleFingerprint } from './work/memory-notes.js';
 import { createRunEventLog } from './work/run-events.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t, ownerId = 'local') {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-memory-notes-'));
+  const dir = createTempDir('lagent-memory-notes-');
   const store = new Store(dir);
   const notes = createMemoryNotes(store, {
     ownerId,
@@ -18,7 +19,7 @@ function fixture(t, ownerId = 'local') {
   });
   t.after(() => {
     store.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
   return { dir, store, notes };
 }
@@ -232,7 +233,7 @@ test('来源核对要求 runId/ticketId 与 owner 匹配，不能只看全局序
 });
 
 test('旧库打开时幂等补齐 P0.1 列', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-memory-migrate-'));
+  const dir = createTempDir('lagent-memory-migrate-');
   mkdirSync(dir, { recursive: true });
   const legacy = new DatabaseSync(join(dir, 'lagent.sqlite'));
   legacy.exec(`CREATE TABLE memory_notes (
@@ -255,7 +256,7 @@ test('旧库打开时幂等补齐 P0.1 列', t => {
   const store = new Store(dir);
   t.after(() => {
     store.close();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    removeTempDir(dir);
   });
   const noteColumns = new Set(store.db.prepare('PRAGMA table_info(memory_notes)').all().map(row => row.name));
   const snapshotColumns = new Set(store.db.prepare('PRAGMA table_info(injected_snapshots)').all().map(row => row.name));
