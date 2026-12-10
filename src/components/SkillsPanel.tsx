@@ -228,14 +228,23 @@ function MarketPanel({ market, installed, projects, notify, busy, setBusy, reloa
   const install = async (onConflict?: 'overwrite') => {
     if (!pick) return;
     setBusy('market-install'); setError('');
+    // 覆盖安装可能替换已有 MCP 配置；服务端要求确认时，确认后带 confirmChange 重试。
+    const runInstall = (confirmChange: boolean) => api.workMarketInstall({
+      name: pick.plugin.name,
+      version: pick.version,
+      scope: pick.scope,
+      ...(pick.scope === 'project' ? { projectId: pick.projectId } : {}),
+      ...(onConflict ? { onConflict } : {}),
+      ...(confirmChange ? { confirmChange: true } : {}),
+    });
     try {
-      const result = await api.workMarketInstall({
-        name: pick.plugin.name,
-        version: pick.version,
-        scope: pick.scope,
-        ...(pick.scope === 'project' ? { projectId: pick.projectId } : {}),
-        ...(onConflict ? { onConflict } : {}),
-      });
+      let result;
+      try { result = await runInstall(false); }
+      catch (cause) {
+        if ((cause as { code?: string }).code !== 'MCP_CONFIG_CHANGED') throw cause;
+        if (!window.confirm(`${(cause as Error).message}\n\n确认用这个版本替换现有 MCP 配置？`)) { setError('已取消安装。'); return; }
+        result = await runInstall(true);
+      }
       notify(result.warnings?.length ? `插件已安装；${result.warnings.join('；')}` : '插件已安装。');
       setPick(null); setConflict(false);
       await reload(query);
