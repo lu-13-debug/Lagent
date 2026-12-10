@@ -34,8 +34,13 @@
 ## 记忆来源信任与 MCP 配置哈希
 
 - `memory_notes.sourceTrust` 取值 `internal` / `external` / `mixed`，只用于审批提示。
-- 计算规则：活动记录里出现 `mcp__` 工具调用，或执行器是 `browser` / `github`，记为消费过外部内容；
-  同时还有本地工具或文件改动时记为 `mixed`。MCP 痕迹会单独查询，不受最近活动条数限制。
+- 计算规则：活动记录里出现 `mcp__` 工具调用、Codex 的「MCP 工具」调用，或执行器是
+  `browser` / `github`，记为消费过外部内容；同时还有本地工具或文件改动时记为 `mixed`。
+  MCP 痕迹会单独查询，不受最近活动条数限制；活动超过 32KB 被截断时，落库的 payload 会带
+  `containsMcp: true`，因此较早或靠后的 MCP 调用不会因为预览截断而丢失。
+- CLI 执行器的 curl / wget / Invoke-WebRequest / Invoke-RestMethod 工具活动，目标不是
+  `localhost` / `127.x` / `::1` 时也记为外部内容；只认命令开头的可执行名，普通文本里提到
+  `curl` 或 `echo curl ...` 不算。
 - 审批面板对 `external` / `mixed` 显示「来源含外部内容」；不自动降级、不自动驳回，
   也不改变注入正文与置信度。
 - 保存 MCP 服务器时展示命令、参数与来源（手动添加 / 插件）。配置写入时记录配置哈希；
@@ -52,6 +57,6 @@
 
 - MCP 服务器没有域名 / 主机 allowlist。是否允许访问某个外部服务仍由用户选择的服务器与命令决定；
   这里只保证外部输出不能无确认地变成执行动作。可选方案与代价见 `docs/mcp-allowlist.md`。
-- 外部内容识别是启发式的：只覆盖模型 Agent 的 MCP 工具活动与 `browser` / `github` 执行器。
-  CLI 执行器自行访问网页、或在命令里 `curl` 外部地址，不会被标记为 `external`。
+- 外部内容识别是启发式的：MCP 活动、`browser` / `github` 执行器，以及 curl/wget 类命令是主要信号；
+  ssh、包管理器、解释器脚本或别名命令访问网络仍可能漏判。漏判只影响提示，不影响执行。
 - `sourceTrust` 是提示字段，不是强制隔离；已确认的记忆仍按原规则注入。
