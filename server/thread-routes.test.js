@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
 import { Store } from './store.js';
 import { registerWork } from './work/routes.js';
 import { createExecutorRegistry } from './work/executors/index.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 process.env.LAGENT_THREAD_API = '1';
 process.env.LAGENT_RUN_EVENTS = '1';
@@ -29,7 +30,7 @@ const invoke = async (app, path, req = {}) => {
 };
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-thread-routes-'));
+  const dir = createTempDir('lagent-thread-routes-');
   const store = new Store(join(dir, 'data'));
   const app = express();
   app.use(express.json());
@@ -49,7 +50,7 @@ function fixture(t) {
   t.after(() => {
     close();
     store.close();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    removeTempDir(dir);
   });
   return { app, engine: app.locals.workEngine, store };
 }

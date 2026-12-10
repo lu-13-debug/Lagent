@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { addedFileDiff, lineHash, parseUnifiedDiff } from './work/diff.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const git = (root, args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
@@ -59,8 +60,8 @@ test('新增文件合成 diff，行内容指纹忽略首尾空白', () => {
 });
 
 test('真实 git diff：重命名、二进制与截断标记', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-diff-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+  const dir = createTempDir('lagent-diff-');
+  t.after(() => removeTempDir(dir));
   git(dir, ['init']);
   git(dir, ['config', 'user.email', 'test@example.com']);
   git(dir, ['config', 'user.name', 'Test']);

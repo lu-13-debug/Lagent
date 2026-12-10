@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { Store } from './store.js';
@@ -12,6 +12,7 @@ import { claudeCodeExecutor } from './work/executors/claude-code.js';
 import { codexExecutor } from './work/executors/codex.js';
 import { modelExecutor } from './work/executors/model.js';
 import { windowExecutor } from './work/executors/window.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 async function waitFor(predicate, message = '等待条件超时', timeoutMs = 3000) {
   const deadline = Date.now() + timeoutMs;
@@ -64,11 +65,11 @@ function writeClaudeSession(home, projectDir, sessionId, title) {
 }
 
 test('P1 项目文件夹导入校验路径、去重并读取 Git 分支', t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-projects-'));
+  const root = createTempDir('lagent-projects-');
   const store = new Store(root);
   const projectDir = makeProject(root);
   const service = projectService(store, { home: makeHome(root) });
-  t.after(() => { store.close(); rmSync(root, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(root); });
 
   assert.throws(() => service.importProject({ path: 'relative/dir' }), { status: 400 });
   assert.throws(() => service.importProject({ path: join(root, 'missing') }), { status: 400 });
@@ -92,7 +93,7 @@ test('P1 项目文件夹导入校验路径、去重并读取 Git 分支', t => {
 });
 
 test('P1 扫描并导入 Claude Code 项目会话，拒绝其它目录会话', t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-projects-'));
+  const root = createTempDir('lagent-projects-');
   const store = new Store(root);
   const projectDir = makeProject(root);
   const home = makeHome(root);
@@ -107,7 +108,7 @@ test('P1 扫描并导入 Claude Code 项目会话，拒绝其它目录会话', t
     { type: 'response_item', payload: { role: 'user', content: [{ type: 'input_text', text: '补一个项目导入入口' }] } }
   ]));
   const service = projectService(store, { home });
-  t.after(() => { store.close(); rmSync(root, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(root); });
 
   const { project } = service.importProject({ path: projectDir });
   const sessions = service.scanSessions(project.id, 'claude-code');
@@ -145,12 +146,12 @@ test('P1 扫描并导入 Claude Code 项目会话，拒绝其它目录会话', t
 });
 
 test('P1 目录浏览只返回文件夹并拒绝文件路径', t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-projects-'));
+  const root = createTempDir('lagent-projects-');
   const store = new Store(root);
   const projectDir = makeProject(root);
   mkdirSync(join(projectDir, 'src'));
   const service = projectService(store, { home: makeHome(root) });
-  t.after(() => { store.close(); rmSync(root, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(root); });
 
   const listing = service.listDirectory({ path: projectDir });
   assert.equal(listing.path, resolve(projectDir).replaceAll('\\', '/'));
@@ -171,7 +172,7 @@ test('P1 目录浏览只返回文件夹并拒绝文件路径', t => {
 });
 
 test('P1 CLI 因回合上限失败后仍保存 sessionId，下一条消息可续接', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-projects-'));
+  const root = createTempDir('lagent-projects-');
   const store = new Store(root);
   const projectDir = makeProject(root);
   const home = makeHome(root);
@@ -193,7 +194,7 @@ test('P1 CLI 因回合上限失败后仍保存 sessionId，下一条消息可续
     env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1', LAGENT_ALLOW_UNMANAGED_EXTERNAL: '1' },
     home
   });
-  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(root); });
   const imported = engine.importProject({ path: projectDir });
   const { chat } = engine.createProjectChat(imported.project.id, { executorId: 'claude-code' });
 
@@ -223,7 +224,7 @@ test('P1 CLI 因回合上限失败后仍保存 sessionId，下一条消息可续
 });
 
 test('P1 项目对话消息经审批后在工作目录续接会话并回写 sessionId', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-projects-'));
+  const root = createTempDir('lagent-projects-');
   const store = new Store(root);
   const projectDir = makeProject(root);
   const home = makeHome(root);
@@ -261,7 +262,7 @@ test('P1 项目对话消息经审批后在工作目录续接会话并回写 sess
       return { steps: [{ executorId: 'claude-code', text: '检查主题实现' }, { executorId: 'claude-code', text: '实现夜间开关' }] };
     }
   });
-  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(root); });
 
   const imported = engine.importProject({ path: projectDir });
   assert.equal(imported.created, true);
@@ -381,11 +382,11 @@ test('P1 项目对话消息经审批后在工作目录续接会话并回写 sess
 });
 
 test('P1 项目简报与变更档案可存储、导出 Markdown 并随项目删除', t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-projects-'));
+  const root = createTempDir('lagent-projects-');
   const store = new Store(root);
   const projectDir = makeProject(root);
   const service = projectService(store, { home: makeHome(root) });
-  t.after(() => { store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { store.close(); removeTempDir(root); });
 
   const { project } = service.importProject({ path: projectDir });
   const empty = service.getBrief(project.id);
@@ -425,7 +426,7 @@ test('P1 项目简报与变更档案可存储、导出 Markdown 并随项目删�
 });
 
 test('P1 项目计划把步骤分派给不同 Agent 并各自建立项目对话', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-projects-'));
+  const root = createTempDir('lagent-projects-');
   const store = new Store(root);
   const projectDir = makeProject(root);
   const home = makeHome(root);
@@ -466,7 +467,7 @@ test('P1 项目计划把步骤分派给不同 Agent 并各自建立项目对话'
       return { steps: [{ executorId: 'claude-code', text: '检查现有实现' }, { executorId: 'codex', text: '实现夜间开关' }] };
     }
   });
-  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(root); });
 
   const imported = engine.importProject({ path: projectDir });
   const { chat } = engine.createProjectChat(imported.project.id, { executorId: 'claude-code' });
@@ -513,7 +514,7 @@ test('P1 项目计划把步骤分派给不同 Agent 并各自建立项目对话'
 });
 
 test('P1 窗口 Agent 可与项目内 Agent 并行分派，窗口会话绑定所选句柄', t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-projects-'));
+  const root = createTempDir('lagent-projects-');
   const store = new Store(root);
   const projectDir = makeProject(root);
   const home = makeHome(root);
@@ -535,7 +536,7 @@ test('P1 窗口 Agent 可与项目内 Agent 并行分派，窗口会话绑定所
     home,
     windowBridge: bridge
   });
-  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(root); });
 
   const imported = engine.importProject({ path: projectDir });
   const result = engine.projectDispatch(imported.project.id, {
@@ -566,7 +567,7 @@ test('P1 窗口 Agent 可与项目内 Agent 并行分派，窗口会话绑定所
 });
 
 test('变更档案在没有 git 的目录里也会记下执行器报告的产出文件', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-changes-'));
+  const root = createTempDir('lagent-changes-');
   const store = new Store(root);
   // 故意不建 .git：真实用户经常把普通文件夹导进来，git 差集拿不到东西。
   const projectDir = join(root, 'plain-project');
@@ -593,7 +594,7 @@ test('变更档案在没有 git 的目录里也会记下执行器报告的产出
     env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1', LAGENT_ALLOW_UNMANAGED_EXTERNAL: '1' },
     home
   });
-  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(root); });
 
   const imported = engine.importProject({ path: projectDir });
   const { chat } = engine.createProjectChat(imported.project.id, { executorId: 'model' });
@@ -610,7 +611,7 @@ test('变更档案在没有 git 的目录里也会记下执行器报告的产出
 });
 
 test('建会话时可以一次挑好协作 Agent，之后改名单也存得住', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-collab-chat-'));
+  const root = createTempDir('lagent-collab-chat-');
   const store = new Store(root);
   const projectDir = join(root, 'collab-project');
   mkdirSync(projectDir, { recursive: true });
@@ -626,7 +627,7 @@ test('建会话时可以一次挑好协作 Agent，之后改名单也存得住',
     env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1', LAGENT_ALLOW_UNMANAGED_EXTERNAL: '1' },
     home
   });
-  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(root); });
 
   const imported = engine.importProject({ path: projectDir });
   const withTeam = engine.createProjectChat(imported.project.id, {
@@ -647,7 +648,7 @@ test('建会话时可以一次挑好协作 Agent，之后改名单也存得住',
 });
 
 test('删掉文件夹或对话时，挂在它上面的编排记录一起清掉', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-run-purge-'));
+  const root = createTempDir('lagent-run-purge-');
   const store = new Store(root);
   const projectDir = join(root, 'purge-project');
   mkdirSync(projectDir, { recursive: true });
@@ -662,7 +663,7 @@ test('删掉文件夹或对话时，挂在它上面的编排记录一起清掉',
     env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1', LAGENT_ALLOW_UNMANAGED_EXTERNAL: '1' },
     home
   });
-  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(root); });
 
   const imported = engine.importProject({ path: projectDir });
   const { chat } = engine.createProjectChat(imported.project.id, { executorId: 'model' });
@@ -696,11 +697,11 @@ test('删掉文件夹或对话时，挂在它上面的编排记录一起清掉',
 });
 
 test('新建会话的占位标题使用真实 Agent 名称', t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-projects-'));
+  const root = createTempDir('lagent-projects-');
   const store = new Store(root);
   const projectDir = makeProject(root);
   const service = projectService(store, { home: makeHome(root) });
-  t.after(() => { store.close(); rmSync(root, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(root); });
 
   const project = service.importProject({ path: projectDir }).project;
   const modelChat = service.createChat(project.id, { executorId: 'model' });
@@ -720,7 +721,7 @@ test('新建会话的占位标题使用真实 Agent 名称', t => {
 });
 
 test('同一项目对话里的每条消息可以换执行器，续接 id 按执行器分开保存', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-projects-'));
+  const root = createTempDir('lagent-projects-');
   const store = new Store(root);
   const projectDir = makeProject(root);
   const home = makeHome(root);
@@ -756,7 +757,7 @@ test('同一项目对话里的每条消息可以换执行器，续接 id 按执�
     env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1', LAGENT_ALLOW_UNMANAGED_EXTERNAL: '1' },
     home
   });
-  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(root); });
 
   const imported = engine.importProject({ path: projectDir });
   const { chat } = engine.createProjectChat(imported.project.id, { executorId: 'claude-code' });
@@ -791,7 +792,7 @@ test('同一项目对话里的每条消息可以换执行器，续接 id 按执�
 });
 
 test('同一条项目消息可以并行交给多个 Agent，各开一张工单', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-projects-'));
+  const root = createTempDir('lagent-projects-');
   const store = new Store(root);
   const projectDir = makeProject(root);
   const home = makeHome(root);
@@ -827,7 +828,7 @@ test('同一条项目消息可以并行交给多个 Agent，各开一张工单',
     env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1', LAGENT_ALLOW_UNMANAGED_EXTERNAL: '1' },
     home
   });
-  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(root); });
 
   const imported = engine.importProject({ path: projectDir });
   const { chat } = engine.createProjectChat(imported.project.id, { executorId: 'claude-code' });
@@ -848,10 +849,10 @@ test('同一条项目消息可以并行交给多个 Agent，各开一张工单',
 });
 
 test('P1 非 Git 项目按 mtime 找本次改动并跳过依赖目录', t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-scan-'));
+  const root = createTempDir('lagent-scan-');
   const store = new Store(root);
   const service = projectService(store, { home: makeHome(root) });
-  t.after(() => { store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { store.close(); removeTempDir(root); });
 
   const dir = join(root, 'plain-project');
   mkdirSync(join(dir, 'src'), { recursive: true });

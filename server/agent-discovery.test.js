@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findCodexBinary, findClaudeCodeCli } from './work/executors/discover.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 test('自动发现显式 Codex 路径与 npm 版 Claude 可执行文件', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'agent-discovery-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('agent-discovery-');
+  t.after(() => removeTempDir(dir));
   const codex = join(dir, 'codex.exe');
   writeFileSync(codex, '');
   assert.equal(findCodexBinary({ LAGENT_CODEX_CLI: codex }), codex);

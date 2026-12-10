@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createApprovalService, approvalFingerprint, GRANT_NOT_ENABLED, publicApproval } from './work/approvals.js';
 import { createRunEventLog, toRunEvent, wireEvent } from './work/run-events.js';
 import { sanitizeMobileApproval } from './mobile-gateway.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-approvals-'));
+  const dir = createTempDir('lagent-approvals-');
   const store = new Store(dir);
   const published = [];
   let current = Date.parse('2026-11-26T00:00:00.000Z');
@@ -19,7 +20,7 @@ function fixture(t) {
     now: () => current,
     clock: () => new Date(current).toISOString()
   });
-  t.after(() => { approvals.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { approvals.close(); store.close(); removeTempDir(dir); });
   return { store, approvals, published, advance: ms => { current += ms; } };
 }
 

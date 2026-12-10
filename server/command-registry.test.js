@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { BUILTIN_COMMANDS, createCommandRegistry, readProjectCommands, skillPermissionError } from './work/command-registry.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const groupOf = (groups, id) => groups.find(group => group.id === id);
 const names = group => (group?.items || []).map(item => item.command);
@@ -54,8 +55,8 @@ test('五类来源合并，同名命令按内置 > 技能 > 插件 > 连接 > �
 });
 
 test('项目命令只读 .lagent/commands/*.md，拒绝越界、目录与非 md 文件', t => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lagent-cmd-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = createTempDir('lagent-cmd-');
+  t.after(() => removeTempDir(root));
   const project = path.join(root, 'project');
   const commands = path.join(project, '.lagent', 'commands');
   fs.mkdirSync(commands, { recursive: true });

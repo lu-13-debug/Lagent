@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import JSZip from 'jszip';
 import { createProjectFiles } from './work/project-files.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t) {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'lagent-project-files-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = createTempDir('lagent-project-files-');
+  t.after(() => removeTempDir(root));
   mkdirSync(path.join(root, 'src'), { recursive: true });
   mkdirSync(path.join(root, 'node_modules', 'pkg'), { recursive: true });
   mkdirSync(path.join(root, '.git'), { recursive: true });

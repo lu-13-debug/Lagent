@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
@@ -9,6 +9,7 @@ import { createExecutorRegistry } from './work/executors/index.js';
 import { claudeCodeExecutor } from './work/executors/claude-code.js';
 import { codexExecutor } from './work/executors/codex.js';
 import { modelExecutor } from './work/executors/model.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 async function waitFor(predicate, message = '等待条件超时', timeoutMs = 4000) {
   const started = Date.now();
@@ -20,7 +21,7 @@ async function waitFor(predicate, message = '等待条件超时', timeoutMs = 40
 }
 
 function harness(t, { fetchImpl } = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-collaborate-'));
+  const root = createTempDir('lagent-collaborate-');
   const home = join(root, 'home');
   mkdirSync(home, { recursive: true });
   const store = new Store(join(home, 'store.sqlite'));
@@ -38,7 +39,7 @@ function harness(t, { fetchImpl } = {}) {
     env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1' },
     home
   });
-  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(root); });
   return { engine, store, events };
 }
 
@@ -362,7 +363,7 @@ test('对话消息可指定模型与思考强度，并落进执行器输入', as
   const { engine, store } = harness(t);
   const projectDir = join(tmpdir(), `lagent-chat-model-${Date.now()}`);
   mkdirSync(projectDir, { recursive: true });
-  t.after(() => rmSync(projectDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  t.after(() => removeTempDir(projectDir));
   const project = engine.importProject({ path: projectDir }).project;
   const { chat } = engine.createProjectChat(project.id, { executorId: 'model' });
 
@@ -382,7 +383,7 @@ test('单条对话可以有自己的权限档位，优先于全局设置', async
   const { engine, store } = harness(t);
   const projectDir = join(tmpdir(), `lagent-chat-perm-${Date.now()}`);
   mkdirSync(projectDir, { recursive: true });
-  t.after(() => rmSync(projectDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  t.after(() => removeTempDir(projectDir));
   const project = engine.importProject({ path: projectDir }).project;
   const { chat } = engine.createProjectChat(project.id, { executorId: 'model' });
 
@@ -414,7 +415,7 @@ test('删除对话里的一条消息会连同执行记录一起清掉', async t 
   const { engine, store, events } = harness(t);
   const projectDir = join(tmpdir(), `lagent-chat-delete-${Date.now()}`);
   mkdirSync(projectDir, { recursive: true });
-  t.after(() => rmSync(projectDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  t.after(() => removeTempDir(projectDir));
   const project = engine.importProject({ path: projectDir }).project;
   const { chat } = engine.createProjectChat(project.id, { executorId: 'model' });
   const ticket = engine.projectChatMessage(chat.id, { text: '看一下目录结构' });
@@ -446,7 +447,7 @@ test('删除工作文件夹或对话时，名下的工单一起清掉，不留�
   const { engine, store } = harness(t);
   const projectDir = join(tmpdir(), `lagent-cascade-${Date.now()}`);
   mkdirSync(projectDir, { recursive: true });
-  t.after(() => rmSync(projectDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  t.after(() => removeTempDir(projectDir));
   const project = engine.importProject({ path: projectDir }).project;
   const { chat } = engine.createProjectChat(project.id, { executorId: 'model' });
   const keepChat = engine.createProjectChat(project.id, { executorId: 'model' }).chat;
@@ -481,8 +482,8 @@ test('派单前的任务书：没有模型时用本地模板给三版', async t 
 
 test('项目记忆按项目隔离，摘要里说明只记关键改动', async t => {
   const { engine, store } = harness(t);
-  const root = mkdtempSync(join(tmpdir(), 'lagent-memory-iso-'));
-  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const root = createTempDir('lagent-memory-iso-');
+  t.after(() => removeTempDir(root));
   mkdirSync(join(root, 'one'), { recursive: true });
   mkdirSync(join(root, 'two'), { recursive: true });
   const one = engine.importProject({ path: join(root, 'one'), name: 'one' }).project;
@@ -518,8 +519,8 @@ test('项目记忆按项目隔离，摘要里说明只记关键改动', async t 
 
 test('协作时把项目关键改动同步给外部 Agent', async t => {
   const { engine, store } = harness(t);
-  const projectDir = mkdtempSync(join(tmpdir(), 'lagent-memory-share-'));
-  t.after(() => rmSync(projectDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const projectDir = createTempDir('lagent-memory-share-');
+  t.after(() => removeTempDir(projectDir));
   const project = engine.importProject({ path: projectDir }).project;
   store.put('work-project-memory', {
     id: 'mem-share-1',
@@ -554,8 +555,8 @@ test('项目内单 Agent 会话：派活建隐藏执行对话，不再因取错�
     choices: [{ message: { content: '{"final":{"done":true,"summary":"已完成"}}' }, finish_reason: 'stop' }]
   }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   const { engine, store } = harness(t, { fetchImpl: async () => reply() });
-  const projectDir = mkdtempSync(join(tmpdir(), 'lagent-single-conversation-'));
-  t.after(() => rmSync(projectDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const projectDir = createTempDir('lagent-single-conversation-');
+  t.after(() => removeTempDir(projectDir));
   const project = engine.importProject({ path: projectDir, name: 'demo-single' }).project;
   const { conversation } = engine.createConversation({
     goal: '做一个个人作品集页面',

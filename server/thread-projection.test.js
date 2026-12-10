@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createRunEventLog } from './work/run-events.js';
 import { createApprovalService } from './work/approvals.js';
 import { createThreadProjection, threadStatusOf } from './work/thread-projection.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t, { withRunEvents = true } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-thread-projection-'));
+  const dir = createTempDir('lagent-thread-projection-');
   const store = new Store(dir);
   const log = withRunEvents ? createRunEventLog(store, { ownerId: 'local' }) : null;
   let current = Date.parse('2026-11-26T00:00:00.000Z');
@@ -68,7 +69,7 @@ function fixture(t, { withRunEvents = true } = {}) {
     budgetTokens: 10000,
     now: () => current
   });
-  t.after(() => { approvals.close(); log?.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { approvals.close(); log?.close(); store.close(); removeTempDir(dir); });
   return { store, log, approvals, projection, advance: ms => { current += ms; }, events };
 }
 
@@ -242,9 +243,9 @@ test('交接工单让父子线程互相可见（lineage）', t => {
 });
 
 test('子线程的待确认事项冒泡到父线程，并标出来源', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-thread-bubble-'));
+  const dir = createTempDir('lagent-thread-bubble-');
   const store = new Store(dir);
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   const approvals = createApprovalService(store, { publish: () => {}, now: () => Date.parse('2026-11-27T00:00:00.000Z') });
   store.put('work-conversation', { id: 'parent', title: '父会话', status: 'completed', turns: [], createdAt: '2026-11-27T00:00:00.000Z', updatedAt: '2026-11-27T00:00:00.000Z' });
   store.put('work-conversation', { id: 'child', title: '子会话', status: 'working', turns: [], createdAt: '2026-11-27T00:01:00.000Z', updatedAt: '2026-11-27T00:01:00.000Z' });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
@@ -10,9 +10,10 @@ import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { summarizeUsage, usageEntry } from './work/usage.js';
 import { scanHistoricalUsage } from './work/session-usage.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 test('用量汇总：按项目、缓存命中与 80% 预算告警', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-usage-extra-'));
+  const dir = createTempDir('lagent-usage-extra-');
   const store = new Store(dir);
   store.put('work-usage', usageEntry({ ticketId: 't1', executorId: 'claude-code', projectId: 'p1', calls: 1, tokensIn: 100, tokensOut: 50, cacheReadTokens: 300, cacheWriteTokens: 20, totalTokens: 150, costEstimate: 0.02, model: 'claude-sonnet-5-5', now: '2026-11-14T02:00:00.000Z' }));
   store.put('work-usage', usageEntry({ ticketId: 't2', executorId: 'codex', projectId: 'p2', calls: 1, tokensIn: 20, tokensOut: 20, totalTokens: 40, costEstimate: 0.01, model: 'gpt-5', now: '2026-11-14T03:00:00.000Z' }));
@@ -34,11 +35,11 @@ test('用量汇总：按项目、缓存命中与 80% 预算告警', () => {
   assert.equal(warning.ratio, 1.5);
   assert.equal(report.budget.warnings.some(row => row.ticketId === 't2'), false);
   store.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTempDir(dir);
 });
 
 test('工单用量达到 80% 时发布一次预算告警事件', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-usage-warning-'));
+  const dir = createTempDir('lagent-usage-warning-');
   const store = new Store(dir);
   const published = [];
   const cli = {
@@ -54,7 +55,7 @@ test('工单用量达到 80% 时发布一次预算告警事件', async t => {
     policy: { allowedExecutors: ['codex'], budgets: { maxConcurrent: 2, maxCallsPerTicket: 12, maxRuntimeMs: 3600000, maxTokensPerTicket: 1000 } },
     env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1', LAGENT_ALLOW_UNMANAGED_EXTERNAL: '1' }
   });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   const ticket = engine.command({ text: '预算告警', executorId: 'codex', executorInput: { prompt: 'x' } });
   const deadline = Date.now() + 8000;
   while (!store.list('work-event').some(event => event.type === 'usage-alert')) {
@@ -70,7 +71,7 @@ test('工单用量达到 80% 时发布一次预算告警事件', async t => {
 });
 
 test('历史会话扫描：Claude 与 Codex 只提取用量并做增量', () => {
-  const home = mkdtempSync(join(tmpdir(), 'lagent-history-'));
+  const home = createTempDir('lagent-history-');
   const claudeDir = join(home, '.claude', 'projects', 'demo');
   mkdirSync(claudeDir, { recursive: true });
   writeFileSync(join(claudeDir, 'session-a.jsonl'), [
@@ -114,11 +115,11 @@ test('历史会话扫描：Claude 与 Codex 只提取用量并做增量', () => 
 
   // 第二次读取命中文件缓存，结果稳定。
   assert.deepEqual(scanHistoricalUsage({ home, environment: {} }).entries, result.entries);
-  rmSync(home, { recursive: true, force: true });
+  removeTempDir(home);
 });
 
 test('路由：用量汇总与 CSV 导出包含缓存、项目与费用列', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-usage-route-'));
+  const dir = createTempDir('lagent-usage-route-');
   const store = new Store(dir);
   const terminal = {
     id: 'terminal', name: '受控终端', kind: 'tool', available: true, requiresDataset: false, capabilities: ['commands'],
@@ -129,7 +130,7 @@ test('路由：用量汇总与 CSV 导出包含缓存、项目与费用列', asy
   const closeWork = registerWork(app, store, createExecutorRegistry([terminal]), { isSessionValid: () => true });
   const server = app.listen(0, '127.0.0.1');
   await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
-  t.after(async () => { await new Promise(resolve => server.close(resolve)); closeWork(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => { await new Promise(resolve => server.close(resolve)); closeWork(); store.close(); removeTempDir(dir); });
   const base = `http://127.0.0.1:${server.address().port}`;
 
   store.put('work-usage', usageEntry({ ticketId: 't1', executorId: 'claude-code', projectId: 'p1', calls: 1, tokensIn: 1200, tokensOut: 300, cacheReadTokens: 4000, cacheWriteTokens: 100, totalTokens: 1500, durationMs: 2000, costEstimate: 0.123456, model: 'claude-sonnet-5-5', now: '2026-11-14T02:00:00.000Z' }));

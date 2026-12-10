@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
 import { Store } from './store.js';
 import { registerWork } from './work/routes.js';
 import { createExecutorRegistry } from './work/executors/index.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const route = (app, path, method = 'GET') => app.router.stack
   .find(layer => layer.route?.path === path && layer.route.methods?.[method.toLowerCase()])?.route.stack[0].handle;
@@ -25,7 +26,7 @@ const invoke = async (app, path, req = {}) => {
 };
 
 function fixture(t, { enabled = true } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-attention-routes-'));
+  const dir = createTempDir('lagent-attention-routes-');
   const store = new Store(join(dir, 'data'));
   if (enabled) delete process.env.LAGENT_ATTENTION;
   else process.env.LAGENT_ATTENTION = '0';
@@ -40,7 +41,7 @@ function fixture(t, { enabled = true } = {}) {
   };
   const close = registerWork(app, store, createExecutorRegistry([executor]), { workspace: dir, ownerId: 'local' });
   delete process.env.LAGENT_ATTENTION;
-  t.after(() => { close(); store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+  t.after(() => { close(); store.close(); removeTempDir(dir); });
   return { app, store };
 }
 

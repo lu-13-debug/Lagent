@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
@@ -9,9 +9,10 @@ import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { createMcpHandler, registerMcpRoutes } from './work/mcp.js';
 import { createMcpTokenService, MCP_TOKEN_PREFIX } from './work/mcp-tokens.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-mcp-tokens-'));
+  const dir = createTempDir('lagent-mcp-tokens-');
   for (const name of ['a', 'b']) mkdirSync(join(dir, name));
   const store = new Store(dir);
   const codex = {
@@ -27,7 +28,7 @@ function fixture(t) {
   });
   let time = Date.parse('2026-11-14T08:00:00.000Z');
   const tokens = createMcpTokenService({ store, engine, now: () => time });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   return { dir, store, engine, tokens, advance: ms => { time += ms; } };
 }
 

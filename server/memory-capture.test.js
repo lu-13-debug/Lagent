@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createRunEventLog } from './work/run-events.js';
 import { createMemoryNotes } from './work/memory-notes.js';
 import { createMemoryCapture } from './work/memory-capture.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t, { captureV2 = false } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-memory-capture-'));
+  const dir = createTempDir('lagent-memory-capture-');
   const store = new Store(dir);
   const notes = createMemoryNotes(store, {
     ownerId: 'local',
@@ -23,7 +24,7 @@ function fixture(t, { captureV2 = false } = {}) {
   t.after(() => {
     events.close();
     store.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
   return { store, notes, events, capture, logs };
 }

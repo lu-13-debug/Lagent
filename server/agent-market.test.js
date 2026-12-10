@@ -1,17 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { workStore } from './work/store.js';
 import { createWorkProfiles } from './work/profiles.js';
 import { createAgentMarket } from './work/agent-market.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t, options = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-market-'));
+  const dir = createTempDir('lagent-market-');
   const store = new Store(dir);
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   const profiles = createWorkProfiles(workStore(store, () => {}), { store });
   const market = createAgentMarket({ store, profiles, listExecutors: () => ['model', 'claude-code'], ...options });
   return { store, profiles, market };

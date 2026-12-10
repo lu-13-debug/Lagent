@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createAttentionService, deriveAttention } from './work/attention.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t, { projectOf } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-attention-'));
+  const dir = createTempDir('lagent-attention-');
   const store = new Store(dir);
   let time = Date.parse('2026-11-28T09:00:00.000Z');
   const events = [];
@@ -18,7 +19,7 @@ function fixture(t, { projectOf } = {}) {
     mergeMs: 30_000,
     projectOf: projectOf || (item => item.projectId || '')
   });
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   return {
     store,
     events,

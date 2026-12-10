@@ -1,16 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from './app.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const stamp = () => new Date().toISOString();
 
 function setup(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-work-busy-'));
+  const dir = createTempDir('lagent-work-busy-');
   const app = createApp({ dataDir: dir, workEnabled: true, serveStatic: false });
-  t.after(() => { app.locals.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.locals.close(); removeTempDir(dir); });
   return { app };
 }
 

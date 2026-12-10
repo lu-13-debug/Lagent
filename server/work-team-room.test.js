@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function executor(id, name) {
   return {
@@ -19,7 +20,7 @@ function executor(id, name) {
 }
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-team-room-'));
+  const dir = createTempDir('lagent-team-room-');
   const store = new Store(join(dir, 'data'));
   const engine = createWorkEngine(store, createExecutorRegistry([executor('codex', 'Codex'), executor('claude-code', 'Claude Code')]), () => {}, {
     workspace: dir,
@@ -27,7 +28,7 @@ function fixture(t) {
     env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1' }
   });
   const project = engine.importProject({ path: dir, name: '协作项目' }).project;
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   return { dir, store, engine, project };
 }
 

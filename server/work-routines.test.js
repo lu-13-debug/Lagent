@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { createRoutineService } from './work/routines.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t, { requireApproval = false } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-routines-'));
+  const dir = createTempDir('lagent-routines-');
   const store = new Store(join(dir, 'data'));
   const started = [];
   const cli = {
@@ -29,7 +30,7 @@ function fixture(t, { requireApproval = false } = {}) {
   const project = engine.importProject({ path: dir, name: 'Routine 项目' }).project;
   let time = Date.parse('2026-11-14T08:00:00.000Z');
   const routines = createRoutineService({ store, engine, now: () => time });
-  t.after(() => { routines.stop(); engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { routines.stop(); engine.close(); store.close(); removeTempDir(dir); });
   return { dir, store, engine, project, routines, started, advance: ms => { time += ms; }, now: () => time };
 }
 

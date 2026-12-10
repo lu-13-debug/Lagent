@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
 import { MobileGateway, registerMobileWorkRoutes } from './mobile-gateway.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
-const tempDir = prefix => mkdtempSync(join(tmpdir(), prefix));
+const tempDir = prefix => createTempDir(prefix);
 
 async function serve(app) {
   const server = await new Promise(resolve => {
@@ -64,7 +65,7 @@ function fixture(t) {
   app.use((error, _req, res, _next) => res.status(error.status || 500).json({ error: error.message }));
   t.after(() => {
     gateway.close();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    removeTempDir(dir);
   });
   const pair = gateway.createPair('owner-a');
   const token = gateway.claim(pair.code, '测试手机', 'actor-mobile').deviceToken;

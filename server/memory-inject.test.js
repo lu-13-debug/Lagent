@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createMemoryNotes } from './work/memory-notes.js';
 import { createMemoryInjection } from './work/memory-inject.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t, injectOptions = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-memory-inject-'));
+  const dir = createTempDir('lagent-memory-inject-');
   const store = new Store(dir);
   let tick = 0;
   const now = () => new Date(Date.parse('2026-12-07T10:00:00.000Z') + (tick++) * 1000).toISOString();
@@ -17,7 +18,7 @@ function fixture(t, injectOptions = {}) {
   const injection = createMemoryInjection({ store, memoryNotes: notes, now, ...injectOptions });
   t.after(() => {
     store.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
   return { store, notes, injection };
 }

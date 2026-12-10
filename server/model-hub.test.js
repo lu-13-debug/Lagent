@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import { Store } from './store.js';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { createTempDir, removeTempDir } from './test-temp.js';
 const module = await import('./model-hub.js').catch(() => ({}));
 const masterKey = Buffer.alloc(32, 4).toString('base64');
 const key = 'fake-hub-private-key';
@@ -45,12 +46,12 @@ test('洞察评审配置校验、冻结与凭据实时复核', async t => {
 });
 async function setup(t, options = {}) {
   assert.equal(typeof module.registerModelHub, 'function', '必须提供模型中心');
-  const dir = mkdtempSync(path.join(tmpdir(), 'hub-test-')); const store = new Store(dir);
+  const dir = createTempDir('hub-test-'); const store = new Store(dir);
   const app = express(); app.use(express.json());
   const hub = module.registerModelHub(app, { store, ownerId: 'alice', masterKey, ...options });
   app.use((error, _req, res, _next) => res.status(error.status || 400).json({ error: error.message }));
   const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
-  t.after(async () => { await new Promise(resolve => server.close(resolve)); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => { await new Promise(resolve => server.close(resolve)); store.close(); removeTempDir(dir); });
   const api = async (route, method = 'GET', body) => {
     const response = await fetch(`http://127.0.0.1:${server.address().port}/api${route}`, { method, ...(body !== undefined ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) });
     return { status: response.status, ...await response.json() };

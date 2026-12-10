@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
@@ -9,6 +9,7 @@ import { createWorkEngine } from './work/engine.js';
 import { createCheckpointService } from './work/checkpoints.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { modelExecutor } from './work/executors/model.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 // 模型每调用一次就从队列取一条回复；队列耗尽时返回一句收尾，避免测试挂住。
 function fakeModel(queue) {
@@ -44,7 +45,7 @@ async function waitFor(predicate, timeoutMs = 8000) {
 }
 
 function harness(t, queue) {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-managed-stability-'));
+  const root = createTempDir('lagent-managed-stability-');
   const home = join(root, 'home');
   mkdirSync(home, { recursive: true });
   const store = new Store(join(home, 'store.sqlite'));
@@ -60,12 +61,12 @@ function harness(t, queue) {
     brain: { availability: () => ({ ok: true, model: 'deepseek-chat' }) },
     home
   });
-  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(root); });
   return { engine, store, root };
 }
 
 test('远程项目的拆解与汇总：不挂工作区、关掉文件工具，并明确告诉模型文件不在本机', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-managed-remote-'));
+  const root = createTempDir('lagent-managed-remote-');
   const home = join(root, 'home');
   mkdirSync(home, { recursive: true });
   const store = new Store(join(home, 'store.sqlite'));
@@ -80,7 +81,7 @@ test('远程项目的拆解与汇总：不挂工作区、关掉文件工具，�
     brain: { availability: () => ({ ok: true, model: 'deepseek-chat' }) },
     home
   });
-  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(root); });
 
   const project = {
     id: 'proj-remote-managed',
@@ -137,7 +138,7 @@ test('一位协作方失败时，汇总仍会执行并带上未完成清单', as
 });
 
 test('本地 Git 项目的受管回合：计划开始拍检查点，收尾补上本次改动的文件', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-plan-checkpoint-'));
+  const root = createTempDir('lagent-plan-checkpoint-');
   const home = join(root, 'home');
   mkdirSync(home, { recursive: true });
   const projectDir = join(root, 'repo');
@@ -178,7 +179,7 @@ test('本地 Git 项目的受管回合：计划开始拍检查点，收尾补上
     home,
     checkpoints
   });
-  t.after(() => { engine.close(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(root); });
 
   const project = {
     id: 'proj-local-checkpoint',

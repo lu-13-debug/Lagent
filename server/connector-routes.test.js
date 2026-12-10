@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
 import { Store } from './store.js';
 import { registerWork } from './work/routes.js';
 import { createExecutorRegistry } from './work/executors/index.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const SECRET = 'whsec-routes-test';
 const route = (app, path, method = 'GET') => app.router.stack
@@ -27,7 +28,7 @@ const invoke = async (app, path, req = {}) => {
 };
 
 function fixture(t, { disabled = false } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-connector-routes-'));
+  const dir = createTempDir('lagent-connector-routes-');
   const store = new Store(join(dir, 'data'));
   process.env.LAGENT_GITHUB_WEBHOOK_SECRET = SECRET;
   if (disabled) process.env.LAGENT_GITHUB_CONNECTOR = '0';
@@ -43,7 +44,7 @@ function fixture(t, { disabled = false } = {}) {
   const close = registerWork(app, store, createExecutorRegistry([executor('model')]), { workspace: dir, ownerId: 'local' });
   delete process.env.LAGENT_GITHUB_CONNECTOR;
   t.after(() => {
-    close(); store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    close(); store.close(); removeTempDir(dir);
     delete process.env.LAGENT_GITHUB_WEBHOOK_SECRET; delete process.env.LAGENT_GITHUB_CONNECTOR;
   });
   return { app, store, dir, engine: app.locals.workEngine };

@@ -1,20 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createBackupService } from './work/backup.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-work-backup-'));
+  const dir = createTempDir('lagent-work-backup-');
   const store = new Store(dir);
   const engine = {
     policy: () => ({ mode: 'personal', acceptMode: 'explicit', permission: 'workspace' }),
     profilesActive: () => ({ effective: null })
   };
   const backup = createBackupService({ store, engine, dataDir: dir, version: 'test' });
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   return { dir, store, backup };
 }
 

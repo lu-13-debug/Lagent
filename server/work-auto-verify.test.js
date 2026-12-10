@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, { timeoutMs = 8000, intervalMs = 40 } = {}) {
@@ -19,7 +20,7 @@ async function until(check, { timeoutMs = 8000, intervalMs = 40 } = {}) {
 }
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-auto-verify-'));
+  const dir = createTempDir('lagent-auto-verify-');
   const store = new Store(dir);
   const terminal = {
     id: 'terminal', name: '受控终端', kind: 'tool', available: true, requiresDataset: false, capabilities: ['commands'],
@@ -30,7 +31,7 @@ function fixture(t) {
     get() { return null; }
   };
   const engine = createWorkEngine(store, createExecutorRegistry([terminal]), () => {}, { workspace: dir });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   return { engine, dir, store };
 }
 
@@ -72,7 +73,7 @@ test('自动验收失败时工单进入 blocked 并保留证据', async t => {
 });
 
 test('autoVerify:false 时不会自动跑验收', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-auto-verify-off-'));
+  const dir = createTempDir('lagent-auto-verify-off-');
   const store = new Store(dir);
   const terminal = {
     id: 'terminal', name: '受控终端', kind: 'tool', available: true, requiresDataset: false, capabilities: ['commands'],
@@ -83,7 +84,7 @@ test('autoVerify:false 时不会自动跑验收', async t => {
     get() { return null; }
   };
   const engine = createWorkEngine(store, createExecutorRegistry([terminal]), () => {}, { workspace: dir, autoVerify: false });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   const ticket = engine.command({ text: '关闭自动验收', executorId: 'terminal', executorInput: { program: 'pwd', args: [] }, verify: { command: 'npm --version' } });
   await wait(600);
   assert.equal(engine.detail(ticket.id).ticket.acceptance, null);

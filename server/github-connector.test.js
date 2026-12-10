@@ -1,16 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createGithubConnector } from './work/connectors/github.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const SECRET = 'whsec-test-secret';
 
 function fixture(t, { env = {}, respond } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-github-connector-'));
+  const dir = createTempDir('lagent-github-connector-');
   const store = new Store(dir);
   const calls = [];
   let reply = respond || (() => ({ ok: true, status: 201 }));
@@ -26,7 +27,7 @@ function fixture(t, { env = {}, respond } = {}) {
     },
     now: () => '2026-11-28T08:00:00.000Z'
   });
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   return { store, connector, calls, setReply: value => { reply = value; } };
 }
 

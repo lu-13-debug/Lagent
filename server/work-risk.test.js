@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildPreview, previewQuestion } from './work/risk.js';
 import { normalizeVerify, runVerify } from './work/verify.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 test('审批预览按执行器生成动作、风险与层级，并脱敏凭据', () => {
   const terminal = buildPreview({ executor: { id: 'terminal', kind: 'tool' }, executorInput: { program: 'git', args: ['status'] } });
@@ -42,8 +43,8 @@ test('验收命令只允许白名单、拒绝 shell 与越界 cwd', () => {
 });
 
 test('验收在 Lagent 侧执行并返回通过/失败证据', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-verify-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('lagent-verify-');
+  t.after(() => removeTempDir(dir));
   const pass = await runVerify({ verify: { command: 'npm --version', expect: 'exit=0' }, projectPath: dir });
   assert.equal(pass.status, 'passed');
   assert.equal(pass.exitCode, 0);
@@ -62,9 +63,9 @@ test('验收在 Lagent 侧执行并返回通过/失败证据', async t => {
 });
 
 test('验收 cwd 不能通过项目内符号链接跳出项目目录', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-verify-link-'));
-  const outside = mkdtempSync(join(tmpdir(), 'lagent-verify-outside-'));
-  t.after(() => { rmSync(dir, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }); });
+  const dir = createTempDir('lagent-verify-link-');
+  const outside = createTempDir('lagent-verify-outside-');
+  t.after(() => { removeTempDir(dir); removeTempDir(outside); });
   symlinkSync(outside, join(dir, 'jump'), process.platform === 'win32' ? 'junction' : 'dir');
   await assert.rejects(
     runVerify({ verify: { command: 'node --version', cwd: 'jump' }, projectPath: dir }),
@@ -73,13 +74,13 @@ test('验收 cwd 不能通过项目内符号链接跳出项目目录', async t =
 });
 
 test('引擎在工单完成后可执行验收，失败会进入阻塞并留证据', async t => {
-  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const { Store } = await import('./store.js');
   const { createWorkEngine } = await import('./work/engine.js');
   const { createExecutorRegistry } = await import('./work/executors/index.js');
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-engine-verify-'));
+  const dir = createTempDir('lagent-engine-verify-');
   const store = new Store(dir);
   const terminal = {
     id: 'terminal', name: '受控终端', kind: 'tool', available: true, requiresDataset: false, capabilities: ['commands'],
@@ -88,7 +89,7 @@ test('引擎在工单完成后可执行验收，失败会进入阻塞并留证�
     get() { return null; }
   };
   const engine = createWorkEngine(store, createExecutorRegistry([terminal]), () => {}, { workspace: dir, autoVerify: false });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
 
   const pass = engine.command({ text: '验收通过', executorId: 'terminal', executorInput: { program: 'pwd', args: [] }, verify: { command: 'npm --version' } });
   assert.equal(pass.status, 'completed');
@@ -111,13 +112,10 @@ test('引擎在工单完成后可执行验收，失败会进入阻塞并留证�
 });
 
 test('高风险动作即使默认不要求批准也会先进入待确认', async t => {
-  const { mkdtempSync, rmSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
   const { Store } = await import('./store.js');
   const { createWorkEngine } = await import('./work/engine.js');
   const { createExecutorRegistry } = await import('./work/executors/index.js');
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-risk-gate-'));
+  const dir = createTempDir('lagent-risk-gate-');
   const store = new Store(dir);
   const window = {
     id: 'window', name: '窗口 Agent', kind: 'tool', available: true, requiresDataset: false, capabilities: ['window'],
@@ -126,7 +124,7 @@ test('高风险动作即使默认不要求批准也会先进入待确认', async
     get() { return null; }
   };
   const engine = createWorkEngine(store, createExecutorRegistry([window]), () => {}, { workspace: dir, policy: { allowedExecutors: ['window'], requireApproval: false } });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   const ticket = engine.command({ text: '向窗口发指令', executorId: 'window', executorInput: { handle: 42, text: '继续处理' } });
   assert.equal(ticket.status, 'awaiting_review');
   assert.equal(ticket.preview.risk, 'high');
@@ -134,18 +132,18 @@ test('高风险动作即使默认不要求批准也会先进入待确认', async
 });
 
 test('项目简报支持未解问题/下一步/接手命令，并记录外部来源', async t => {
-  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const { Store } = await import('./store.js');
   const { createWorkEngine } = await import('./work/engine.js');
   const { createExecutorRegistry } = await import('./work/executors/index.js');
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-brief-'));
+  const dir = createTempDir('lagent-brief-');
   writeFileSync(join(dir, 'README.md'), '# demo\n', 'utf8');
   const store = new Store(dir);
   const terminal = { id: 'terminal', name: '受控终端', kind: 'tool', available: true, requiresDataset: false, capabilities: [], start() { throw new Error('unused'); }, get() { return null; } };
   const engine = createWorkEngine(store, createExecutorRegistry([terminal]), () => {}, { workspace: dir });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   const { project } = engine.importProject({ path: dir });
   const brief = engine.saveProjectBrief(project.id, {
     goal: '交接测试',

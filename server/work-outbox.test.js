@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { EFFECT_KINDS, enqueue, claimDue, listEffects, retryEffect, complete } from './work/outbox.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 test('通用 effect 队列支持多种 kind、stepId 与查询', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-effects-'));
+  const dir = createTempDir('lagent-effects-');
   const store = new Store(dir);
   const launch = enqueue(store, { kind: EFFECT_KINDS.launch, key: 'a', ticketId: 't1', payload: { assignmentId: 'x' } });
   const verify = enqueue(store, { kind: EFFECT_KINDS.verify, key: 'b', ticketId: 't1', stepId: 's1', payload: { command: 'npm test' } });
@@ -33,11 +34,11 @@ test('通用 effect 队列支持多种 kind、stepId 与查询', () => {
   assert.equal(pending[0].kind, EFFECT_KINDS.notify);
 
   store.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTempDir(dir);
 });
 
 test('failed effect 可手动重试，重试后回到 pending', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-effects-retry-'));
+  const dir = createTempDir('lagent-effects-retry-');
   const store = new Store(dir);
   const effect = enqueue(store, { kind: EFFECT_KINDS.launch, key: 'r', ticketId: 't', payload: {} });
   const claimed = claimDue(store, { limit: 1 });
@@ -51,11 +52,11 @@ test('failed effect 可手动重试，重试后回到 pending', () => {
   assert.equal(reset.attempts, 0);
 
   store.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTempDir(dir);
 });
 
 test('引擎暴露 listEffects 与 retryEffect，outbox 启用后执行先入队', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-engine-outbox-'));
+  const dir = createTempDir('lagent-engine-outbox-');
   const store = new Store(dir);
   let started = 0;
   const terminal = {
@@ -68,7 +69,7 @@ test('引擎暴露 listEffects 与 retryEffect，outbox 启用后执行先入队
     get() { return null; }
   };
   const engine = createWorkEngine(store, createExecutorRegistry([terminal]), () => {}, { workspace: dir, outboxEnabled: true, outboxPollMs: 50 });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
 
   const ticket = engine.command({ text: ' queued via outbox ', executorId: 'terminal', executorInput: { program: 'pwd', args: [] } });
   assert.equal(ticket.status, 'queued');
@@ -92,7 +93,7 @@ test('引擎暴露 listEffects 与 retryEffect，outbox 启用后执行先入队
 });
 
 test('队列按优先级领取：用户交互先于系统回报和 routine', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-effects-priority-'));
+  const dir = createTempDir('lagent-effects-priority-');
   const store = new Store(dir);
   enqueue(store, { kind: EFFECT_KINDS.launch, key: 'routine', ticketId: 't-routine', priority: 2, payload: {} });
   enqueue(store, { kind: EFFECT_KINDS.launch, key: 'system', ticketId: 't-system', priority: 1, payload: {} });
@@ -102,11 +103,11 @@ test('队列按优先级领取：用户交互先于系统回报和 routine', () 
   assert.deepEqual(claimed.map(effect => effect.ticketId), ['t-user', 't-system', 't-routine']);
   assert.deepEqual(claimed.map(effect => effect.priority), [0, 1, 2]);
   store.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTempDir(dir);
 });
 
 test('同一工单默认同时只领取一个 effect，完成后再领下一个', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-effects-fair-'));
+  const dir = createTempDir('lagent-effects-fair-');
   const store = new Store(dir);
   enqueue(store, { kind: EFFECT_KINDS.launch, key: 'a1', ticketId: 't1', payload: {} });
   enqueue(store, { kind: EFFECT_KINDS.launch, key: 'a2', ticketId: 't1', payload: {} });
@@ -126,11 +127,11 @@ test('同一工单默认同时只领取一个 effect，完成后再领下一个'
   assert.equal(next[0].ticketId, 't1');
   assert.equal(next[0].key, t1Claimed.key === 'a1' ? 'a2' : 'a1');
   store.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTempDir(dir);
 });
 
 test('幂等键：同一次执行只产生一个副作用，新的 attempt 才允许重跑', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-effects-idem-'));
+  const dir = createTempDir('lagent-effects-idem-');
   const store = new Store(dir);
   const first = enqueue(store, { kind: EFFECT_KINDS.launch, key: 'same', ticketId: 't1', stepId: 's1', attempt: 1, payload: { assignmentId: 'a1' } });
   assert.equal(first.idempotencyKey, 'launch:t1:s1:1:same');
@@ -143,5 +144,5 @@ test('幂等键：同一次执行只产生一个副作用，新的 attempt 才�
   assert.notEqual(nextAttempt.id, first.id);
   assert.equal(nextAttempt.idempotencyKey, 'launch:t1:s1:2:same');
   store.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTempDir(dir);
 });

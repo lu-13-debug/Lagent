@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { buildRoster, executorCategory } from './work/roster.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const agents = [
   { id: 'claude-code', name: 'Claude Code', kind: 'cli', status: 'available', capabilities: ['code', 'writes'] },
@@ -62,7 +63,7 @@ test('档案区分 Agent 与工具：终端、浏览器不能被当成可协作�
 });
 
 test('引擎 agentRoster 聚合真实工单与用量', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-roster-'));
+  const dir = createTempDir('lagent-roster-');
   const store = new Store(dir);
   const terminal = {
     id: 'terminal', name: '受控终端', kind: 'tool', available: true, requiresDataset: false, capabilities: ['commands'],
@@ -73,7 +74,7 @@ test('引擎 agentRoster 聚合真实工单与用量', async t => {
     get() { return null; }
   };
   const engine = createWorkEngine(store, createExecutorRegistry([terminal]), () => {}, { workspace: dir });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
 
   const ticket = engine.command({ text: '跑一次', executorId: 'terminal', executorInput: { program: 'pwd', args: [] } });
   assert.equal(ticket.status, 'completed');

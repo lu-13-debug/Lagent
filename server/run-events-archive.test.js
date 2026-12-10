@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createJsonlArchive } from './work/run-events-archive.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 test('createJsonlArchive 按事件日期分文件追加，重复调用不覆盖', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-archive-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('lagent-archive-');
+  t.after(() => removeTempDir(dir));
   const archive = createJsonlArchive(join(dir, 'out'));
 
   archive([
@@ -25,8 +26,8 @@ test('createJsonlArchive 按事件日期分文件追加，重复调用不覆盖'
 });
 
 test('createJsonlArchive 对空列表与缺日期的记录保持宽容', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-archive-edge-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir('lagent-archive-edge-');
+  t.after(() => removeTempDir(dir));
   const archive = createJsonlArchive(join(dir, 'out'));
   assert.doesNotThrow(() => archive([]));
   archive([{ seq: 5 }]);

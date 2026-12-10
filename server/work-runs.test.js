@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
@@ -8,6 +8,7 @@ import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { mergeRuns, planToRun, taggedRun } from './work/run-projection.js';
 import { createApp } from './app.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const route = (app, path) => app.router.stack.find(layer => layer.route?.path === path)?.route.stack[0].handle;
 
@@ -27,7 +28,7 @@ async function callAsync(app, path, req = {}) {
 }
 
 function engineFixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-run-projection-'));
+  const dir = createTempDir('lagent-run-projection-');
   const store = new Store(dir);
   const terminal = {
     id: 'terminal', name: '受控终端', kind: 'tool', available: true, requiresDataset: false, capabilities: ['commands'],
@@ -38,7 +39,7 @@ function engineFixture(t) {
     get() { return null; }
   };
   const engine = createWorkEngine(store, createExecutorRegistry([terminal]), () => {}, { workspace: dir });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   return { engine, store, dir };
 }
 
@@ -107,14 +108,14 @@ test('引擎暴露 listPlans/findPlan，计划可作为运行读取', t => {
 });
 
 test('GET /api/work/runs?include=plans 在编排器关闭时仍返回计划运行', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-run-route-'));
+  const dir = createTempDir('lagent-run-route-');
   const previous = process.env.LAGENT_ORCHESTRATOR;
   process.env.LAGENT_ORCHESTRATOR = 'legacy';
   const app = createApp({ dataDir: dir, cloud: true, workEnabled: true, serveStatic: false });
   t.after(() => {
     app.locals.close();
     if (previous === undefined) delete process.env.LAGENT_ORCHESTRATOR; else process.env.LAGENT_ORCHESTRATOR = previous;
-    rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
 
   const created = (await callAsync(app, '/api/work/plans', {

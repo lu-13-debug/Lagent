@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
@@ -9,12 +9,13 @@ import { createRunEventLog, normalizeThreadId, wireEvent } from './work/run-even
 import { workEvents } from './work/effects.js';
 import { workStore } from './work/store.js';
 import { MobileGateway, mobileWorkEvent } from './mobile-gateway.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-run-events-'));
+  const dir = createTempDir('lagent-run-events-');
   const store = new Store(dir);
   const log = createRunEventLog(store, { ownerId: 'local' });
-  t.after(() => { log.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { log.close(); store.close(); removeTempDir(dir); });
   return { dir, store, log };
 }
 
@@ -97,11 +98,11 @@ test('prune 按 thread 保留最近 N 条并按天数清旧事件', t => {
 });
 
 test('prune 先归档再删除，归档失败时保留数据', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-run-events-archive-'));
+  const dir = createTempDir('lagent-run-events-archive-');
   const store = new Store(dir);
   const archived = [];
   const log = createRunEventLog(store, { ownerId: 'local', archive: rows => archived.push(...rows) });
-  t.after(() => { log.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { log.close(); store.close(); removeTempDir(dir); });
 
   for (let index = 0; index < 4; index++) log.record({ type: 'ticket', ticketId: 't1', payload: { id: 't1' } });
   log.record({ type: 'ticket', ticketId: 't9', payload: { id: 't9' }, createdAt: '2026-01-01T00:00:00.000Z' });
@@ -112,10 +113,10 @@ test('prune 先归档再删除，归档失败时保留数据', t => {
   assert.ok(archived.some(row => row.threadId === 't9'), '按天过期的事件也进归档');
   assert.equal(log.listAfter(0, 100).filter(event => event.threadId === 't1').length, 2);
 
-  const dir2 = mkdtempSync(join(tmpdir(), 'lagent-run-events-archive-fail-'));
+  const dir2 = createTempDir('lagent-run-events-archive-fail-');
   const store2 = new Store(dir2);
   const log2 = createRunEventLog(store2, { ownerId: 'local', archive: () => { throw new Error('disk full'); } });
-  t.after(() => { log2.close(); store2.close(); rmSync(dir2, { recursive: true, force: true }); });
+  t.after(() => { log2.close(); store2.close(); removeTempDir(dir2); });
   for (let index = 0; index < 3; index++) log2.record({ type: 'ticket', ticketId: 'c1', payload: { id: 'c1' } });
   const failed = log2.prune({ perThread: 1, maxAgeDays: 0 });
   assert.equal(failed.threads, 0, '归档失败时不删除');
@@ -232,9 +233,9 @@ test('workStore 在工单事务内写 run-event，且与 publish 不重复', t =
 });
 
 test('手机 SSE：补发带 seq、实时去重，reset 清空游标', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-mobile-events-'));
+  const dir = createTempDir('lagent-mobile-events-');
   const gateway = new MobileGateway({ dataDir: join(dir, 'mobile') });
-  t.after(() => { gateway.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { gateway.close(); removeTempDir(dir); });
   const device = { id: 'd1', ownerId: 'local', tokenHash: 'hash' };
   const { response, chunks } = sseResponse();
   const replay = after => ({

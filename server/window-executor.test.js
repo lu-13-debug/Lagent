@@ -1,19 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { windowExecutor } from './work/executors/window.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 test('窗口执行器发送指令并读回窗口输出', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'window-exec-'));
+  const dir = createTempDir('window-exec-');
   const store = new Store(dir);
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   const calls = [];
   const bridge = {
     listWindows: async () => [{ id: '42', handle: 42, process: 'Codex', title: 'Codex' }],
@@ -37,9 +38,9 @@ test('窗口执行器发送指令并读回窗口输出', async t => {
 });
 
 test('窗口没有新输出时明确提示，而不是当作空结果', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'window-empty-'));
+  const dir = createTempDir('window-empty-');
   const store = new Store(dir);
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   const bridge = {
     listWindows: async () => [{ id: '42', handle: 42, process: 'DeepSeek Harness', title: 'DSH' }],
     sendToWindow: async () => ({ ok: true, process: 'DeepSeek Harness', submitted: true }),
@@ -57,9 +58,9 @@ test('窗口没有新输出时明确提示，而不是当作空结果', async t 
 });
 
 test('停止窗口任务后异步轮询不会把状态改回完成', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'window-stop-'));
+  const dir = createTempDir('window-stop-');
   const store = new Store(dir);
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   let reads = 0;
   const bridge = {
     listWindows: async () => [{ id: '42', handle: 42, process: 'Codex', title: 'Codex' }],
@@ -76,9 +77,9 @@ test('停止窗口任务后异步轮询不会把状态改回完成', async t => 
 });
 
 test('计划自动执行可把步骤分派给窗口执行器', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'window-plan-'));
+  const dir = createTempDir('window-plan-');
   const store = new Store(dir);
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { store.close(); removeTempDir(dir); });
   const bridge = {
     listWindows: async () => [{ id: '42', handle: 42, process: 'Codex', title: 'Codex' }],
     sendToWindow: async () => ({ ok: true, process: 'Codex', submitted: true }),

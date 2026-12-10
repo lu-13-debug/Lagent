@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
@@ -23,9 +23,10 @@ import {
   sanitizeMobilePolicy,
   sanitizeMobileTicket
 } from './mobile-gateway.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const tempDir = prefix => mkdtempSync(join(tmpdir(), prefix));
+const tempDir = prefix => createTempDir(prefix);
 const bearer = token => ({ headers: { authorization: `Bearer ${token}` } });
 const legacy = token => ({ headers: { 'x-device-token': token } });
 let actorSequence = 0;
@@ -91,7 +92,7 @@ test('移动配对码一次性、5 分钟过期并按来源限制 5 次失败', 
     deviceTtlMs: MOBILE_DEVICE_TTL_MS,
     maxClaimAttempts: 5
   });
-  t.after(() => { gateway.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { gateway.close(); removeTempDir(dir); });
 
   const first = gateway.createPair('owner-a');
   assert.match(first.code, /^\d{6}$/);
@@ -120,7 +121,7 @@ test('设备 token 仅存 hash，支持双认证头、90 天 TTL、撤销、owne
     deviceTtlMs: MOBILE_DEVICE_TTL_MS,
     requestLimit: MOBILE_REQUEST_LIMIT
   });
-  t.after(() => { gateway.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { gateway.close(); removeTempDir(dir); });
 
   const device = issueDevice(gateway, 'owner-a');
   assert.equal(new Date(device.expiresAt).getTime(), now + MOBILE_DEVICE_TTL_MS);
@@ -189,7 +190,7 @@ test('移动投影和 Work 事件采用字段 allowlist，不泄露命令、prom
 test('SSE 推送 connected/heartbeat、owner 隔离、脱敏并在撤销后断开', async t => {
   const dir = tempDir('mobile-sse-');
   const gateway = new MobileGateway({ dataDir: dir, heartbeatMs: 15 });
-  t.after(() => { gateway.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { gateway.close(); removeTempDir(dir); });
   const device = issueDevice(gateway, 'owner-a');
   const chunks = [];
   let ended = false;
@@ -238,7 +239,7 @@ test('通知收件箱按 owner 去重、过滤状态、裁剪 200 条、持久�
   let now = Date.UTC(2026, 10, 6, 10, 0, 0);
   const dir = tempDir('mobile-notifications-');
   let gateway = new MobileGateway({ dataDir: dir, now: () => now });
-  t.after(() => { gateway.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { gateway.close(); removeTempDir(dir); });
   const workEvent = (id, status = 'completed', extra = {}) => ({
     id, type: 'ticket', ticketId: `ticket-${id}`, createdAt: new Date(now).toISOString(),
     payload: { id: `payload-${id}`, title: '任务标题', summary: '任务摘要', status, command: 'SECRET_COMMAND', executorInput: { prompt: 'SECRET_PROMPT' }, approvalSnapshot: { secret: true }, artifacts: [{ content: 'SECRET_ARTIFACT' }], ...extra }
@@ -288,7 +289,7 @@ test('本地应用完成配对、移动 Work API、只读 policy、脱敏与设�
   const dir = tempDir('mobile-app-');
   const app = createApp({ dataDir: dir, workEnabled: true, serveStatic: false });
   const { server, base } = await serve(app);
-  t.after(async () => { await stop(server, app); rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => { await stop(server, app); removeTempDir(dir); });
 
   const device = await pairDevice(base, null);
   const token = device.deviceToken;
@@ -372,7 +373,7 @@ test('云端设备 token 按账号 owner 选择工作区，跨账号工单不可
   const dir = tempDir('mobile-cloud-');
   const app = createCloudApp({ dataDir: dir, workEnabled: true, distDir: join(dir, 'dist'), maxKdfConcurrent: 2 });
   const { server, base } = await serve(app);
-  t.after(async () => { await stop(server, app); rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => { await stop(server, app); removeTempDir(dir); });
 
   const cookieA = await register(base, 'mobile_owner_a');
   const cookieB = await register(base, 'mobile_owner_b');
@@ -415,7 +416,7 @@ test('移动端交接路由返回脱敏子工单且重复交接幂等', async t 
   const dir = tempDir('mobile-handoff-');
   const app = createApp({ dataDir: dir, workEnabled: true, serveStatic: false });
   const { server, base } = await serve(app);
-  t.after(async () => { await stop(server, app); rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => { await stop(server, app); removeTempDir(dir); });
 
   const device = await pairDevice(base, null);
   const token = device.deviceToken;
@@ -491,7 +492,7 @@ test('一个账号生成配对码不会作废其他账号的未领取配对码',
     deviceTtlMs: MOBILE_DEVICE_TTL_MS,
     maxClaimAttempts: 5
   });
-  t.after(() => { gateway.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { gateway.close(); removeTempDir(dir); });
   const alice = gateway.createPair('owner-a');
   gateway.createPair('owner-b');
   const device = gateway.claim(alice.code, 'Alice 手机', nextActor());
@@ -527,7 +528,7 @@ test('移动端工单产物只列本工单文件，预览与签名下载受设�
   registerMobileWorkRoutes(app, gateway, { engine, ownerId: 'owner-a' });
   app.use((error, _req, res, _next) => res.status(error.status || 500).json({ error: error.message }));
   const { server, base } = await serve(app);
-  t.after(async () => { await stop(server, app); gateway.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => { await stop(server, app); gateway.close(); removeTempDir(dir); });
 
   const pair = gateway.createPair('owner-a');
   const device = gateway.claim(pair.code, '测试手机', nextActor());
@@ -603,7 +604,7 @@ test('项目在本机节点时，移动端文件列表、预览与下载改走�
   registerMobileWorkRoutes(app, gateway, { engine, ownerId: 'owner-a' });
   app.use((error, _req, res, _next) => res.status(error.status || 500).json({ error: error.message }));
   const { server, base } = await serve(app);
-  t.after(async () => { await stop(server, app); gateway.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => { await stop(server, app); gateway.close(); removeTempDir(dir); });
 
   const pair = gateway.createPair('owner-a');
   const token = gateway.claim(pair.code, '测试手机', nextActor()).deviceToken;
@@ -655,7 +656,7 @@ test('手机附件：设备 token 上传、预览与消息注入，跨项目被�
   registerMobileWorkRoutes(app, gateway, { engine, ownerId: 'owner-a', attachments });
   app.use((error, _req, res, _next) => res.status(error.status || 500).json({ error: error.message, code: error.code }));
   const { server, base } = await serve(app);
-  t.after(async () => { await stop(server, app); gateway.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => { await stop(server, app); gateway.close(); removeTempDir(dir); });
   const token = issueDevice(gateway).deviceToken;
   const headers = {
     authorization: `Bearer ${token}`,

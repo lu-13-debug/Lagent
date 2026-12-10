@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Store } from './store.js';
@@ -8,9 +8,10 @@ import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { claudeCodeExecutor } from './work/executors/claude-code.js';
 import { codexExecutor } from './work/executors/codex.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function harness(t) {
-  const root = mkdtempSync(join(tmpdir(), 'teamwork-'));
+  const root = createTempDir('teamwork-');
   const home = join(root, 'home');
   mkdirSync(home, { recursive: true });
   const projectDir = join(root, 'demo-game');
@@ -36,7 +37,7 @@ function harness(t) {
   t.after(() => {
     engine.close();
     store.close();
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    removeTempDir(root);
   });
   const project = engine.importProject({ path: projectDir }).project;
   return { engine, project, projectDir, spawned };

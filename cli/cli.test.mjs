@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from './index.mjs';
+import { createTempDir, removeTempDir } from '../server/test-temp.js';
 
 function harness(t, routes) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-cli-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+  const dir = createTempDir('lagent-cli-');
+  t.after(() => removeTempDir(dir));
   const calls = [];
   let out = '';
   let err = '';

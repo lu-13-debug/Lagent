@@ -2,19 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createECDH, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
 import { Store } from './store.js';
 import { registerMobilePushRoutes } from './mobile-gateway.js';
 import { createWebPush } from './work/web-push.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 const b64url = buffer => Buffer.from(buffer).toString('base64url');
 const TOKEN = 'device-token';
 
 async function fixture(t, { env = {} } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-push-routes-'));
+  const dir = createTempDir('lagent-push-routes-');
   const store = new Store(join(dir, 'data'));
   const push = createWebPush(store, { dataDir: dir, env, fetchImpl: async () => ({ ok: true, status: 201 }) });
   const app = express();
@@ -32,7 +33,7 @@ async function fixture(t, { env = {} } = {}) {
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
     store.close();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    removeTempDir(dir);
   });
   const base = `http://127.0.0.1:${server.address().port}/api/mobile/push`;
   const call = async (path, options = {}) => {

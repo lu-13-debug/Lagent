@@ -5,12 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { createEvalReports } from './reports.js';
 import { createEvalRecord, reportOf } from './record.js';
+import { createTempDir, removeTempDir } from '../test-temp.js';
 
 function workspace() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lagent-eval-reports-'));
+  const dir = createTempDir('lagent-eval-reports-');
   const evals = path.join(dir, 'evals');
   fs.mkdirSync(evals, { recursive: true });
-  return { dir, evals, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+  return { dir, evals, cleanup: () => removeTempDir(dir) };
 }
 
 function writeReport(evals, name, { passed = true, tokens = 100, finishedAt = '2026-12-07T10:00:00.000Z', mode = 'golden:golden' } = {}) {

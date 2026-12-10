@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import JSZip from 'jszip';
@@ -9,6 +9,7 @@ import { createApp } from './app.js';
 import { buildPackageFromDirectory, inspectPackage } from './work/market/package.js';
 import { normalizeManifest } from './work/market/manifest.js';
 import { createMarketService } from './work/market/service.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function writeSkill(dir, description = '演示技能') {
   mkdirSync(dir, { recursive: true });
@@ -16,7 +17,7 @@ function writeSkill(dir, description = '演示技能') {
 }
 
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), 'lagent-market-'));
+  const root = createTempDir('lagent-market-');
   const home = join(root, 'home');
   const projectPath = join(root, 'project');
   const source = join(root, 'source');
@@ -82,7 +83,7 @@ test('打包是确定性的，并能拒绝穿越路径的 zip', async () => {
     await assert.rejects(() => inspectPackage(buffer), /不允许的文件/);
   } finally {
     db.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTempDir(root);
   }
 });
 
@@ -129,7 +130,7 @@ test('发布后可浏览、安装到项目、读取技能与命令、卸载', as
     assert.equal(service.listInstalled().length, 0);
   } finally {
     db.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTempDir(root);
   }
 });
 
@@ -150,7 +151,7 @@ test('更新到新版本并保留旧目录备份', async () => {
     assert.equal(db.config('mcp-servers-v1:local').length, 1, '更新时替换旧 MCP，而不是重复添加');
   } finally {
     db.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTempDir(root);
   }
 });
 
@@ -185,7 +186,7 @@ test('插件更新改变 MCP 命令时先要求确认，确认后列出变化', 
     assert.deepEqual(row.args, ['-y', 'demo-mcp', '--changed']);
   } finally {
     db.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTempDir(root);
   }
 });
 
@@ -208,7 +209,7 @@ test('全局安装、同名技能冲突与显式覆盖', async () => {
     assert.equal(existsSync(join(home, '.claude', 'skills', 'demo', 'SKILL.md')), true);
   } finally {
     db.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTempDir(root);
   }
 });
 
@@ -245,7 +246,7 @@ test('远端市场：目录、详情与包下载代理，安装仍落在工作�
     assert.ok(requests.some(url => url.includes('/api/market/packages/demo-pack/1.0.0.zip')));
   } finally {
     db.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTempDir(root);
   }
 });
 
@@ -256,7 +257,7 @@ test('minLagent 过高时拒绝安装', async () => {
     await assert.rejects(() => service.install({ name: 'demo-pack', scope: 'global' }), /需要 Lagent 99\.0\.0/);
   } finally {
     db.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTempDir(root);
   }
 });
 
@@ -275,7 +276,7 @@ test('HTTP 路由：发布鉴权、目录、下载、安装与卸载', async t =
     app.locals.close();
     delete process.env.LAGENT_MARKET_ADMIN_TOKEN;
     // Windows 上杀毒/索引偶尔会短暂占用临时目录；清理失败不影响用例结论。
-    try { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+    try { removeTempDir(root); }
     catch (error) { if (error?.code !== 'EPERM') throw error; }
   });
   const call = async (path, { method = 'GET', body, headers = {} } = {}) => {

@@ -1,19 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './store.js';
 import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-work-policy-'));
+  const dir = createTempDir('lagent-work-policy-');
   const store = new Store(dir);
   const terminal = { id: 'terminal', name: '受控终端', kind: 'terminal', available: true, capabilities: [], start() { throw new Error('unused'); }, get() { return null; } };
   const codex = { id: 'codex', name: 'Codex', kind: 'cli', available: true, capabilities: [], validateInput: input => input, start() { throw new Error('unused'); }, get() { return null; } };
   const engine = createWorkEngine(store, createExecutorRegistry([terminal, codex]), () => {}, { env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '', LAGENT_ALLOW_UNMANAGED_EXTERNAL: '1' } });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   return { store, engine };
 }
 
@@ -30,11 +31,11 @@ test('Work policy 默认拒绝外部执行器并只允许 terminal', t => {
 });
 
 test('Work policy 拒绝时区分「白名单未勾选」与「服务级总开关未开」', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-work-policy-reason-'));
+  const dir = createTempDir('lagent-work-policy-reason-');
   const store = new Store(dir);
   const codex = { id: 'codex', name: 'Codex', kind: 'cli', available: true, capabilities: [], validateInput: input => input, start() { throw new Error('unused'); }, get() { return null; } };
   const engine = createWorkEngine(store, createExecutorRegistry([codex]), () => {}, { policy: { allowedExecutors: ['codex'] }, env: { LAGENT_ALLOW_EXTERNAL_EXECUTORS: '', LAGENT_ALLOW_UNMANAGED_EXTERNAL: '1' } });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   const disabledBySwitch = (() => { try { engine.command({ text: '读取', executorId: 'codex', executorInput: { prompt: 'hi' } }); } catch (error) { return error; } })();
   assert.equal(disabledBySwitch.status, 403);
   assert.equal(disabledBySwitch.code, 'EXTERNAL_EXECUTORS_DISABLED');
@@ -47,20 +48,20 @@ test('Work policy 拒绝时区分「白名单未勾选」与「服务级总开�
 });
 
 test('服务级总开关开启时 bootstrap 明确回报', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-work-policy-bootstrap-'));
+  const dir = createTempDir('lagent-work-policy-bootstrap-');
   const store = new Store(dir);
   const codex = { id: 'codex', name: 'Codex', kind: 'cli', available: true, capabilities: [], validateInput: input => input, start() { throw new Error('unused'); }, get() { return null; } };
   const engine = createWorkEngine(store, createExecutorRegistry([codex]), () => {}, { policy: { allowedExecutors: ['terminal', 'codex'] }, env: { LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1', LAGENT_ALLOW_UNMANAGED_EXTERNAL: '1' } });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   assert.equal(engine.bootstrap().externalExecutors, true);
 });
 
 test('Work policy 需要策略允许与外部开关同时成立', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'lagent-work-policy-env-'));
+  const dir = createTempDir('lagent-work-policy-env-');
   const store = new Store(dir);
   const codex = { id: 'codex', name: 'Codex', kind: 'cli', available: true, capabilities: [], validateInput: input => input, start() { throw new Error('unused'); }, get() { return null; } };
   const engine = createWorkEngine(store, createExecutorRegistry([codex]), () => {}, { policy: { allowedExecutors: ['codex'] }, env: { LAGENT_ALLOW_EXTERNAL_EXECUTORS: '', LAGENT_ALLOW_UNMANAGED_EXTERNAL: '1' } });
-  t.after(() => { engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
   assert.throws(() => engine.command({ text: '读取', executorId: 'codex', executorInput: { prompt: 'hi' } }), { status: 403 });
   const enabled = createWorkEngine(store, createExecutorRegistry([codex]), () => {}, { policy: { allowedExecutors: ['codex'] }, env: { LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1', LAGENT_ALLOW_UNMANAGED_EXTERNAL: '1' } });
   t.after(() => enabled.close());

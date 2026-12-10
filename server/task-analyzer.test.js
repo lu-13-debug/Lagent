@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { analyzeTask } from './work/task-analyzer.js';
+import { createTempDir, removeTempDir } from './test-temp.js';
 
 test('任务理解：游戏需求会先调研、再写代码，写文件的步骤带目录范围', () => {
   const analysis = analyzeTask({
@@ -104,8 +105,8 @@ test('任务理解：验证步骤尽量不交给写代码的那个执行器', ()
 // 真实踩过的坑：项目里是 js/ + index.html + styles.css，任务理解器却按关键词
 // 猜成 src/**，两个写步骤都去改不存在的目录，还互相判成冲突。
 test('任务理解：按项目真实目录分工，界面和逻辑不会互相覆盖', t => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'analyze-shape-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = createTempDir('analyze-shape-');
+  t.after(() => removeTempDir(root));
   fs.mkdirSync(path.join(root, 'js'));
   fs.mkdirSync(path.join(root, 'docs'));
   fs.writeFileSync(path.join(root, 'js', 'game.js'), 'const a = 1;\n');
