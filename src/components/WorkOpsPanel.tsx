@@ -376,7 +376,9 @@ function McpPanel({ notify }: { notify: Notify }) {
   const [busy, setBusy] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [draft, setDraft] = useState({ name: '', command: 'npx', args: '', env: '', tools: [] as string[], confirmChange: false });
+  const [draft, setDraft] = useState({ name: '', command: 'npx', args: '', env: '', toolsMode: 'all' as 'all' | 'list' | 'none', tools: [] as string[], confirmChange: false });
+  // 测试连接总是发现全部工具；白名单只是其中的一个子集，编辑时可增删。
+  const [availableTools, setAvailableTools] = useState<string[]>([]);
   const [testResult, setTestResult] = useState('');
   const [testedSignature, setTestedSignature] = useState('');
   const [testResultSignature, setTestResultSignature] = useState('');
@@ -385,6 +387,11 @@ function McpPanel({ notify }: { notify: Notify }) {
     ? `插件 ${server.pluginName || server.pluginId || ''}`.trim()
     : '手动添加';
   const editing = servers.find(server => server.name === draft.name.trim());
+  const modeLabel = (server: WorkMcpServer) => server.toolsMode === 'none'
+    ? '工具已禁用'
+    : server.toolsMode === 'all'
+      ? '允许全部工具'
+      : server.tools.length ? `白名单：${server.tools.join('、')}` : '白名单为空';
   const load = async () => {
     setLoading(true);
     setLoadError('');
@@ -398,36 +405,57 @@ function McpPanel({ notify }: { notify: Notify }) {
     command: draft.command.trim(),
     args: draft.args.split(/\s+/).filter(Boolean),
     env: Object.fromEntries(draft.env.split(/\s+/).filter(Boolean).map(item => { const index = item.indexOf('='); return index > 0 ? [item.slice(0, index), item.slice(index + 1)] : ['', '']; }).filter(([key]) => key)),
-    // 同名保存是更新：优先保留已有工具白名单与启停状态；新建时用测试连接拿到的原始工具名。
-    tools: editing ? editing.tools : draft.tools,
+    // 保存总是写明确的工具范围：all 全部放行、list 只放行勾选、none 完全不暴露。
+    toolsMode: draft.toolsMode,
+    tools: draft.toolsMode === 'list' ? draft.tools : [],
     ...(editing ? { enabled: editing.enabled } : {})
   });
   const connectionOf = (config: ReturnType<typeof input>) => ({ name: config.name, command: config.command, args: config.args, env: config.env });
   const currentSignature = mcpSignatureOf(connectionOf(input()));
   const testSatisfied = testOk && testedSignature === currentSignature;
+  // 输入的名称命中已保存服务器时，把它的工具范围载入草稿；改名等同于新建，不继承旧白名单。
+  const editingId = editing?.id || '';
+  useEffect(() => {
+    setDraft(previous => ({
+      ...previous,
+      toolsMode: editing ? editing.toolsMode : 'all',
+      tools: editing ? [...editing.tools] : [],
+      confirmChange: false
+    }));
+    setAvailableTools(editing ? [...editing.tools] : []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingId]);
   // 连接配置一变，上一次测试的结论、签名和工具列表都作废，避免带进下一次测试或保存。
   const updateConnection = (patch: Partial<typeof draft>) => {
     setTestOk(false);
     setTestedSignature('');
     setTestResultSignature('');
     setTestResult('');
-    setDraft(previous => ({ ...previous, ...patch, tools: [] }));
+    setAvailableTools([]);
+    // 更新已有服务器时保留工具勾选；新建草稿换了命令后旧工具名不再可信。
+    setDraft(previous => (editing ? { ...previous, ...patch } : { ...previous, ...patch, tools: [] }));
   };
   return <div className="sa-ops-section">
     <dl className="sa-ops-facts"><div><dt>安全边界</dt><dd>只启动你显式添加的服务器；命令限制为 node/npx/python/uvx 等，cwd 必须在工作区内</dd></div><div><dt>工具命名</dt><dd>模型看到的是 <code>mcp__服务器__工具</code>，只读权限下不会调用</dd></div></dl>
-    <div className="sa-ops-form"><label>名称<input value={draft.name} maxLength={40} placeholder="例如：filesystem" onChange={event => updateConnection({ name: event.target.value })} /></label><label>命令<input value={draft.command} onChange={event => updateConnection({ command: event.target.value })} /></label><label className="sa-ops-wide">参数（空格分隔）<input value={draft.args} placeholder="-y @modelcontextprotocol/server-filesystem D:\shared" onChange={event => updateConnection({ args: event.target.value })} /></label><label className="sa-ops-wide">环境变量（KEY=VAL 空格分隔）<input value={draft.env} placeholder="TOKEN=..." onChange={event => updateConnection({ env: event.target.value })} /></label></div>
-    <div className="sa-ops-actions"><button type="button" className="sa-button" disabled={busy === 'test' || !draft.name.trim()} onClick={() => void attempt(notify, async () => { setBusy('test'); const config = input(); const testConfig = connectionOf(config); const signature = mcpSignatureOf(testConfig); try { const result = await api.testWorkMcpServer(testConfig); const failed = (result.servers || []).find(server => !server.ok); const names = Array.isArray(result.toolNames) ? result.toolNames : []; if (result.ok) { setTestOk(true); setTestedSignature(signature); setDraft(previous => ({ ...previous, tools: names })); } else { setTestOk(false); setTestedSignature(''); } setTestResultSignature(signature); setTestResult(result.ok ? names.length ? `连接成功，发现 ${names.length} 个工具：${names.join('、')}` : '连接成功，但没有发现工具；保存后工具注册表不会显示该服务器的工具。' : failed?.error || result.error || '连接失败'); return result; } catch (cause) { setTestOk(false); setTestedSignature(''); setTestResultSignature(signature); setTestResult((cause as Error).message || '连接失败'); throw cause; } finally { setBusy(''); } })}>{busy === 'test' ? '测试中…' : '测试连接'}</button><button type="button" className="sa-button sa-primary" disabled={busy === 'save' || !draft.name.trim() || (!editing && !testSatisfied)} onClick={() => void attempt(notify, async () => { setBusy('save'); await api.addWorkMcpServer({ ...input(), ...(draft.confirmChange ? { confirmChange: true } : {}) }); setDraft({ ...draft, name: '', tools: [], confirmChange: false }); setTestResult(''); setTestResultSignature(''); setTestedSignature(''); setTestOk(false); notify('MCP 服务器已保存。'); await load(); }).finally(() => setBusy(''))}>保存服务器</button></div>
+    <div className="sa-ops-form"><label>名称<input value={draft.name} maxLength={40} placeholder="例如：filesystem" onChange={event => updateConnection({ name: event.target.value })} /></label><label>命令<input value={draft.command} onChange={event => updateConnection({ command: event.target.value })} /></label><label className="sa-ops-wide">参数（空格分隔）<input value={draft.args} placeholder="-y @modelcontextprotocol/server-filesystem D:\shared" onChange={event => updateConnection({ args: event.target.value })} /></label><label className="sa-ops-wide">环境变量（KEY=VAL 空格分隔）<input value={draft.env} placeholder="TOKEN=..." onChange={event => updateConnection({ env: event.target.value })} /></label><label className="sa-ops-wide">工具范围<select value={draft.toolsMode} onChange={event => { const toolsMode = event.target.value as 'all' | 'list' | 'none'; setDraft(previous => ({ ...previous, toolsMode, tools: toolsMode === 'list' && !previous.tools.length ? availableTools : previous.tools })); }}><option value="all">允许全部工具</option><option value="list">仅白名单</option><option value="none">禁用（不暴露任何工具）</option></select></label></div>
+    <p className="sa-inline-note">{draft.toolsMode === 'all' ? '允许该服务器发现的所有工具，包括以后新增的。' : draft.toolsMode === 'list' ? '只允许勾选的工具；未勾选的工具不会注册。' : '保存后不向模型暴露该服务器的任何工具，服务器仍可保留配置。'}</p>
+    {draft.toolsMode === 'list' && <div className="sa-inline-note">
+      <p>{availableTools.length ? `测试发现 ${availableTools.length} 个工具，勾选允许模型调用的工具。` : '先测试连接查看可用工具；未出现在列表里的工具不会被放行。'}</p>
+      {availableTools.length > 0 && <div className="sa-ops-actions"><button type="button" className="sa-link" onClick={() => setDraft(previous => ({ ...previous, tools: [...availableTools] }))}>全选</button><button type="button" className="sa-link" onClick={() => setDraft(previous => ({ ...previous, tools: [] }))}>清空</button></div>}
+      {availableTools.map(name => <label key={name} style={{ display: 'block' }}><input type="checkbox" checked={draft.tools.includes(name)} onChange={event => setDraft(previous => ({ ...previous, tools: event.target.checked ? [...previous.tools, name] : previous.tools.filter(item => item !== name) }))} /> <code>{name}</code></label>)}
+    </div>}
+    <div className="sa-ops-actions"><button type="button" className="sa-button" disabled={busy === 'test' || !draft.name.trim()} onClick={() => void attempt(notify, async () => { setBusy('test'); const config = input(); const testConfig = connectionOf(config); const signature = mcpSignatureOf(testConfig); try { const result = await api.testWorkMcpServer(testConfig); const failed = (result.servers || []).find(server => !server.ok); const names = Array.isArray(result.toolNames) ? result.toolNames : []; if (result.ok) { setTestOk(true); setTestedSignature(signature); setAvailableTools(names); setDraft(previous => ({ ...previous, tools: editing ? previous.tools : names })); } else { setTestOk(false); setTestedSignature(''); setAvailableTools([]); } setTestResultSignature(signature); setTestResult(result.ok ? names.length ? `连接成功，发现 ${names.length} 个工具：${names.join('、')}` : '连接成功，但没有发现工具；保存后工具注册表不会显示该服务器的工具。' : failed?.error || result.error || '连接失败'); return result; } catch (cause) { setTestOk(false); setTestedSignature(''); setAvailableTools([]); setTestResultSignature(signature); setTestResult((cause as Error).message || '连接失败'); throw cause; } finally { setBusy(''); } })}>{busy === 'test' ? '测试中…' : '测试连接'}</button><button type="button" className="sa-button sa-primary" disabled={busy === 'save' || !draft.name.trim() || (!editing && !testSatisfied)} onClick={() => void attempt(notify, async () => { setBusy('save'); await api.addWorkMcpServer({ ...input(), ...(draft.confirmChange ? { confirmChange: true } : {}) }); setDraft({ ...draft, name: '', toolsMode: 'all', tools: [], confirmChange: false }); setAvailableTools([]); setTestResult(''); setTestResultSignature(''); setTestedSignature(''); setTestOk(false); notify('MCP 服务器已保存。'); await load(); }).finally(() => setBusy(''))}>保存服务器</button></div>
     {!editing && !testSatisfied && <p className="sa-inline-note">请先测试连接；修改命令、参数或环境变量后需要重新测试。</p>}
     {editing && <div className="sa-inline-note">
       <p>将更新已保存的服务器（来源：{sourceLabel(editing)}）。</p>
       <p>原命令：{editing.command} {editing.args.join(' ')}</p>
       <p>新命令：{draft.command} {draft.args || '（无参数）'}</p>
-      <p>工具白名单：{editing.tools.length ? editing.tools.join('、') : '无'}（保存时保留）</p>
-      <label><input type="checkbox" checked={draft.confirmChange} onChange={event => setDraft({ ...draft, confirmChange: event.target.checked })} /> 我确认修改命令、参数、环境变量与工具白名单</label>
+      <p>工具范围：{editing.toolsMode === 'all' ? '允许全部' : editing.toolsMode === 'none' ? '禁用' : editing.tools.join('、') || '白名单为空'} → {draft.toolsMode === 'all' ? '允许全部' : draft.toolsMode === 'none' ? '禁用' : draft.tools.join('、') || '白名单为空'}</p>
+      <label><input type="checkbox" checked={draft.confirmChange} onChange={event => setDraft({ ...draft, confirmChange: event.target.checked })} /> 我确认修改命令、参数、环境变量与工具范围</label>
     </div>}
     {testResult && testResultSignature === currentSignature && <p className="sa-inline-note">{testResult}</p>}
     <AsyncRegion loading={loading} error={loadError} empty={!servers.length} loadingText="正在读取 MCP 服务器…" emptyText="还没有配置 MCP 客户端服务器。" onRetry={() => void load()}>
-      <div className="sa-ops-list">{servers.map(server => <div className="sa-ops-row" key={server.id}><div><strong>{server.name}</strong><span>{server.command} {server.args.join(' ')} · 来源：{sourceLabel(server)} · {server.enabled ? '已启用' : '已停用'}{server.tools.length ? ` · 白名单：${server.tools.join('、')}` : ''}{server.envKeys.length ? ` · 环境变量：${server.envKeys.join('、')}` : ''}</span></div><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.removeWorkMcpServer(server.id); await load(); })}>删除</button></div>)}</div>
+      <div className="sa-ops-list">{servers.map(server => <div className="sa-ops-row" key={server.id}><div><strong>{server.name}</strong><span>{server.command} {server.args.join(' ')} · 来源：{sourceLabel(server)} · {server.enabled ? '已启用' : '已停用'} · {modeLabel(server)}{server.envKeys.length ? ` · 环境变量：${server.envKeys.join('、')}` : ''}</span></div><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.removeWorkMcpServer(server.id); await load(); })}>删除</button></div>)}</div>
     </AsyncRegion>
   </div>;
 }

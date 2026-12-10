@@ -62,6 +62,10 @@ export function normalizeMcpServers(input, { workspace, env } = {}) {
       if (resolved !== root && !resolved.startsWith(root + path.sep)) continue;
     }
     const tools = Array.isArray(raw.tools) ? raw.tools.filter(item => typeof item === 'string' && TOOL_NAME.test(item)).slice(0, 100) : [];
+    // 旧配置没有 toolsMode：有白名单按 list，没有白名单按 all，保持升级前语义。
+    const toolsMode = ['all', 'list', 'none'].includes(raw.toolsMode)
+      ? raw.toolsMode
+      : (tools.length ? 'list' : 'all');
     seen.add(name);
     servers.push({
       id: name,
@@ -70,6 +74,7 @@ export function normalizeMcpServers(input, { workspace, env } = {}) {
       args,
       cwd,
       env: allowedEnv(raw.env),
+      toolsMode,
       ...(tools.length ? { tools } : {}),
       enabled: raw.enabled !== false
     });
@@ -318,8 +323,10 @@ export function createMcpBridge({ servers = [], spawnImpl = spawn, timeoutMs = 3
         await client.initialize();
         const tools = await client.listTools();
         const allowed = new Set(server.tools || []);
+        const mode = server.toolsMode || (allowed.size ? 'list' : 'all');
         for (const tool of tools) {
-          if (allowed.size && !allowed.has(tool.name)) continue;
+          if (mode === 'none') break;
+          if (mode === 'list' && !allowed.has(tool.name)) continue;
           const exposed = `mcp__${sanitizeMcpToolName(server.id)}__${sanitizeMcpToolName(tool.name)}`;
           if (mapping.has(exposed)) continue;
           mapping.set(exposed, { serverId: server.id, tool: tool.name, description: tool.description, inputSchema: tool.inputSchema });

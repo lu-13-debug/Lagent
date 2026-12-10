@@ -898,7 +898,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   app.post('/api/work/market/install',async(req,res)=>{res.status(201).json(await engine.installMarketPlugin(req.body||{}));});
   app.post('/api/work/market/:id/enable',(req,res)=>res.json(engine.enableMarketPlugin(req.params.id)));
   app.post('/api/work/market/:id/disable',(req,res)=>res.json(engine.disableMarketPlugin(req.params.id)));
-  app.post('/api/work/market/:id/update',async(req,res)=>{res.json(await engine.updateMarketPlugin(req.params.id));});
+  app.post('/api/work/market/:id/update',async(req,res)=>{res.json(await engine.updateMarketPlugin(req.params.id,{confirmChange:req.body?.confirmChange===true}));});
   app.post('/api/work/market/:id/mcp',(req,res)=>res.json(engine.setMarketPluginMcp(req.params.id,req.body?.enabled!==false)));
   app.delete('/api/work/market/:id',(req,res)=>res.json(engine.removeMarketPlugin(req.params.id)));
   app.get('/api/work/commands',(req,res)=>res.json(engine.marketCommands(req.query?.projectId)));
@@ -964,7 +964,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     const rows=mcpRows();
     const previous=rows.find(item=>item.id===row.id);
     // 同名保存保留插件来源标记，否则编辑一次就会变成手动配置，市场也不再认它。
-    const next={...(body.env&&typeof body.env==='object'?{env:row.env}:{}),id:row.id,name:row.name,command:row.command,args:row.args,enabled:row.enabled,tools:row.tools||[],...(row.cwd?{cwd:row.cwd}:{}),...(previous?.pluginId?{pluginId:previous.pluginId,pluginName:previous.pluginName||''}:{})};
+    const next={...(body.env&&typeof body.env==='object'?{env:row.env}:{}),id:row.id,name:row.name,command:row.command,args:row.args,enabled:row.enabled,toolsMode:row.toolsMode,tools:row.tools||[],...(row.cwd?{cwd:row.cwd}:{}),...(previous?.pluginId?{pluginId:previous.pluginId,pluginName:previous.pluginName||''}:{})};
     // 命令/参数/环境变了必须再确认一次，避免同名服务器被悄悄换成别的可执行文件。
     if(mcpChangeRequiresConfirmation(previous,next,body.confirmChange===true)){
       return res.status(409).json({error:'MCP 服务器的命令、参数或环境变量已变化，请确认后重新保存',code:'MCP_CONFIG_CHANGED',server:previous?publicMcp(previous):null});
