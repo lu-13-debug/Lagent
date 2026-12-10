@@ -63,9 +63,11 @@ function clampPayload(payload, maxBytes, extra = null) {
 }
 
 // 活动里出现 MCP 工具调用时记一个标记：长活动被截断后仍能认出「消费过外部内容」。
+// 内置模型写 mcp__ 前缀，Codex 的 MCP 调用写作「MCP 工具 server.tool」。
+const MCP_ACTIVITY = /mcp__|MCP 工具/;
 function activityConsumesMcp(payload) {
   if (!payload || typeof payload !== 'object') return false;
-  try { return JSON.stringify(payload.activity ?? '').includes('mcp__'); } catch { return false; }
+  try { return MCP_ACTIVITY.test(JSON.stringify(payload.activity ?? '')); } catch { return false; }
 }
 
 /**

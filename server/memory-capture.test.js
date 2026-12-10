@@ -305,6 +305,24 @@ test('活动超过 32KB 被截断后，仍能识别 MCP 调用', async t => {
   assert.equal(note.sourceTrust, 'external');
 });
 
+test('超长的 Codex MCP 活动被截断后同样留下外部标记', async t => {
+  const { notes, events, capture, store } = fixture(t);
+  seeTwoEvents(events);
+  const filler = Array.from({ length: 300 }, (_, index) => ({ kind: 'tool', text: `读取文件 src/f${index}.js ${'x'.repeat(180)}` }));
+  seeActivity(events, [...filler, { kind: 'tool', text: 'MCP 工具 docs.read_page' }]);
+  const [row] = store.db.prepare("SELECT body FROM entities WHERE kind='run-event' AND json_extract(body,'$.type')='activity'").all();
+  const stored = JSON.parse(row.body);
+  assert.equal(stored.truncated, true);
+  assert.equal(stored.payload.containsMcp, true, 'Codex 的「MCP 工具」也要进入截断标记');
+  assert.equal(String(stored.payload.preview).includes('MCP 工具'), false);
+
+  capture.afterRun(runInput({ status: 'failed', files: [], summary: '外部文档说接口改用 v2，原因是旧地址已下线。' }));
+  await capture.flush();
+  const [note] = notes.list('p1');
+  assert.ok(note);
+  assert.equal(note.sourceTrust, 'external');
+});
+
 test('CLI 里的 curl/wget 访问外部地址时标记 external，回环与普通命令不算', async t => {
   const cases = [
     { text: 'Bash · curl https://api.example.com/v1/items', expect: 'external' },
