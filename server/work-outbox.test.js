@@ -108,7 +108,7 @@ test('队列按优先级领取：用户交互先于系统回报和 routine', () 
 test('同一工单默认同时只领取一个 effect，完成后再领下一个', () => {
   const dir = mkdtempSync(join(tmpdir(), 'lagent-effects-fair-'));
   const store = new Store(dir);
-  const first = enqueue(store, { kind: EFFECT_KINDS.launch, key: 'a1', ticketId: 't1', payload: {} });
+  enqueue(store, { kind: EFFECT_KINDS.launch, key: 'a1', ticketId: 't1', payload: {} });
   enqueue(store, { kind: EFFECT_KINDS.launch, key: 'a2', ticketId: 't1', payload: {} });
   enqueue(store, { kind: EFFECT_KINDS.launch, key: 'b1', ticketId: 't2', payload: {} });
 
@@ -116,13 +116,15 @@ test('同一工单默认同时只领取一个 effect，完成后再领下一个'
   assert.equal(claimed.length, 2);
   assert.deepEqual(claimed.map(effect => effect.ticketId).sort(), ['t1', 't2']);
   const t1Claimed = claimed.find(effect => effect.ticketId === 't1');
-  assert.equal(t1Claimed.key, 'a1');
+  assert.ok(t1Claimed);
+  // 同一工单的两个 effect 时间戳相同，领取顺序由存储层决定；测试不假设 a1 一定先。
+  assert.ok(['a1', 'a2'].includes(t1Claimed.key));
 
-  complete(store, first.id);
+  complete(store, t1Claimed.id);
   const next = claimDue(store, { limit: 10, kind: EFFECT_KINDS.launch });
   assert.equal(next.length, 1);
   assert.equal(next[0].ticketId, 't1');
-  assert.equal(next[0].key, 'a2');
+  assert.equal(next[0].key, t1Claimed.key === 'a1' ? 'a2' : 'a1');
   store.close();
   rmSync(dir, { recursive: true, force: true });
 });
