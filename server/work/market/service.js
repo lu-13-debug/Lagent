@@ -281,6 +281,7 @@ export function createMarketService({
       if (nextMcp.some(row => row.id === id)) id = `${pluginName}-${server.name}`.slice(0, 40);
       let suffix = 2;
       while (nextMcp.some(row => row.id === id)) id = `${pluginName}-${server.name}-${suffix++}`.slice(0, 40);
+      const previous = previousPluginMcp.find(item => item.id === id);
       const row = {
         id,
         name: id,
@@ -291,12 +292,13 @@ export function createMarketService({
         enabled: false,
         toolsMode: 'all',
         tools: [],
+        // 网络白名单属于用户策略，插件更新不覆盖。
+        networkAllowlist: previous?.networkAllowlist || [],
         pluginId,
         pluginName,
       };
       nextMcp.push(row);
       mcpRecords.push({ id, name: id, enabled: false });
-      const previous = previousPluginMcp.find(item => item.id === id);
       if (previous && mcpChangeRequiresConfirmation(previous, row, false)) {
         mcpChanges.push({
           id,

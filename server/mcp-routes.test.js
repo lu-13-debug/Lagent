@@ -162,3 +162,50 @@ test('同名编辑插件来源的 MCP 服务器保留 pluginId 与来源标记',
   assert.deepEqual(row.tools, ['add', 'subtract']);
   assert.equal(row.enabled, false);
 });
+
+test('保存网络白名单：归一化落库，修改名单需要确认并更新哈希', async t => {
+  const { app, store } = fixture(t);
+  const first = await callRoute(app, '/api/work/mcp/servers', {
+    method: 'POST',
+    body: {
+      name: 'calc',
+      command: process.execPath,
+      args: ['server.cjs'],
+      networkAllowlist: [' *.Example.com:443 ', 'api.example.com', 'bad host'],
+    },
+  });
+  assert.equal(first.status, 201);
+  assert.deepEqual(first.body.server.networkAllowlist, ['.example.com', 'api.example.com']);
+  const rows = store.config('mcp-servers-v1:local');
+  assert.deepEqual(rows[0].networkAllowlist, ['.example.com', 'api.example.com']);
+  const firstHash = rows[0].configHash;
+
+  const changed = await callRoute(app, '/api/work/mcp/servers', {
+    method: 'POST',
+    body: { name: 'calc', command: process.execPath, args: ['server.cjs'], networkAllowlist: ['other.example.com'] },
+  });
+  assert.equal(changed.status, 409);
+  assert.equal(changed.body.code, 'MCP_CONFIG_CHANGED');
+
+  const confirmed = await callRoute(app, '/api/work/mcp/servers', {
+    method: 'POST',
+    body: { name: 'calc', command: process.execPath, args: ['server.cjs'], networkAllowlist: ['other.example.com'], confirmChange: true },
+  });
+  assert.equal(confirmed.status, 201);
+  assert.deepEqual(confirmed.body.server.networkAllowlist, ['other.example.com']);
+  assert.notEqual(store.config('mcp-servers-v1:local')[0].configHash, firstHash);
+});
+
+test('旧配置补写空网络白名单不触发确认', async t => {
+  const { app, store, dir } = fixture(t);
+  // 升级前保存的行：有 toolsMode 与运行时补上的 env/cwd，没有 networkAllowlist。
+  const [normalized] = normalizeMcpServers([{ name: 'calc', command: process.execPath, args: ['server.cjs'], toolsMode: 'all', enabled: true }], { workspace: dir, env: process.env });
+  const { networkAllowlist: _list, ...legacy } = normalized;
+  store.config('mcp-servers-v1:local', [legacy]);
+  const response = await callRoute(app, '/api/work/mcp/servers', {
+    method: 'POST',
+    body: { name: 'calc', command: process.execPath, args: ['server.cjs'], toolsMode: 'all', env: {}, enabled: true },
+  });
+  assert.equal(response.status, 201);
+  assert.deepEqual(response.body.server.networkAllowlist, []);
+});

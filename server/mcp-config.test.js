@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  hostAllowed,
   listMcpConfig,
   mcpChangeRequiresConfirmation,
   mcpConfigHash,
+  normalizeNetworkAllowlist,
   publicMcpServer,
   saveMcpConfig
 } from './work/mcp-config.js';
@@ -68,4 +70,47 @@ test('旧配置显式补写同义范围不要求确认，放大范围才要求�
   assert.equal(mcpChangeRequiresConfirmation(legacy, { ...legacy, toolsMode: 'all' }), true);
   assert.equal(mcpChangeRequiresConfirmation(legacy, { ...legacy, toolsMode: 'none' }), true);
   assert.equal(mcpChangeRequiresConfirmation(legacy, { ...legacy, toolsMode: 'none' }, true), false);
+});
+
+test('网络白名单归一化：去端口、大小写与通配写法，拒绝非法项', () => {
+  assert.deepEqual(
+    normalizeNetworkAllowlist([' API.Example.com:443 ', '*.example.com', '.example.com', 'https://api.foo.dev/path?x=1', 'localhost', 'bad host', '*', 42]),
+    ['api.example.com', '.example.com', 'api.foo.dev', 'localhost']
+  );
+});
+
+test('网络白名单匹配：精确 host、子域后缀与端口/大小写', () => {
+  assert.equal(hostAllowed('api.example.com', ['api.example.com']), true);
+  assert.equal(hostAllowed('API.Example.com:443', ['api.example.com']), true);
+  assert.equal(hostAllowed('api.example.com', ['.example.com']), true);
+  assert.equal(hostAllowed('a.b.example.com', ['.example.com']), true);
+  assert.equal(hostAllowed('example.com', ['.example.com']), false, '后缀通配只匹配子域');
+  assert.equal(hostAllowed('evil.example.com', ['api.example.com']), false);
+  assert.equal(hostAllowed('api.example.com', []), false, '空白名单默认拒绝');
+  assert.equal(hostAllowed('[::1]', []), false);
+  assert.equal(hostAllowed('api.example.com', ['*.Example.COM']), true);
+});
+
+test('网络白名单写入哈希与公开视图；旧行补空名单不触发确认', () => {
+  const base = { command: 'npx', args: ['a'], toolsMode: 'all' };
+  assert.notEqual(mcpConfigHash(base), mcpConfigHash({ ...base, networkAllowlist: ['api.example.com'] }));
+  assert.equal(
+    mcpConfigHash({ ...base, networkAllowlist: ['API.example.com:443'] }),
+    mcpConfigHash({ ...base, networkAllowlist: ['api.example.com'] })
+  );
+  assert.deepEqual(publicMcpServer({ ...base, id: 'fs', name: 'fs', networkAllowlist: ['*.Example.com'] }).networkAllowlist, ['.example.com']);
+
+  // 升级前保存的行没有 networkAllowlist：补空数组不算变化，新增名单才要求确认。
+  const legacyToolsMode = { id: 'fs', command: 'npx', toolsMode: 'all' };
+  assert.equal(mcpChangeRequiresConfirmation(legacyToolsMode, { ...legacyToolsMode, networkAllowlist: [] }), false);
+  assert.equal(mcpChangeRequiresConfirmation(legacyToolsMode, { ...legacyToolsMode, networkAllowlist: ['api.example.com'] }), true);
+
+  const legacy = { id: 'fs', command: 'npx' };
+  assert.equal(mcpChangeRequiresConfirmation(legacy, { ...legacy, toolsMode: 'all', networkAllowlist: [] }), false);
+  assert.equal(mcpChangeRequiresConfirmation(legacy, { ...legacy, toolsMode: 'all', networkAllowlist: ['api.example.com'] }), true);
+
+  const current = { ...legacyToolsMode, networkAllowlist: ['api.example.com'], configHash: mcpConfigHash({ ...legacyToolsMode, networkAllowlist: ['api.example.com'] }) };
+  assert.equal(mcpChangeRequiresConfirmation(current, { ...current, networkAllowlist: ['api.example.com'] }), false);
+  assert.equal(mcpChangeRequiresConfirmation(current, { ...current, networkAllowlist: ['other.example.com'] }), true);
+  assert.equal(mcpChangeRequiresConfirmation(current, { ...current, networkAllowlist: ['other.example.com'] }, true), false);
 });

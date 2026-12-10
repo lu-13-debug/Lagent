@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -1633,7 +1634,21 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
                   kind: 'mcp',
                   text: event.ok ? `MCP ${event.server} 已连接（${event.tools} 个工具）` : `MCP ${event.server} 连接失败`,
                   detail: event.error || ''
-                }) });
+                }), audit: entry => {
+                  // 网络白名单的放行/拒绝写进工作审计；限额与 engine 的审计保持一致。
+                  try {
+                    store.put('work-audit', {
+                      id: randomUUID(),
+                      ticketId: null,
+                      action: 'mcp/network',
+                      executor: String(entry.server || '').slice(0, 40),
+                      at: new Date().toISOString(),
+                      result: entry.allowed ? 'allowed' : 'denied',
+                      reason: `${entry.layer || 'proxy'} ${entry.host || ''}${entry.port ? `:${entry.port}` : ''}`.slice(0, 200)
+                    });
+                    for (const row of store.list('work-audit').slice(2000)) store.delete('work-audit', row.id);
+                  } catch { /* 审计失败不影响 MCP 调用。 */ }
+                } });
                 await bridge.connect();
                 task.mcpHealth = bridge.health();
                 task.mcpToolNames = bridge.schemas().map(row => row.function.name);
