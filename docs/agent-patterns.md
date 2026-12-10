@@ -38,9 +38,12 @@
   `browser` / `github`，记为消费过外部内容；同时还有本地工具或文件改动时记为 `mixed`。
   MCP 痕迹会单独查询，不受最近活动条数限制；活动超过 32KB 被截断时，落库的 payload 会带
   `containsMcp: true`，因此较早或靠后的 MCP 调用不会因为预览截断而丢失。
-- CLI 执行器的 curl / wget / Invoke-WebRequest / Invoke-RestMethod 工具活动，目标不是
-  `localhost` / `127.x` / `::1` 时也记为外部内容；只认命令开头的可执行名，普通文本里提到
-  `curl` 或 `echo curl ...` 不算。
+- CLI 执行器的网络访问按命令段判断：剥掉 `sudo` / `env` / `command` / `nohup` / `time` / `xargs` 包装后，
+  识别 `curl` / `wget` / `http` / `httpie` / `invoke-webrequest` / `iwr` 的 URL，`ssh` / `scp` / `sftp` /
+  `rsync` / `nc` / `telnet` 的远端主机，`git` 的 `clone` / `fetch` / `pull` / `push` / `submodule` /
+  `ls-remote`，以及 `npm` / `pnpm` / `yarn` / `pip` / `uv` / `cargo` / `go` / `dotnet` / `docker` / `brew` /
+  `apt` / `choco` / `winget` 的安装、发布或拉取子命令。目标只指向 `localhost` / `127.x` / `::1`、
+  `git clone` 的本地路径或 `file://`、`npm --offline`，以及 `echo` 文本不算外部内容。
 - 审批面板对 `external` / `mixed` 显示「来源含外部内容」；不自动降级、不自动驳回，
   也不改变注入正文与置信度。
 - 保存 MCP 服务器时展示命令、参数与来源（手动添加 / 插件）。配置写入时记录配置哈希；
@@ -57,6 +60,7 @@
 
 - MCP 服务器没有域名 / 主机 allowlist。是否允许访问某个外部服务仍由用户选择的服务器与命令决定；
   这里只保证外部输出不能无确认地变成执行动作。可选方案与代价见 `docs/mcp-allowlist.md`。
-- 外部内容识别是启发式的：MCP 活动、`browser` / `github` 执行器，以及 curl/wget 类命令是主要信号；
-  ssh、包管理器、解释器脚本或别名命令访问网络仍可能漏判。漏判只影响提示，不影响执行。
+- 外部内容识别是启发式的：MCP 活动、`browser` / `github` 执行器，以及上面列出的 CLI 命令族是主要信号。
+  仍可能漏判：解释器脚本（`node -e`、`python -c`、`bash script.sh`）、shell 函数与别名、变量拼接出来的
+  命令与 URL、无 scheme 的裸主机名，以及 `git` 通过配置里的远端子命令。漏判只影响提示，不影响执行。
 - `sourceTrust` 是提示字段，不是强制隔离；已确认的记忆仍按原规则注入。

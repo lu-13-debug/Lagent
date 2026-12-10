@@ -74,10 +74,37 @@ function trapFrom(summary) {
 // 浏览器与 GitHub 执行器天然读取外部内容；模型 Agent 是否消费外部内容看活动里的 MCP 工具调用。
 const EXTERNAL_EXECUTORS = new Set(['browser', 'github']);
 
-// CLI 访问网络的启发式：只看工具活动里的 curl/wget/PowerShell 下载命令，且目标不能是回环地址。
-// 这只是提示字段，不覆盖 ssh、包管理器或自定义脚本；参数写成「curl 太慢」也不会误判。
-const NETWORK_COMMANDS = new Set(['curl', 'wget', 'invoke-webrequest', 'invoke-restmethod', 'iwr', 'irm']);
-const LOOPBACK_HOST = /^(?:localhost|127(?:\.\d{1,3}){3}|::1|\[::1\])$/i;
+// CLI 访问网络的启发式：只做审批提示，不是拦截。
+// 按命令段拆开，剥掉 sudo/env 等包装，再看命令族的子命令或目标主机；
+// 回环地址、本地路径、npm --offline 与 echo 文本不算。解释器脚本、别名与动态拼接仍可能漏判。
+const MAX_SEGMENT_CHARS = 500;
+const PREFIX_COMMANDS = new Set(['sudo', 'env', 'command', 'nohup', 'time', 'xargs']);
+const HTTP_CLIENTS = new Set(['curl', 'wget', 'http', 'httpie', 'invoke-webrequest', 'invoke-restmethod', 'iwr', 'irm']);
+const HOST_CLIENTS = new Set(['nc', 'netcat', 'telnet', 'ssh', 'scp', 'sftp', 'rsync']);
+const GIT_NETWORK_SUBCOMMANDS = new Set(['clone', 'fetch', 'pull', 'push', 'submodule', 'ls-remote']);
+const PACKAGE_NETWORK_SUBCOMMANDS = new Map([
+  ['npm', new Set(['install', 'i', 'add', 'publish'])],
+  ['pnpm', new Set(['install', 'i', 'add', 'publish'])],
+  ['yarn', new Set(['install', 'add', 'publish'])],
+  ['pip', new Set(['install', 'add'])],
+  ['pip3', new Set(['install', 'add'])],
+  ['uv', new Set(['install', 'add'])],
+  ['cargo', new Set(['install'])],
+  ['go', new Set(['get'])],
+  ['dotnet', new Set(['add'])],
+  ['docker', new Set(['pull', 'push', 'login'])],
+  ['brew', new Set(['install'])],
+  ['apt-get', new Set(['install'])],
+  ['apt', new Set(['install'])],
+  ['choco', new Set(['install'])],
+  ['winget', new Set(['install'])]
+]);
+const LOOPBACK_HOST = /^(?:localhost|127(?:\.\d{1,3}){3}|::1)$/i;
+const URL_PATTERN = /https?:\/\/[^\s'"<>]+/gi;
+// 带值选项：探测子命令时跳过它们的值，避免把 registry 地址当成子命令。
+const OPTION_WITH_VALUE = new Set(['-C', '-c', '-r', '-t', '--git-dir', '--work-tree', '--namespace', '--registry', '--prefix', '--target', '--platform', '--index-url', '--extra-index-url']);
+// 本地目标：相对/绝对路径、家目录、Windows 盘符、UNC。
+const LOCAL_TARGET = /^(?:\.{1,2}(?:[\\/]|$)|[\\/]|~[\\/]?|[A-Za-z]:[\\/]|\\\\|[A-Za-z]:$)/;
 
 function commandBody(value) {
   const raw = String(value || '');
@@ -85,16 +112,108 @@ function commandBody(value) {
   return (separator >= 0 ? raw.slice(separator + 3) : raw).trim();
 }
 
+function tokenName(token) {
+  return String(token || '').replace(/^["']|["']$/g, '').split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, '');
+}
+
+function unwrapPrefixes(tokens) {
+  let index = 0;
+  while (index < tokens.length) {
+    const name = tokenName(tokens[index]);
+    if (!PREFIX_COMMANDS.has(name)) break;
+    index += 1;
+    while (index < tokens.length) {
+      const token = tokens[index];
+      if (token.startsWith('-') || (name === 'env' && token.includes('='))) { index += 1; continue; }
+      break;
+    }
+  }
+  return { command: index < tokens.length ? tokenName(tokens[index]) : '', rest: tokens.slice(index + 1) };
+}
+
+// 第一个位置参数（跳过选项与带值选项的值）。
+function firstPositional(tokens) {
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index].replace(/^["']|["']$/g, '');
+    if (!token) continue;
+    if (token.startsWith('-')) {
+      if (OPTION_WITH_VALUE.has(token.split('=')[0])) index += 1;
+      continue;
+    }
+    return token;
+  }
+  return '';
+}
+
+function isLoopbackHost(host) {
+  return LOOPBACK_HOST.test(String(host || '').replace(/^\[|\]$/g, ''));
+}
+
+function externalUrlIn(tokens) {
+  for (const token of tokens) {
+    const value = token.replace(/^["']|["']$/g, '');
+    for (const url of value.match(URL_PATTERN) || []) {
+      try { if (!isLoopbackHost(new URL(url).hostname)) return true; } catch { /* 坏 URL 忽略。 */ }
+    }
+  }
+  return false;
+}
+
+// ssh/scp/rsync/nc 的目标主机：user@host、host:path、ssh://host、裸主机名。
+function remoteHostIn(tokens) {
+  for (const raw of tokens) {
+    const value = raw.replace(/^["']|["']$/g, '');
+    if (!value || value.startsWith('-') || LOCAL_TARGET.test(value)) continue;
+    const sshUrl = /^ssh:\/\/(?:[^@/]+@)?(\[[^\]]+\]|[^/:?#]+)/i.exec(value);
+    if (sshUrl) return sshUrl[1];
+    const scpLike = /^(?:[^@\s:]+@)?(\[[^\]]+\]|[^:/\\\s]+):[\\/]?/.exec(value);
+    // 单字母视为 Windows 盘符（C:\...），不是主机。
+    if (scpLike && !/^[A-Za-z]$/.test(scpLike[1])) return scpLike[1];
+    if (/^[^@\s]+@[^@\s]+$/.test(value)) return value.slice(value.indexOf('@') + 1);
+    if (/^[\w.-]+$/.test(value) && value.includes('.') && !/^\d+$/.test(value)) return value;
+  }
+  return null;
+}
+
+function gitUsesNetwork(rest) {
+  const index = rest.findIndex(token => !token.startsWith('-') && GIT_NETWORK_SUBCOMMANDS.has(tokenName(token)));
+  if (index < 0) return false;
+  if (tokenName(rest[index]) !== 'clone') return true;
+  const target = firstPositional(rest.slice(index + 1));
+  if (!target) return false;
+  // 本地路径与 file:// 不产生网络访问；远端 URL 或 scp 形式才算。
+  return !/^file:\/\//i.test(target) && !LOCAL_TARGET.test(target);
+}
+
+function packageUsesNetwork(command, rest) {
+  if (rest.includes('--offline')) return false;
+  let sub = firstPositional(rest);
+  // uv pip install X：跳过 pip 这层。
+  if (command === 'uv' && (sub === 'pip' || sub === 'pip3')) {
+    sub = firstPositional(rest.slice(rest.indexOf(sub) + 1));
+  }
+  return PACKAGE_NETWORK_SUBCOMMANDS.get(command).has(sub.toLowerCase());
+}
+
+function segmentUsesNetwork(segment) {
+  const tokens = segment.split(/\s+/).filter(Boolean);
+  const { command, rest } = unwrapPrefixes(tokens);
+  if (!command) return false;
+  if (HTTP_CLIENTS.has(command)) return externalUrlIn(rest);
+  if (HOST_CLIENTS.has(command)) {
+    const host = remoteHostIn(rest);
+    return Boolean(host) && !isLoopbackHost(host);
+  }
+  if (command === 'git') return gitUsesNetwork(rest);
+  if (PACKAGE_NETWORK_SUBCOMMANDS.has(command)) return packageUsesNetwork(command, rest);
+  return false;
+}
+
 function networkAccessIn(value) {
-  for (const segment of commandBody(value).split(/&&|\|\||[;|\n]/)) {
-    const [first] = segment.trim().split(/\s+/);
-    if (!first) continue;
-    const command = first.replace(/^["']|["']$/g, '').split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, '');
-    if (!NETWORK_COMMANDS.has(command)) continue;
-    const urls = segment.match(/https?:\/\/[^\s'"<>]+/gi) || [];
-    if (urls.some(url => {
-      try { return !LOOPBACK_HOST.test(new URL(url).hostname); } catch { return false; }
-    })) return true;
+  const body = commandBody(value).slice(0, 4000);
+  for (const segment of body.split(/&&|\|\||[;|\n]/)) {
+    const trimmed = segment.trim().slice(0, MAX_SEGMENT_CHARS);
+    if (trimmed && segmentUsesNetwork(trimmed)) return true;
   }
   return false;
 }
