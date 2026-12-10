@@ -217,6 +217,28 @@ test('关闭网络白名单开关时不注入代理变量', async t => {
   assert.equal('NO_PROXY' in environments[0], false);
 });
 
+test('未设置 LAGENT_MCP_NETWORK_ALLOWLIST 时默认不启用网络白名单', async t => {
+  const f = fixture(t);
+  const environments = [];
+  const spawnImpl = (command, args, options) => { environments.push({ ...options.env }); return spawn(command, args, options); };
+  const env = { ...process.env };
+  for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'NO_PROXY', 'no_proxy']) delete env[key];
+  const previous = process.env.LAGENT_MCP_NETWORK_ALLOWLIST;
+  delete process.env.LAGENT_MCP_NETWORK_ALLOWLIST;
+  t.after(() => {
+    if (previous === undefined) delete process.env.LAGENT_MCP_NETWORK_ALLOWLIST;
+    else process.env.LAGENT_MCP_NETWORK_ALLOWLIST = previous;
+  });
+  const bridge = createMcpBridge({
+    servers: [{ id: 'calc', name: 'calc', command: process.execPath, args: [f.script], cwd: f.dir, env, enabled: true, toolsMode: 'all', networkAllowlist: ['api.example.com'] }],
+    spawnImpl
+  });
+  cleanup(t, f.dir, () => bridge.close());
+  await bridge.connect();
+  assert.equal('HTTPS_PROXY' in environments[0], false);
+  assert.equal('NO_PROXY' in environments[0], false);
+});
+
 test('开启白名单时工具参数里的外部 URL 被拒绝，命中与回环地址放行并审计', async t => {
   const f = fixture(t);
   const audits = [];
