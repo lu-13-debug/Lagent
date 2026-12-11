@@ -62,7 +62,7 @@ const review = (question, approveLabel = '批准', rejectLabel = '退回') => ({
 // 越权访问的确认文案：命令类的 path 其实是命令本身。
 const ACCESS_VERBS = { read: '读取', write: '写入', delete: '删除', command: '执行命令' };
 const accessPrompt = request => `Lagent 请求${ACCESS_VERBS[request.mode] || '访问'}：${String(request.path || '').slice(0, 240)}`;
-const accessReview = request => ({...review(accessPrompt(request), `允许这次${ACCESS_VERBS[request.mode] || '访问'}`, '拒绝'),kind:'access',accessMode:request.mode,accessPath:String(request.path || '').slice(0,240)});
+const accessReview = request => ({...review(accessPrompt(request), `允许这次${ACCESS_VERBS[request.mode] || '访问'}`, '拒绝'),kind:'access',accessMode:request.mode,accessPath:String(request.path || '').slice(0,240),...(request.ruleId?{ruleId:String(request.ruleId).slice(0,80),ruleReason:String(request.ruleReason || '').slice(0,300)}:{})});
 const sameValue = (left, right) => JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
 // 对话级设置：模型、思考强度、工作权限。只允许这三个键，避免把任意输入塞进执行器。
 const normalizeCommandSettings = value => {
@@ -1081,7 +1081,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         summary,
         options:['allow_once','deny'],
         risk:'medium',
-        ...(access?{input:{path:String(access.path||'').slice(0,300),mode:access.mode},scope:{path:String(access.path||'').slice(0,300)}}:{})
+        ...(access?{input:{path:String(access.path||'').slice(0,300),mode:access.mode,...(access.ruleId?{ruleId:String(access.ruleId).slice(0,80)}:{}),...(access.ruleReason?{reason:String(access.ruleReason).slice(0,300)}:{})},scope:{path:String(access.path||'').slice(0,300)}}:{})
       });
       if(created?.id)approvalId=created.id;
     }
@@ -1250,7 +1250,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     );
   }
   function scheduleAutoVerify(ticket) {
-    if (!autoVerify || !ticket?.verify || verifyingTickets.has(ticket.id) || ticket.acceptance) return;
+    if (!autoVerify || !ticket?.verify || ticket.verifyDeferred || verifyingTickets.has(ticket.id) || ticket.acceptance) return;
     verifyingTickets.add(ticket.id);
     void runVerify({ verify: ticket.verify, projectPath: projectPathForTicket(ticket) })
       .then(acceptance => {
@@ -2774,6 +2774,14 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     projectFileSource(id,file){localProjectFiles(id);return projectFileService.file(id,file);},
     projectBrief(id){return projects.getBrief(id);},
     saveProjectBrief(id,input,meta){return projects.saveBrief(id,input,meta);},
+    async runAcceptance({verify,projectPath}={}){
+      const normalized=normalizeVerify(verify);
+      if(!normalized)throw workError('该任务没有配置验收命令',400);
+      if(typeof projectPath!=='string'||!projectPath.trim())throw workError('该任务没有可验证的项目目录',400);
+      const acceptance=await runVerify({verify:normalized,projectPath});
+      const evidence=reviewAcceptance({goal:'',nonGoals:[],skippedSteps:[]},acceptance);
+      return {acceptance,review:evidence};
+    },
     async verifyTicket(id){
       const ticket=privateTicket(id);
       if(!ticket.verify)throw workError('该工单没有配置验收命令',400);
@@ -3402,7 +3410,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       const turnId=typeof input?.turnId==='string'&&input.turnId.trim()?input.turnId.trim().slice(0,120):'';
       const agentId=typeof input?.agentId==='string'&&input.agentId.trim()?input.agentId.trim().slice(0,60):activeId;
       const role=['synthesis','step','verify'].includes(input?.role)?input.role:'answer';
-      const record={id:randomUUID(),title:(typeof input?.title==='string'&&input.title.trim()?input.title.trim():headline).slice(0,60),status:auto?'queued':'awaiting_review',stage:auto?'launch':'approval',source:'manual',executor:activeId,summary:auto?(activeId==='model'?modelCopy:activeId==='terminal'?'终端命令执行中':cli?'CLI 执行中':'执行中'):confirmCopy,attention:auto?undefined:review(effectiveRisk==='high'?previewQuestion(active.name,{...preview,risk:'high'}):reviewQuestion(activeId,project?((projectChatView?.executorId||project.chat.executorId)==='window'?'window':'write'):undefined)),createdAt:stamp,updatedAt:stamp,command:trigger.text,clientRequestId:trigger.clientRequestId,origin,executorInput,preview:{...preview,...(effectiveRisk!==preview.risk?{risk:effectiveRisk}:{})},...(input?.command?{commandMeta:input.command}:{}),...(verify?{verify}:{}),...(contract?{contract}:{}),...(project?{projectChatId:project.chat.id}:{}),...(conversationId?{conversationId,turnId:turnId||null,agentId,role}:{})};
+      const record={id:randomUUID(),title:(typeof input?.title==='string'&&input.title.trim()?input.title.trim():headline).slice(0,60),status:auto?'queued':'awaiting_review',stage:auto?'launch':'approval',source:'manual',executor:activeId,summary:auto?(activeId==='model'?modelCopy:activeId==='terminal'?'终端命令执行中':cli?'CLI 执行中':'执行中'):confirmCopy,attention:auto?undefined:review(effectiveRisk==='high'?previewQuestion(active.name,{...preview,risk:'high'}):reviewQuestion(activeId,project?((projectChatView?.executorId||project.chat.executorId)==='window'?'window':'write'):undefined)),createdAt:stamp,updatedAt:stamp,command:trigger.text,clientRequestId:trigger.clientRequestId,origin,executorInput,preview:{...preview,...(effectiveRisk!==preview.risk?{risk:effectiveRisk}:{})},...(input?.command?{commandMeta:input.command}:{}),...(verify?{verify}:{}),...(input?.verifyDeferred===true?{verifyDeferred:true}:{}),...(contract?{contract}:{}),...(project?{projectChatId:project.chat.id}:{}),...(conversationId?{conversationId,turnId:turnId||null,agentId,role}:{})};
       // P0.2：需要人工确认的工单同时生成审批记录；失败不影响工单本身。
       if(!auto){
         const approval=requestApproval({

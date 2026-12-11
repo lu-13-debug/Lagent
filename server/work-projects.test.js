@@ -5,7 +5,7 @@ import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { Store } from './store.js';
-import { projectService } from './work/projects.js';
+import { projectService, isRuntimeProjectPath } from './work/projects.js';
 import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { claudeCodeExecutor } from './work/executors/claude-code.js';
@@ -865,4 +865,14 @@ test('P1 非 Git 项目按 mtime 找本次改动并跳过依赖目录', t => {
 
   assert.equal(service.isGitRepo(dir), false);
   assert.deepEqual(service.filesModifiedSince(dir, since), ['src/a.js']);
+});
+
+test('项目改动列表忽略 .lagent 运行存档，工具结果落盘不算用户改动', () => {
+  assert.equal(isRuntimeProjectPath('.lagent'), true);
+  assert.equal(isRuntimeProjectPath('.lagent/tool-results/t1/a.json'), true);
+  assert.equal(isRuntimeProjectPath('.lagent\\tool-results\\t1\\a.json'), true);
+  assert.equal(isRuntimeProjectPath('./.lagent/runs/1.md'), true);
+  assert.equal(isRuntimeProjectPath('src/.lagent/keep.js'), false);
+  assert.equal(isRuntimeProjectPath('.lagentx/file'), false);
+  assert.equal(isRuntimeProjectPath('docs/.lagent.md'), false);
 });

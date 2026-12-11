@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { workError } from './domain.js';
@@ -133,6 +134,7 @@ export async function runVerify({ verify, projectPath, now = () => new Date().to
   const cwd = path.resolve(projectPath, parsed.cwd);
   const result = await run(parsed.program, parsed.args, { cwd, timeoutMs: parsed.timeoutMs });
   const combined = `${result.stdout}\n${result.stderr}`;
+  const output = tail(combined);
   const passed = parsed.expect === 'exit=0'
     ? result.exitCode === 0
     : combined.includes(parsed.expect.slice('contains:'.length));
@@ -143,7 +145,9 @@ export async function runVerify({ verify, projectPath, now = () => new Date().to
     expect: parsed.expect,
     exitCode: result.exitCode,
     signal: result.signal,
-    output: tail(combined),
+    output,
+    outputDigest: createHash('sha256').update(combined).digest('hex'),
+    outputTail: output.slice(-300),
     durationMs: result.durationMs,
     at: now()
   };

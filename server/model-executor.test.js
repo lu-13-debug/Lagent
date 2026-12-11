@@ -545,6 +545,52 @@ test('白名单外的命令要确认，拒绝就不执行', async t => {
   assert.ok(done.activity.some(item => item.kind === 'waiting' && /请求执行命令/.test(item.text || '')));
 });
 
+test('完全权限下 stop 规则仍然直接拒绝，并记录规则 id', async t => {
+  const store = memoryStore();
+  const dir = createTempDir('model-stop-full-');
+  t.after(() => removeTempDir(dir));
+  const hub = fakeModelHub([
+    JSON.stringify({ tool: 'run_command', args: { command: 'echo x > .env' } }),
+    '{"final":{"summary":"被策略拒绝","files":[]}}'
+  ]);
+  const executor = modelExecutor({ store, cwd: dir, context: () => hub.context(), fetchImpl: fakeFetch(hub) });
+  executor.start({ command: '写 .env' }, { id: 'assign-stop-full' }, {
+    executorInput: { prompt: '写 .env', workspace: dir, permission: 'full', write: true }
+  });
+  const done = await settle(executor, 'assign-stop-full');
+  assert.equal(done.status, 'completed', done.error || '');
+  assert.equal(fs.existsSync(path.join(dir, '.env')), false, 'stop 规则不能被完全权限绕过');
+  const observed = done.activity.map(item => `${item.text || ''} ${item.detail || ''}`).join('\n');
+  assert.match(observed, /secret-write/);
+});
+
+test('需要确认的命令在审批里带上规则 id 与原因', async t => {
+  const store = memoryStore();
+  const dir = createTempDir('model-rule-ask-');
+  t.after(() => removeTempDir(dir));
+  const hub = fakeModelHub([
+    JSON.stringify({ tool: 'run_command', args: { command: 'git reset --hard' } }),
+    '{"final":{"summary":"被拒绝","files":[]}}'
+  ]);
+  const executor = modelExecutor({ store, cwd: dir, context: () => hub.context(), fetchImpl: fakeFetch(hub) });
+  executor.start({ command: '重设仓库' }, { id: 'assign-rule-ask' }, {
+    executorInput: { prompt: '重设仓库', workspace: dir, write: true }
+  });
+  let request = null;
+  const deadline = Date.now() + 4000;
+  while (!request && Date.now() < deadline) {
+    const task = executor.get('assign-rule-ask');
+    if (task?.status === 'awaiting_approval') {
+      request = task.accessRequest;
+      executor.approve(task, { decision: 'deny' });
+    }
+    await new Promise(resolve => setTimeout(resolve, 15));
+  }
+  await settle(executor, 'assign-rule-ask');
+  assert.equal(request?.ruleId, 'reset-hard');
+  assert.match(request?.ruleReason || '', /丢弃未提交改动/);
+});
+
 test('只读白名单内的命令直接执行，不弹窗', async t => {
   const store = memoryStore();
   const dir = createTempDir('model-cmd-ok-');
@@ -943,3 +989,4 @@ test('模型凭据错误给出可直接照做的提示，不做无意义重试',
   assert.match(done.error, /设置 → 规划设置/);
   assert.equal(calls, 1, '401 重试也没用，不应该重复调用');
 });
+

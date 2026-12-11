@@ -76,6 +76,26 @@ test('上下文折叠：不超预算时不动消息', () => {
   assert.equal(messages[1].content, '小结果');
 });
 
+test('30 轮长会话：注入体积不随轮次线性增长，系统约束与最近记录不动', () => {
+  const system = '【系统】禁止读取 .env；验收命令是 npm test。';
+  const messages = [{ role: 'system', content: system }];
+  const big = 'x'.repeat(4000);
+  for (let index = 0; index < 30; index += 1) {
+    messages.push({ role: 'assistant', content: `第 ${index} 轮：调用工具` });
+    messages.push({ role: 'tool', tool_call_id: `call-${index}`, content: `工具结果：${big}` });
+  }
+  const result = foldContextMessages(messages, { budgetBytes: CONTEXT_BUDGET_BYTES, keepRecent: 8 });
+  assert.ok(result.folded >= 10, `只折叠了 ${result.folded} 条`);
+  assert.ok(result.bytes <= CONTEXT_BUDGET_BYTES, `实际 ${result.bytes} 字节`);
+  assert.equal(messages[0].content, system, '系统约束不能被压缩');
+  const tools = messages.filter(message => message.role === 'tool');
+  assert.equal(tools.length, 30, '只折叠内容，不删消息');
+  assert.equal(tools.at(-1).content.length, 4000 + '工具结果：'.length);
+  assert.equal(tools.at(-8).content.length, 4000 + '工具结果：'.length);
+  assert.match(tools[0].content, /已折叠/);
+  assert.equal(messages.length, 61);
+});
+
 test('记忆检索：中文二元组命中，并按目录范围加权', () => {
   const db = fakeDb();
   const memory = createProjectMemory(db, { now: () => '2026-11-09T10:00:00.000Z' });
