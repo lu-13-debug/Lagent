@@ -237,9 +237,9 @@ test('运行：后面的步骤能看到前面几步的结论，但工单标题�
   assert.equal(done.status, 'completed');
   const tickets = done.steps.map(step => step.ticketId).filter(Boolean).map(id => store.get('work-ticket', id)).filter(Boolean);
   assert.ok(tickets.length >= 2);
-  assert.ok(!/前几步的结论/.test(tickets[0].title), '第一步没有上文可带');
-  assert.ok(/前几步的结论/.test(tickets[1].text), '第二步要带上前一步的结论');
-  assert.ok(!/前几步的结论/.test(tickets[1].title), '标题只留这一步的任务，不要在列表里显示摘要');
+  assert.ok(!/【黑板】/.test(tickets[0].title), '标题只留这一步的任务');
+  assert.ok(/【黑板】/.test(tickets[1].text), '第二步要带上前一步的结论');
+  assert.ok(!/【黑板】/.test(tickets[1].title), '标题只留这一步的任务，不要在列表里显示摘要');
 });
 
 test('运行：拒绝批准就结束，不派任何工单', async t => {

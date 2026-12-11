@@ -20,6 +20,7 @@ export interface WorkTaskContract {
   inputs?: string[];
   constraints?: string[];
   acceptance?: string[];
+  deliverables?: string[];
   tools?: string[];
   budget?: { tokens?: number; wallMs?: number; calls?: number };
   deadlineMs?: number;
@@ -33,6 +34,8 @@ export interface WorkAcceptance {
   exitCode?: number;
   signal?: string | null;
   output?: string;
+  outputDigest?: string;
+  outputTail?: string;
   durationMs?: number;
   at?: string;
 }
@@ -243,7 +246,7 @@ export interface WorkMcpToken {
   budgetTokens: number; maxCalls: number; maxConcurrency: number; calls: number; usedTokens: number;
   expiresAt: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null;
 }
-export interface WorkInboxItem { ticketId: string; title: string; question: string; options: WorkAttentionOption[]; createdAt: string; kind?: string; accessMode?: string; accessPath?: string }
+export interface WorkInboxItem { ticketId: string; title: string; question: string; options: WorkAttentionOption[]; createdAt: string; kind?: string; accessMode?: string; accessPath?: string; ruleId?: string; ruleReason?: string }
 // P0-4 统一注意力状态：工单、审批、执行器折算后的同一组状态。
 export type WorkAttentionState = 'queued' | 'working' | 'needs_you' | 'done' | 'failed' | 'idle';
 export interface WorkAttentionRecord {
@@ -539,6 +542,9 @@ export interface WorkRunStep {
   status: string;
   summary?: string;
   error?: string;
+  checklist?: string[];
+  verify?: WorkVerifySpec | null;
+  acceptance?: WorkAcceptance | null;
 }
 export interface WorkRunBoardEntry { at: string; kind: string; text: string }
 /** 一次「深度编排」：分析目标 → 拆解步骤 → 等批准 → 逐部分发 → 验证（可返工）→ 汇总。 */

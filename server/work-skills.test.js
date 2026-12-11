@@ -248,6 +248,33 @@ test('内置模型通过 read_skill 读取已启用技能正文', async () => {
   }
 });
 
+test('技能正文超过单篇上限时截断，避免一次吞掉整篇', async () => {
+  const dir = createTempDir('lagent-model-skill-big-');
+  try {
+    const skillDir = join(dir, '.claude', 'skills', 'big');
+    mkdirSync(skillDir, { recursive: true });
+    writeFileSync(join(skillDir, 'SKILL.md'), `# Big\n\n开头标记\n${'说'.repeat(6000)}\n结尾标记\n`);
+    const hub = fakeHub([
+      '{"tool":"read_skill","args":{"name":"big"}}',
+      '{"final":{"summary":"读完了","files":[]}}',
+    ]);
+    const executor = modelExecutor({ store: memoryStore(), cwd: dir, context: () => hub.context(), fetchImpl: fakeFetch(hub, []) });
+    executor.start({ command: '用大技能' }, { id: 'assign-skill-big' }, {
+      executorInput: { prompt: '用大技能', workspace: dir, write: false, skills: [{ name: 'big', description: '大技能', path: join(skillDir, 'SKILL.md') }] },
+    });
+    const deadline = Date.now() + 4000;
+    let task = executor.get('assign-skill-big');
+    while (Date.now() < deadline && task && task.status === 'running') {
+      await new Promise(resolve => setTimeout(resolve, 15));
+      task = executor.get('assign-skill-big');
+    }
+    assert.equal(task.status, 'completed', task.error || '');
+    assert.match(JSON.stringify(task.activity), /已读取技能正文 5000 字符（已截断）/);
+  } finally {
+    removeTempDir(dir);
+  }
+});
+
 test('技能安装期审查：列出权限，高风险默认不启用', () => {
   const root = createTempDir('lagent-skill-review-');
   mkdirSync(join(root, 'scripts'), { recursive: true });

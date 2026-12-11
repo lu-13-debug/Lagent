@@ -6,9 +6,11 @@ import { LibSQLStore } from '@mastra/libsql';
 import { createWorkflow, createStep } from '@mastra/core/workflows';
 import { z } from 'zod';
 import { detectTemplate, buildSteps, repairStep, templateById } from './templates.js';
+import { inferAcceptance } from './acceptance.js';
 import { pickExecutor, capabilitiesOf } from './capabilities.js';
+import { boardBrief } from './board-brief.js';
 import { createRunStore, RUN_STATUS, isTerminal } from './runs.js';
-import { artifactGap, describeGap } from '../artifacts.js';
+import { artifactGap, describeGap, missingFiles } from '../artifacts.js';
 
 const TERMINAL_TICKET = new Set(['completed', 'failed', 'blocked', 'cancelled']);
 const DEFAULT_STEP_TIMEOUT_MS = 30 * 60 * 1000;
@@ -29,6 +31,7 @@ export function createOrchestrator({
   storageUrl = null,
   stepTimeoutMs = DEFAULT_STEP_TIMEOUT_MS,
   idleTimeoutMs = Number(process.env.LAGENT_STEP_IDLE_MS) > 0 ? Number(process.env.LAGENT_STEP_IDLE_MS) : DEFAULT_IDLE_TIMEOUT_MS,
+  acceptanceEnabled = process.env.LAGENT_ORCH_ACCEPTANCE === '1',
   now = () => new Date().toISOString()
 }) {
   const runs = createRunStore({ store, clock: now });
@@ -73,32 +76,21 @@ export function createOrchestrator({
 
   // 把前几步的结论摘成一段，跟着下一步的提示词一起发过去。
   // 没有这个，后面几步只能看到自己的任务，容易把上一步已经做完的事再做一遍。
-  function boardBrief(run) {
-    // 只带「上一步做完了什么」和「验证发现了什么」：模板判定这类决策对执行没帮助，反而占提示词。
-    const entries = (run.board || []).filter(item => item.kind === 'result' || item.kind === 'check').slice(-6);
-    if (!entries.length) return '';
-    const lines = [];
-    let size = 0;
-    for (const entry of entries) {
-      const line = `- ${String(entry.text || '').replace(/\s+/g, ' ').slice(0, 200)}`;
-      if (size + line.length > 800) break;
-      lines.push(line);
-      size += line.length + 1;
-    }
-    return lines.length ? `前几步的结论（供参考，别重复做）：\n${lines.join('\n')}` : '';
-  }
 
   function planStepsFor(run) {
     const { template, confidence, manual } = templateOf(run);
     const steps = buildSteps(template, run.goal);
     const available = agentsUsable();
     const preferred = ['claude-code', 'codex', 'model'];
+    // 验收命令只从项目现状推断；没有项目根就不猜，行为与旧版一致。
+    const root = acceptanceEnabled ? projectRootOf(run) : '';
     return {
       template,
       confidence,
       manual,
       steps: steps.map(step => ({
         ...step,
+        acceptance: root ? inferAcceptance({ root, goal: run.goal, stepKind: step.kind }) : null,
         executorId: pickExecutor(available, step.need, preferred),
         ticketId: null,
         status: 'pending',
@@ -199,13 +191,22 @@ export function createOrchestrator({
       }
     }
     const chatId = chatFor(run, executorId, step.need?.writes === true);
-    const brief = boardBrief(run);
+    const brief = boardBrief(run, { step });
+    const checklist = Array.isArray(step.checklist) && step.checklist.length
+      ? `\n\n【完成清单】\n${step.checklist.map(item => `- ${item}`).join('\n')}`
+      : '';
+    const commandAcceptance = acceptanceEnabled && step.acceptance?.kind === 'command'
+      ? { command: step.acceptance.command, expect: step.acceptance.expect || 'exit=0' }
+      : null;
     // 上下文放后面：工单标题取的是开头，前面塞一段摘要会让列表里看不出这一步在干什么。
+    const body = `${step.prompt}${checklist}`;
     const ticket = engine.command({
-      text: brief ? `${step.prompt}\n\n${brief}` : step.prompt,
+      text: brief ? `${body}\n\n${brief}` : body,
       title: step.prompt,
       executorId,
-      ...(chatId ? { projectChatId: chatId } : {})
+      ...(chatId ? { projectChatId: chatId } : {}),
+      // 工单带验收命令，但延迟自动验收：编排器拿到回执后再决定这一步算不算完成。
+      ...(commandAcceptance ? { verify: commandAcceptance, verifyDeferred: true } : {})
     });
     runs.updateStep(run, step.index, { ticketId: ticket.id, status: 'running', startedAt: now() });
     runs.note(run, 'step', `${step.role} → ${executorId}`);
@@ -219,14 +220,35 @@ export function createOrchestrator({
 
     let stepStatus = result.status === 'completed' ? 'done' : 'failed';
     let summary = String(result.summary || '');
+    let acceptanceReceipt = null;
+    // 有验收命令就以回执为准：工单 completed 只说明执行器说完了，不等于任务通过。
+    if (stepStatus === 'done' && commandAcceptance) {
+      try {
+        const checked = await engine.verifyTicket(ticket.id);
+        acceptanceReceipt = checked?.acceptance || null;
+        if (acceptanceReceipt?.status !== 'passed') {
+          stepStatus = 'failed';
+          summary = `验收未通过：${acceptanceReceipt?.command || commandAcceptance.command}${Number.isInteger(acceptanceReceipt?.exitCode) ? `（退出码 ${acceptanceReceipt.exitCode}）` : ''}`;
+          runs.note(run, 'check', `「${step.role}」${summary}`);
+        }
+      } catch (error) {
+        stepStatus = 'failed';
+        summary = `验收无法执行：${error?.message || String(error)}`;
+        runs.note(run, 'check', `「${step.role}」${summary}`);
+      }
+    }
     // 动文件的步骤要自己证明「文件真的在」：退出码 0 不算数。
     if (stepStatus === 'done' && step.kind === 'implement') {
       const root = projectRootOf(run);
-      const gap = root ? artifactGap(root, step.prompt) : [];
+      const files = step.acceptance?.kind === 'artifacts' ? step.acceptance.files : null;
+      const gap = root ? (files ? missingFiles(root, files) : artifactGap(root, step.prompt)) : [];
       if (gap.length) {
         stepStatus = 'failed';
+        acceptanceReceipt = { status: 'failed', kind: 'artifacts', files: files || [], missing: gap, at: now() };
         summary = `${summary}${summary ? '；' : ''}${describeGap(gap)}`;
         runs.note(run, 'check', `「${step.role}」${describeGap(gap)}`);
+      } else if (files) {
+        acceptanceReceipt = { status: 'passed', kind: 'artifacts', files, at: now() };
       }
     }
     if (result.status === 'stalled') runs.note(run, 'check', `「${step.role}」长时间没有输出，已停止`);
@@ -234,7 +256,9 @@ export function createOrchestrator({
     runs.updateStep(run, step.index, {
       status: stepStatus,
       summary: summary.slice(0, 2000),
-      endedAt: now()
+      endedAt: now(),
+      ...(commandAcceptance ? { verify: commandAcceptance } : {}),
+      ...(acceptanceReceipt ? { acceptance: acceptanceReceipt } : {})
     });
     if (summary) runs.note(run, 'result', `${step.role}：${summary.slice(0, 400)}`);
     runs.save(run);
@@ -328,36 +352,39 @@ export function createOrchestrator({
     }
   });
 
-  const verifyStep = createStep({
-    id: 'verify',
-    inputSchema: z.object({ runId: z.string() }),
-    outputSchema: z.object({ runId: z.string() }),
-    execute: async ({ inputData }) => {
-      const run = runs.get(inputData.runId);
-      if (run.cancelledAt) return { runId: run.id };
-      runs.setStatus(run, RUN_STATUS.verifying);
-      const verifySteps = run.steps.filter(item => item.kind === 'verify');
+  function receiptDigest(receipt) {
+    const body = receipt?.outputDigest || String(receipt?.output || '').slice(-200);
+    return receipt ? `${receipt.status}|${receipt.exitCode ?? ''}|${body}` : '';
+  }
 
-      // 模板里没有验证步骤的（比如调研），用一个只读步骤兜底确认结论有依据。
-      if (!verifySteps.length) {
-        runs.note(run, 'check', '这个模板不需要跑命令验证，直接收口。');
-        return { runId: run.id };
-      }
+  async function verifyRun(run) {
+    if (run.cancelledAt) return run;
+    runs.setStatus(run, RUN_STATUS.verifying);
+    const verifySteps = run.steps.filter(item => item.kind === 'verify');
 
-      for (const step of verifySteps) {
-        if (step.status === 'done' || step.status === 'skipped') continue;
-        if (!step.executorId) {
-          step.executorId = pickExecutor(agentsUsable(), step.need, ['claude-code', 'codex', 'model']);
-        }
-        let result = await dispatch(run, step);
+    // 模板里没有验证步骤的（比如调研），用一个只读步骤兜底确认结论有依据。
+    if (!verifySteps.length) {
+      runs.note(run, 'check', '这个模板不需要跑命令验证，直接收口。');
+      return run;
+    }
+
+    for (const step of verifySteps) {
+      if (step.status === 'done' || step.status === 'skipped') continue;
+      const root = projectRootOf(run);
+
+      // 有推断出的命令就直接跑，不再派模型「声称自己跑过」。
+      if (acceptanceEnabled && step.acceptance?.kind === 'command' && root) {
+        const verify = { command: step.acceptance.command, expect: step.acceptance.expect || 'exit=0' };
+        let checked = await engine.runAcceptance({ verify, projectPath: root });
+        let receipt = checked?.acceptance || null;
         let round = 0;
-        let previous = String(result.summary || '').trim();
-        while (result.status !== 'completed' && round < run.maxRounds && !run.cancelledAt) {
+        let previous = receiptDigest(receipt);
+        while (receipt?.status !== 'passed' && round < run.maxRounds && !run.cancelledAt) {
           round += 1;
           run.rounds = (run.rounds || 0) + 1;
           runs.setStatus(run, RUN_STATUS.repairing);
           const fix = {
-            ...repairStep(run.goal, String(result.summary || '验证步骤失败').slice(0, 1200)),
+            ...repairStep(run.goal, `验收未通过：${receipt?.command || verify.command}`.slice(0, 1200)),
             index: run.steps.length,
             executorId: pickExecutor(agentsUsable(), { reads: true, writes: true }, ['claude-code', 'codex', 'model']),
             ticketId: null,
@@ -367,26 +394,111 @@ export function createOrchestrator({
             endedAt: null
           };
           run.steps.push(fix);
-          runs.note(run, 'check', `验证没通过（第 ${round} 轮返工）：${String(result.summary || '').slice(0, 200)}`);
+          runs.note(run, 'check', `验收没通过（第 ${round} 轮返工）：${receipt?.command || verify.command}`);
           await dispatch(run, fix);
           runs.setStatus(run, RUN_STATUS.verifying);
-          result = await dispatch(run, { ...step, ticketId: null });
-          const current = String(result.summary || '').trim();
-          // 返工一轮后结论一字不变，说明这条路走不通，再试就是重复同样的失败。
-          if (result.status !== 'completed' && current && current === previous) {
+          checked = await engine.runAcceptance({ verify, projectPath: root });
+          receipt = checked?.acceptance || null;
+          const current = receiptDigest(receipt);
+          if (receipt?.status !== 'passed' && current && current === previous) {
             runs.note(run, 'check', '返工后结果没有变化，先停下，避免重复同样的失败。');
             break;
           }
           previous = current;
         }
-        if (result.status !== 'completed') {
-          runs.note(run, 'check', `返工 ${round} 轮仍未通过验证，这次运行标记为失败。`);
+        const passed = receipt?.status === 'passed';
+        runs.updateStep(run, step.index, {
+          status: passed ? 'done' : 'failed',
+          summary: passed
+            ? `验收通过：${receipt.command}`
+            : `验收未通过：${receipt?.command || verify.command}${Number.isInteger(receipt?.exitCode) ? `（退出码 ${receipt.exitCode}）` : ''}`,
+          acceptance: receipt,
+          endedAt: now()
+        });
+        if (!passed) {
+          runs.note(run, 'check', `返工 ${round} 轮仍未通过验收，这次运行标记为失败。`);
           runs.setStatus(run, RUN_STATUS.failed, '验证没有通过');
-          return { runId: run.id };
+          return run;
         }
+        runs.note(run, 'check', `「${step.role}」验收通过`);
+        continue;
       }
-      runs.note(run, 'check', '验证通过。');
-      return { runId: run.id };
+
+      // 没有可执行命令时只检查产物是否出现，仍然不派模型假装验收。
+      if (acceptanceEnabled && step.acceptance?.kind === 'artifacts') {
+        const gap = root ? missingFiles(root, step.acceptance.files) : [];
+        const receipt = {
+          status: gap.length ? 'failed' : 'passed',
+          kind: 'artifacts',
+          files: step.acceptance.files,
+          ...(gap.length ? { missing: gap } : {}),
+          at: now()
+        };
+        runs.updateStep(run, step.index, {
+          status: gap.length ? 'failed' : 'done',
+          summary: gap.length ? describeGap(gap) : '产物齐全',
+          acceptance: receipt,
+          endedAt: now()
+        });
+        if (gap.length) {
+          runs.note(run, 'check', `「${step.role}」${describeGap(gap)}`);
+          runs.setStatus(run, RUN_STATUS.failed, '产出不完整');
+          return run;
+        }
+        continue;
+      }
+
+      // 没有可执行验收的模板（例如调研）保留模型兜底，但结论仍要说明证据。
+      if (!step.executorId) {
+        step.executorId = pickExecutor(agentsUsable(), step.need, ['claude-code', 'codex', 'model']);
+      }
+      let result = await dispatch(run, step);
+      let round = 0;
+      let previous = String(result.summary || '').trim();
+      while (result.status !== 'completed' && round < run.maxRounds && !run.cancelledAt) {
+        round += 1;
+        run.rounds = (run.rounds || 0) + 1;
+        runs.setStatus(run, RUN_STATUS.repairing);
+        const fix = {
+          ...repairStep(run.goal, String(result.summary || '验证步骤失败').slice(0, 1200)),
+          index: run.steps.length,
+          executorId: pickExecutor(agentsUsable(), { reads: true, writes: true }, ['claude-code', 'codex', 'model']),
+          ticketId: null,
+          status: 'pending',
+          summary: '',
+          startedAt: null,
+          endedAt: null
+        };
+        run.steps.push(fix);
+        runs.note(run, 'check', `验证没通过（第 ${round} 轮返工）：${String(result.summary || '').slice(0, 200)}`);
+        await dispatch(run, fix);
+        runs.setStatus(run, RUN_STATUS.verifying);
+        result = await dispatch(run, { ...step, ticketId: null });
+        const current = String(result.summary || '').trim();
+        // 返工一轮后结论一字不变，说明这条路走不通，再试就是重复同样的失败。
+        if (result.status !== 'completed' && current && current === previous) {
+          runs.note(run, 'check', '返工后结果没有变化，先停下，避免重复同样的失败。');
+          break;
+        }
+        previous = current;
+      }
+      if (result.status !== 'completed') {
+        runs.note(run, 'check', `返工 ${round} 轮仍未通过验证，这次运行标记为失败。`);
+        runs.setStatus(run, RUN_STATUS.failed, '验证没有通过');
+        return run;
+      }
+    }
+    runs.note(run, 'check', '验证通过。');
+    return run;
+  }
+
+  const verifyStep = createStep({
+    id: 'verify',
+    inputSchema: z.object({ runId: z.string() }),
+    outputSchema: z.object({ runId: z.string() }),
+    execute: async ({ inputData }) => {
+      await verifyRun(runs.get(inputData.runId));
+      return { runId: inputData.runId };
     }
   });
 
@@ -403,6 +515,12 @@ export function createOrchestrator({
         const mark = step.status === 'done' ? '✓' : step.status === 'failed' ? '✗' : '·';
         lines.push(`${mark} ${step.role}（${step.executorId || '无人'}）${step.summary ? `：${String(step.summary).replace(/\s+/g, ' ').slice(0, 180)}` : ''}`);
       }
+      const checked = run.steps.filter(step => step.acceptance);
+      if (checked.length) {
+        lines.push(`验收：${checked.filter(step => step.acceptance.status === 'passed').length}/${checked.length} 通过`);
+      }
+      const checklistTotal = run.steps.reduce((sum, step) => sum + (Array.isArray(step.checklist) ? step.checklist.length : 0), 0);
+      if (checklistTotal) lines.push(`清单：${checklistTotal} 项已随步骤下发，逐项完成情况需人工核对`);
       if (run.board.length) {
         const last = run.board.slice(-5).map(item => `- ${item.text}`).join('\n');
         lines.push('最近经过：', last);
@@ -536,6 +654,6 @@ export function createOrchestrator({
     markPaused: () => runs.markPaused(),
     runs,
     // 测试用：把编排能力直接暴露出来，避免每个用例都要起一遍工作流。
-    _internal: { planStepsFor, dispatch, waitTicket, capabilitiesOf, templateById }
+    _internal: { planStepsFor, dispatch, waitTicket, verifyRun, capabilitiesOf, templateById }
   };
 }

@@ -46,6 +46,12 @@ export const CHANGE_LIMITS = Object.freeze({
 const normalizePath = value => path.resolve(value).replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
 const samePath = (left, right) => typeof left === 'string' && typeof right === 'string' && normalizePath(left) === normalizePath(right);
 
+/** `.lagent/` 是 Lagent 自己的运行存档（附件、计划产物、工具结果），不算用户改动。 */
+export function isRuntimeProjectPath(value) {
+  const normalized = String(value || '').trim().replaceAll('\\', '/').replace(/^\.\//, '');
+  return normalized === '.lagent' || normalized.startsWith('.lagent/');
+}
+
 function readHead(file, bytes = PROJECT_LIMITS.headBytes) {
   let fd;
   try {
@@ -717,7 +723,8 @@ export function projectService(db, { environment = process.env, home = os.homedi
     const files = [];
     const push = value => {
       const raw = value.trim().replace(/^"|"$/g, '').replaceAll('\\', '/');
-      if (raw && !files.includes(raw)) files.push(raw);
+      if (!raw || isRuntimeProjectPath(raw) || files.includes(raw)) return;
+      files.push(raw);
     };
     // porcelain 每行固定是「XY + 空格 + 路径」。不能先 trim：状态码第一位可能就是空格
     // （` M a.txt`），trim 后再 slice(3) 会把文件名切掉两个字符。

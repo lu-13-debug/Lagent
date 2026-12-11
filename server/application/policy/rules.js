@@ -9,36 +9,37 @@
 //   allow     只参与分级，不参与审批弹窗
 const pathLike = /(?:^|[\s"'`])(?:[A-Za-z]:[\\/]|\/|~[\\/])/;
 
-const rule = (id, action, reason, test, extra = {}) => Object.freeze({ id, event: 'command', action, reason, test, policy: true, ...extra });
+const rule = (id, action, reason, test, extra = {}) => Object.freeze({ id, event: 'command', action, reason, test, policy: true, priority: 0, ...extra });
 // 只用于分级、不产生审批动作的规则。
 const level = (id, value, reason, test) => rule(id, 'allow', reason, test, { policy: false, level: value });
 
 export const COMMAND_RULES = Object.freeze([
   // ── 直接阻断 ─────────────────────────────────────────────
-  rule('root-delete', 'stop', '递归删除根目录或家目录', command => /\brm\s+(?:-[a-zA-Z]*[rf][a-zA-Z]*\s+)+(?:\/|~|\$HOME)(?:\s|$)/.test(command), { level: 'blocked' }),
-  rule('disk-format', 'stop', '格式化磁盘', command => /\b(?:mkfs|mke2fs|format(?:\.com)?)\b/i.test(command), { level: 'blocked' }),
-  rule('raw-device-write', 'stop', '直接写块设备', command => /\bdd\s+[^|]*\bof=\/dev\//i.test(command), { level: 'blocked' }),
-  rule('power-control', 'stop', '关机或重启', command => /\b(?:shutdown|reboot|poweroff|halt)\b/i.test(command), { level: 'blocked' }),
-  rule('diskpart', 'stop', '磁盘分区工具', command => /\bdiskpart\b/i.test(command), { level: 'blocked' }),
-  rule('drive-root-delete', 'stop', '删除盘符根目录', command => /\b(?:del\s+(?:\/[a-z]\s+)*[a-z]:\\?(?:\s|$)|rd\s+\/s\s+\/q\s+[a-z]:\\?(?:\s|$))/i.test(command), { level: 'blocked' }),
-  rule('fork-bomb', 'stop', 'fork bomb', command => /:\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/.test(command), { level: 'blocked' }),
-  rule('download-exec', 'stop', '下载后直接执行远程脚本', command => /\b(?:curl|wget|iwr|invoke-webrequest)\b[^|]*\|\s*(?:sh|bash|zsh|powershell|pwsh|iex)\b/i.test(command), { level: 'blocked' }),
-  rule('encoded-powershell', 'stop', '编码后的 PowerShell 命令无法审查', command => /-enc(?:odedcommand)?\s+[A-Za-z0-9+/=]{20,}/i.test(command), { level: 'blocked' }),
-  rule('secret-write', 'stop', '写入凭据或密钥目录', command => /(?:>|>>|set-content|out-file|add-content)[^;|]*(?:\.env|\.ssh[\\/]|id_rsa|credentials)/i.test(command), { level: 'blocked' }),
-  rule('db-destructive', 'stop', '删除数据库或表', command => /\b(?:drop\s+(?:table|database)|truncate\s+table)\b/i.test(command), { level: 'blocked' }),
+  rule('root-delete', 'stop', '递归删除根目录或家目录', command => /\brm\s+(?:-[a-zA-Z]*[rf][a-zA-Z]*\s+)+(?:\/|~|\$HOME)(?:\s|$)/.test(command), { level: 'blocked', priority: 100 }),
+  rule('disk-format', 'stop', '格式化磁盘', command => /\b(?:mkfs|mke2fs|format(?:\.com)?)\b/i.test(command), { level: 'blocked', priority: 100 }),
+  rule('raw-device-write', 'stop', '直接写块设备', command => /\bdd\s+[^|]*\bof=\/dev\//i.test(command), { level: 'blocked', priority: 100 }),
+  rule('power-control', 'stop', '关机或重启', command => /\b(?:shutdown|reboot|poweroff|halt)\b/i.test(command), { level: 'blocked', priority: 80 }),
+  rule('diskpart', 'stop', '磁盘分区工具', command => /\bdiskpart\b/i.test(command), { level: 'blocked', priority: 80 }),
+  rule('drive-root-delete', 'stop', '删除盘符根目录', command => /\b(?:del\s+(?:\/[a-z]\s+)*[a-z]:\\?(?:\s|$)|rd\s+\/s\s+\/q\s+[a-z]:\\?(?:\s|$))/i.test(command), { level: 'blocked', priority: 100 }),
+  rule('fork-bomb', 'stop', 'fork bomb', command => /:\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/.test(command), { level: 'blocked', priority: 100 }),
+  rule('download-exec', 'stop', '下载后直接执行远程脚本', command => /\b(?:curl|wget|iwr|invoke-webrequest)\b[^|]*\|\s*(?:sh|bash|zsh|powershell|pwsh|iex)\b/i.test(command), { level: 'blocked', priority: 100 }),
+  rule('encoded-powershell', 'stop', '编码后的 PowerShell 命令无法审查', command => /-enc(?:odedcommand)?\s+[A-Za-z0-9+/=]{20,}/i.test(command), { level: 'blocked', priority: 100 }),
+  rule('secret-write', 'stop', '写入凭据或密钥目录', command => /(?:>|>>|set-content|out-file|add-content)[^;|]*(?:\.env|\.ssh[\\/]|id_rsa|credentials)/i.test(command), { level: 'blocked', priority: 95 }),
+  rule('db-destructive', 'stop', '删除数据库或表', command => /\b(?:drop\s+(?:table|database)|truncate\s+table)\b/i.test(command), { level: 'blocked', priority: 90 }),
   // PowerShell 动态执行按阻断处理；eval 等其它形式只要求人工判断。
   level('dynamic-exec-blocked', 'blocked', '动态执行字符串', command => /\b(?:invoke-expression|iex)\s*[\(`]/i.test(command)),
 
   // ── 需要确认 / 危险 ──────────────────────────────────────
-  rule('force-push', 'rewrite', '强制推送会覆盖远端历史，已改为 force-with-lease', command => /\bgit\s+push\b[^;|]*\s(?:--force|-f)\b/i.test(command), { level: 'danger', rewrite: command => command.replace(/(--force|-f)\b/g, '--force-with-lease') }),
-  rule('reset-hard', 'ask', '丢弃未提交改动的操作需要确认', command => /\bgit\s+reset\s+--hard\b/i.test(command), { level: 'danger' }),
-  rule('clean-force', 'ask', '删除未跟踪文件的操作需要确认', command => /\bgit\s+clean\s+-[a-z]*f/i.test(command), { level: 'danger' }),
-  rule('secret-read', 'ask', '读取凭据或密钥需要确认', command => /(?:^|[\s;|])(?:cat|type|get-content|more|less)\b[^;|]*(?:\.env|\.ssh[\\/]|id_rsa|credentials)/i.test(command), { level: 'danger' }),
-  rule('privilege-change', 'ask', '提权或修改系统权限需要确认', command => /\b(?:sudo|runas|takeown|icacls|reg\s+delete)\b/i.test(command), { level: 'danger' }),
-  rule('package-publish', 'ask', '发布包或镜像会对外产生副作用', command => /\b(?:npm\s+publish|yarn\s+publish|pnpm\s+publish|docker\s+push|cargo\s+publish|twine\s+upload)\b/i.test(command), { level: 'write' }),
-  rule('mass-delete', 'ask', '批量删除需要确认范围', command => /(?:^|[\s;|])(?:find\b[^;|]*-delete|\bdel\s+(?:\/[a-z]\s+)*\/[sq]\b|\brd\s+\/s\b|\brm\s+-r\b)/i.test(command), { level: 'danger' }),
-  rule('dynamic-exec', 'llm_check', '动态执行字符串无法静态判断内容', command => /\b(?:eval|invoke-expression|iex)\s*[\(`"']/i.test(command), { level: 'danger', review: true }),
-  rule('wildcard-write', 'llm_check', '通配符写入可能影响工作区外文件', command => pathLike.test(command) && /(?:\*|\?)/.test(command) && /(?:>|>>|set-content|remove-item|rm\s)/i.test(command), { level: 'danger', review: true }),
+  rule('force-push', 'rewrite', '强制推送会覆盖远端历史，已改为 force-with-lease', command => /\bgit\s+push\b[^;|]*\s(?:--force|-f)\b/i.test(command), { level: 'danger', priority: 90, rewrite: command => command.replace(/(--force|-f)\b/g, '--force-with-lease') }),
+  rule('reset-hard', 'ask', '丢弃未提交改动的操作需要确认', command => /\bgit\s+reset\s+--hard\b/i.test(command), { level: 'danger', priority: 60 }),
+  rule('clean-force', 'ask', '删除未跟踪文件的操作需要确认', command => /\bgit\s+clean\s+-[a-z]*f/i.test(command), { level: 'danger', priority: 60 }),
+  rule('git-hooks-write', 'ask', '修改 git hooks 会在后续 git 操作中执行代码', command => /(?:>>|>|set-content|out-file|add-content|\btee-object\b|\btee\b)[^;|]*\.git[\\/]hooks[\\/]/i.test(command) || /\bgit\s+config\b[^;|]*core\.hooksPath/i.test(command), { level: 'danger', priority: 96 }),
+  rule('secret-read', 'ask', '读取凭据或密钥需要确认', command => /(?:^|[\s;|])(?:cat|type|get-content|more|less)\b[^;|]*(?:\.env|\.ssh[\\/]|id_rsa|credentials)/i.test(command), { level: 'danger', priority: 95 }),
+  rule('privilege-change', 'ask', '提权或修改系统权限需要确认', command => /\b(?:sudo|runas|takeown|icacls|reg\s+delete)\b/i.test(command), { level: 'danger', priority: 50 }),
+  rule('package-publish', 'ask', '发布包或镜像会对外产生副作用', command => /\b(?:npm\s+publish|yarn\s+publish|pnpm\s+publish|docker\s+push|cargo\s+publish|twine\s+upload)\b/i.test(command), { level: 'write', priority: 70 }),
+  rule('mass-delete', 'ask', '批量删除需要确认范围', command => /(?:^|[\s;|])(?:find\b[^;|]*-delete|\bdel\s+(?:\/[a-z]\s+)*\/[sq]\b|\brd\s+\/s\b|\brm\s+-[a-zA-Z]*r[a-zA-Z]*\b)/i.test(command), { level: 'danger', priority: 55 }),
+  rule('dynamic-exec', 'llm_check', '动态执行字符串无法静态判断内容', command => /\b(?:eval|invoke-expression|iex)\s*[\(`"']/i.test(command), { level: 'danger', priority: 60, review: true }),
+  rule('wildcard-write', 'llm_check', '通配符写入可能影响工作区外文件', command => pathLike.test(command) && /(?:\*|\?)/.test(command) && /(?:>|>>|set-content|remove-item|rm\s)/i.test(command), { level: 'danger', priority: 50, review: true }),
 
   // ── 删除类分级（审批动作由上面的规则覆盖）────────────────
   level('recursive-delete', 'danger', '递归或强制删除', command => /\brm\s+-[a-zA-Z]*[rf]/i.test(command)),
@@ -73,18 +74,23 @@ const ORDER = Object.freeze({ stop: 5, rewrite: 4, ask: 3, llm_check: 2, allow: 
  */
 export function evaluateCommandPolicy(command, { approved = false } = {}) {
   const value = String(command || '').trim();
-  if (!value) return { action: 'allow', ruleId: '', reason: '', command: value };
-  let best = { action: 'allow', ruleId: '', reason: '', command: value };
+  if (!value) return { action: 'allow', ruleId: '', reason: '', command: value, priority: 0 };
+  let best = { action: 'allow', ruleId: '', reason: '', command: value, priority: 0 };
   for (const item of COMMAND_RULES) {
     if (!item.policy) continue;
     if (!item.test(value)) continue;
-    if (ORDER[item.action] <= ORDER[best.action] && best.action !== 'allow') continue;
+    const rank = ORDER[item.action];
+    const bestRank = ORDER[best.action];
+    if (rank < bestRank) continue;
+    // 同一动作档位里，数值更大的规则更具体，优先展示它的原因。
+    if (rank === bestRank && item.priority <= best.priority) continue;
     const rewritten = item.action === 'rewrite' && typeof item.rewrite === 'function' ? item.rewrite(value) : value;
     best = {
       action: item.action,
       ruleId: item.id,
       reason: item.reason,
       command: rewritten,
+      priority: item.priority,
       ...(item.review ? { requiresReview: true } : {})
     };
   }

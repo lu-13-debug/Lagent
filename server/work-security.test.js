@@ -111,6 +111,23 @@ test('规则表权限：stop / ask / rewrite / llm_check 各有正反例', () =>
   assert.equal(evaluateCommandPolicy('rm -rf /', { approved: true }).action, 'stop');
 });
 
+test('同档规则按 priority 选更具体的原因', () => {
+  const mass = evaluateCommandPolicy('sudo rm -rf build');
+  assert.equal(mass.action, 'ask');
+  assert.equal(mass.ruleId, 'mass-delete');
+  assert.equal(evaluateCommandPolicy('sudo cat .env').ruleId, 'secret-read');
+  assert.equal(evaluateCommandPolicy('rm -rf /').priority, 100);
+});
+
+test('修改 git hooks 需要确认，读取与普通配置不误报', () => {
+  assert.equal(evaluateCommandPolicy('echo x > .git/hooks/pre-commit').ruleId, 'git-hooks-write');
+  assert.equal(evaluateCommandPolicy('git config core.hooksPath ./hooks').ruleId, 'git-hooks-write');
+  assert.notEqual(evaluateCommandPolicy('cat .git/hooks/pre-commit').ruleId, 'git-hooks-write');
+  assert.notEqual(evaluateCommandPolicy('echo hi > hooks.md').ruleId, 'git-hooks-write');
+  assert.notEqual(evaluateCommandPolicy('echo hi > hooks/pre-commit').ruleId, 'git-hooks-write');
+  assert.notEqual(evaluateCommandPolicy('git config user.name x').ruleId, 'git-hooks-write');
+});
+
 test('规则表权限：只读命令遇到需要确认的规则时升级为危险', () => {
   assert.equal(classifyCommand('cat .env').level, 'danger');
   assert.equal(classifyCommand('npm publish').level, 'write');

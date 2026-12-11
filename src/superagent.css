@@ -3293,6 +3293,7 @@ html[data-theme="dark"] .sa-newchat kbd {
 .sa-plan-step {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -3319,6 +3320,66 @@ html[data-theme="dark"] .sa-newchat kbd {
 
 .sa-plan-deps {
   max-width: 90px;
+}
+
+.sa-plan-step-extra {
+  flex-basis: 100%;
+  margin: 2px 0 6px 28px;
+  padding: 8px 10px;
+  border-left: 2px solid var(--sa-line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sa-plan-verify {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sa-plan-verify .sa-field {
+  flex: 1;
+  min-width: 180px;
+}
+
+.sa-plan-extra-title {
+  display: block;
+  margin-bottom: 2px;
+  font-size: var(--sa-fs-sm);
+  color: var(--sa-text-2);
+}
+
+.sa-plan-checklist {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sa-plan-checklist label,
+.sa-plan-drop-reason {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--sa-fs-sm);
+  color: var(--sa-text);
+}
+
+.sa-plan-drop-reason input {
+  flex: 1;
+  min-width: 120px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--sa-line);
+  border-radius: var(--sa-r-sm);
+  background: var(--sa-surface);
+  color: var(--sa-text);
+  font-family: inherit;
+  font-size: var(--sa-fs-sm);
 }
 
 .sa-plan-form-foot {

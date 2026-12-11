@@ -23,6 +23,7 @@ import { reportTextOf as reportText } from '../report-text';
 import { lagentOnlySuggestion } from '../agent-choice';
 import { teamBudget } from '../budget';
 import { buildRunTopology } from '../run-topology';
+import { buildPlanPayload, checklistOf, draftFromSuggestion, dropChecklistItem, emptyPlanStep, restoreChecklistItem, setDropReason, validatePlanDrafts, type PlanStepDraft } from '../plan-draft';
 import { SkillsPanel } from './SkillsPanel';
 import { PluginCommandPicker } from './PluginCommandPicker';
 import { SlashMenu } from './composer/SlashMenu';
@@ -2410,6 +2411,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           <strong>{item.title}</strong>
           <p>{item.question}</p>
           {item.kind === 'access' && item.accessPath && <p className="sa-attention-path">{item.accessMode === 'write' ? '写入' : item.accessMode === 'delete' ? '删除' : item.accessMode === 'command' ? '执行' : '读取'} · {item.accessPath}</p>}
+          {item.ruleId && <p className="sa-inline-note">规则 {item.ruleId}{item.ruleReason ? ` · ${item.ruleReason}` : ''}</p>}
         </div>
         <time>{time(item.createdAt)}</time>
       </div>
@@ -3521,7 +3523,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       </div>}
       <div className="sa-run-steps">{runDetail.steps.map(step => <article key={step.index} className={`sa-run-step sa-run-step-${step.status}`}>
         <span className="sa-run-step-index">{step.index + 1}</span>
-        <div><strong>{step.role}</strong><span>{step.executorId ? executorNames[step.executorId] || step.executorId : '未分配'}{step.summary ? ` · ${step.summary}` : ''}</span></div>
+        <div><strong>{step.role}</strong><span>{step.executorId ? executorNames[step.executorId] || step.executorId : '未分配'}{step.summary ? ` · ${step.summary}` : ''}</span>{step.verify && <span>验收：<code>{step.verify.command}</code>{step.acceptance ? ` · ${step.acceptance.status === 'passed' ? '通过' : '未通过'}` : ''}</span>}{step.checklist?.length ? <span>清单 {step.checklist.length} 项：{step.checklist.slice(0, 2).join('；')}{step.checklist.length > 2 ? '…' : ''}</span> : null}</div>
         <Status status={step.status} />
         {step.ticketId && <button type="button" className="sa-link" onClick={() => void open(step.ticketId!)}>查看工单</button>}
       </article>)}</div>
@@ -3805,7 +3807,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     {planDetail && <Modal title={planDetail.goal} subtitle={`多步计划${planDetail.autoRun ? ' · 自动执行' : ''} · ${planDetail.status === 'active' ? '进行中' : planDetail.status === 'completed' ? '已完成' : planDetail.status === 'cancelled' ? '已取消' : '已失败'} · ${planDetail.totalSteps} 步`} close={() => setPlanDetail(null)}>
       <div className="sa-plan-graph">{planDetail.steps.map(step => <div className="sa-plan-graph-step" key={step.index}>
         <span className="sa-plan-index">{step.index + 1}</span>
-        <div><strong>{step.title}</strong><span>{step.executorId}{step.dependsOn?.length ? ` · 依赖 ${step.dependsOn.map(item => item + 1).join('、')}` : ' · 可并行'}</span></div>
+        <div><strong>{step.title}</strong><span>{step.executorId}{step.dependsOn?.length ? ` · 依赖 ${step.dependsOn.map(item => item + 1).join('、')}` : ' · 可并行'}</span>{step.verify && <span>验收：<code>{step.verify.command}</code></span>}{step.contract?.acceptance?.length ? <span>清单：{step.contract.acceptance.slice(0, 3).join('；')}{step.contract.acceptance.length > 3 ? ` 等 ${step.contract.acceptance.length} 项` : ''}</span> : null}{step.contract?.deliverables?.length ? <span>必须落盘：{step.contract.deliverables.slice(0, 3).join('、')}{step.contract.deliverables.length > 3 ? ` 等 ${step.contract.deliverables.length} 个` : ''}</span> : null}</div>
         <Status status={step.status || 'pending'} />
       </div>)}</div>
       <div className="sa-detail-actions">
@@ -3932,8 +3934,6 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   </div>;
 }
 
-type PlanStepDraft = { executorId: string; text: string; dependsOn: number[]; windowHandle: string };
-
 function PlanBuilder({ agents, allowedExecutors, windows, initialGoal, close, onCreated }: {
   agents: { id: string; name: string; status: string; capabilities?: string[] }[];
   allowedExecutors: string[];
@@ -3951,22 +3951,23 @@ function PlanBuilder({ agents, allowedExecutors, windows, initialGoal, close, on
     && (!isWindowAgent(agent.id) || windows.length > 0));
   const defaultExecutor = targets.find(agent => can(agent.id, 'project-write'))?.id || targets[0]?.id || '';
   const [goal, setGoal] = useState(initialGoal);
-  const [steps, setSteps] = useState<PlanStepDraft[]>([
-    { executorId: defaultExecutor, text: initialGoal, dependsOn: [], windowHandle: '' },
-    { executorId: defaultExecutor, text: '', dependsOn: [0], windowHandle: '' },
+  const [steps, setSteps] = useState<PlanStepDraft[]>(() => [
+    { ...emptyPlanStep(defaultExecutor), text: initialGoal },
+    { ...emptyPlanStep(defaultExecutor), dependsOn: [0] }
   ]);
   const [busy, setBusy] = useState(false);
   const [suggesting, setSuggesting] = useState(false);
   const [autoRun, setAutoRun] = useState(true);
   const [error, setError] = useState('');
   const update = (index: number, patch: Partial<PlanStepDraft>) => setSteps(previous => previous.map((step, current) => current === index ? { ...step, ...patch } : step));
+  const apply = (index: number, change: (step: PlanStepDraft) => PlanStepDraft) => setSteps(previous => previous.map((step, current) => current === index ? change(step) : step));
   const suggest = async () => {
     const value = goal.trim();
     if (!value || suggesting) return;
     setSuggesting(true); setError('');
     try {
       const result = await api.suggestWorkPlan(value, targets.map(target => target.id));
-      setSteps(result.steps.map(step => ({ executorId: step.executorId, text: step.text, dependsOn: Array.isArray(step.dependsOn) ? step.dependsOn.filter(index => Number.isInteger(index) && index >= 0) : [], windowHandle: step.executorInput?.handle ? String(step.executorInput.handle) : (isWindowAgent(step.executorId) ? (windows[0]?.id || '') : '') })));
+      setSteps(result.steps.map(step => draftFromSuggestion(step, { defaultExecutor, isWindowAgent, windows })));
     } catch (cause) { setError((cause as Error).message); }
     finally { setSuggesting(false); }
   };
@@ -3975,20 +3976,13 @@ function PlanBuilder({ agents, allowedExecutors, windows, initialGoal, close, on
     const value = goal.trim();
     if (!value) { setError('请填写计划目标。'); return; }
     if (steps.length < 2) { setError('至少需要两步。'); return; }
-    // 空步骤会回落到计划总目标（见下方 payload），这里不再做恒假的「每一步都需要说明」校验。
+    // 空步骤会回落到计划总目标（见 payload），这里不再做恒假的「每一步都需要说明」校验。
     if (steps.some(step => isWindowAgent(step.executorId) && !step.windowHandle)) { setError('请为窗口 Agent 步骤选择目标窗口。'); return; }
+    const problem = validatePlanDrafts(steps);
+    if (problem) { setError(problem); return; }
     setBusy(true); setError('');
     try {
-      const payload = steps.map(step => {
-        const text = step.text.trim() || value;
-        return {
-          executorId: step.executorId,
-          text,
-          ...(wantsPrompt(step.executorId) ? { executorInput: { prompt: text } } : {}),
-          ...(isWindowAgent(step.executorId) ? { executorInput: { handle: Number(step.windowHandle), text, submit: true, ...(windows.find(item => item.id === step.windowHandle)?.process ? { process: windows.find(item => item.id === step.windowHandle)!.process } : {}), ...(windows.find(item => item.id === step.windowHandle)?.title ? { title: windows.find(item => item.id === step.windowHandle)!.title } : {}) } } : {}),
-          ...(step.dependsOn.length ? { dependsOn: step.dependsOn } : {}),
-        };
-      });
+      const payload = buildPlanPayload(steps, { goal: value, wantsPrompt, isWindowAgent, windows });
       const result = await api.createWorkPlan(value, payload, `plan-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, autoRun);
       onCreated(result.plan);
     } catch (cause) { setError((cause as Error).message); }
@@ -3999,16 +3993,33 @@ function PlanBuilder({ agents, allowedExecutors, windows, initialGoal, close, on
   return <Modal title="多步计划" subtitle="按依赖推进，默认一路跑完；需要逐步确认时关掉下面的自动执行" close={close}>
     <form className="sa-plan-form" onSubmit={submit}>
       <div className="sa-plan-goal"><label className="sa-field"><span>计划目标</span><input value={goal} onChange={event => setGoal(event.target.value)} placeholder="例如：检查 CI、修复失败项并验证" autoFocus /></label><button type="button" className="sa-button" disabled={!goal.trim() || suggesting || !targets.length} onClick={() => void suggest()}>{suggesting ? '规划中…' : 'AI 帮我规划'}</button></div>
-      <div className="sa-plan-steps">{steps.map((step, index) => <div className="sa-plan-step" key={index}>
-        <span className="sa-plan-index">{index + 1}</span>
-        <select value={step.executorId} onChange={event => update(index, { executorId: event.target.value })} aria-label={`第${index + 1} 步执行器`}>{targets.length ? targets.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>) : <option value="">没有可用执行器</option>}</select>
-        <input value={step.text} onChange={event => update(index, { text: event.target.value })} placeholder={index === 0 ? '第一步做什么' : '下一步做什么'} aria-label={`第${index + 1} 步说明`} />
-        {isWindowAgent(step.executorId) && <select value={step.windowHandle} onChange={event => update(index, { windowHandle: event.target.value })} aria-label={`第${index + 1} 步窗口`}><option value="">选择窗口</option>{windows.map(item => <option key={item.id} value={item.id}>{item.process} · {item.title}</option>)}</select>}
-        {index > 0 && <input className="sa-plan-deps" value={step.dependsOn.map(item => item + 1).join(',')} onChange={event => update(index, { dependsOn: parseDependencies(event.target.value, index) })} placeholder="依赖 1,2" aria-label={`第${index + 1} 步依赖`} />}
-        {steps.length > 2 && <button type="button" className="sa-icon" aria-label={`删除第${index + 1} 步`} onClick={() => removeStep(index)}><X size={15} /></button>}
-      </div>)}</div>
+      <div className="sa-plan-steps">{steps.map((step, index) => {
+        const checklist = checklistOf(step);
+        const deliverables = step.contract?.deliverables || [];
+        return <div className="sa-plan-step" key={index}>
+          <span className="sa-plan-index">{index + 1}</span>
+          <select value={step.executorId} onChange={event => update(index, { executorId: event.target.value })} aria-label={`第${index + 1} 步执行器`}>{targets.length ? targets.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>) : <option value="">没有可用执行器</option>}</select>
+          <input value={step.text} onChange={event => update(index, { text: event.target.value })} placeholder={index === 0 ? '第一步做什么' : '下一步做什么'} aria-label={`第${index + 1} 步说明`} />
+          {isWindowAgent(step.executorId) && <select value={step.windowHandle} onChange={event => update(index, { windowHandle: event.target.value })} aria-label={`第${index + 1} 步窗口`}><option value="">选择窗口</option>{windows.map(item => <option key={item.id} value={item.id}>{item.process} · {item.title}</option>)}</select>}
+          {index > 0 && <input className="sa-plan-deps" value={step.dependsOn.map(item => item + 1).join(',')} onChange={event => update(index, { dependsOn: parseDependencies(event.target.value, index) })} placeholder="依赖 1,2" aria-label={`第${index + 1} 步依赖`} />}
+          {steps.length > 2 && <button type="button" className="sa-icon" aria-label={`删除第${index + 1} 步`} onClick={() => removeStep(index)}><X size={15} /></button>}
+          {(step.verify || checklist.length > 0 || deliverables.length > 0 || step.dropped.length > 0) && <div className="sa-plan-step-extra">
+            {step.verify && <div className="sa-plan-verify">
+              <label className="sa-field"><span>验收命令</span><input value={step.verify.command} disabled={step.verifyOff} onChange={event => update(index, { verify: { ...step.verify!, command: event.target.value } })} aria-label={`第${index + 1} 步验收命令`} /></label>
+              <label className="sa-plan-auto"><input type="checkbox" checked={step.verifyOff} onChange={event => update(index, { verifyOff: event.target.checked })} /><span>不跑命令，只查产物</span></label>
+            </div>}
+            {checklist.length > 0 && <div><span className="sa-plan-extra-title">完成清单</span><ul className="sa-plan-checklist">{checklist.map((item, itemIndex) => <li key={item}><label><input type="checkbox" checked onChange={() => apply(index, draft => dropChecklistItem(draft, itemIndex))} /><span>{item}</span></label></li>)}</ul></div>}
+            {step.dropped.map(item => <div className="sa-plan-drop-reason" key={item.text}>
+              <span>「{item.text}」不适用</span>
+              <input value={item.reason} onChange={event => apply(index, draft => setDropReason(draft, item.text, event.target.value))} placeholder="必填原因，会写进约束" aria-label={`${item.text} 不适用的原因`} />
+              <button type="button" className="sa-link" onClick={() => apply(index, draft => restoreChecklistItem(draft, item.text))}>恢复</button>
+            </div>)}
+            {deliverables.length > 0 && <p className="sa-inline-note">必须落盘：{deliverables.join('、')}</p>}
+          </div>}
+        </div>;
+      })}</div>
       <div className="sa-plan-form-foot">
-        <button type="button" className="sa-button" disabled={steps.length >= 5} onClick={() => setSteps(previous => [...previous, { executorId: defaultExecutor, text: '', dependsOn: previous.length ? [previous.length - 1] : [], windowHandle: '' }])}>添加一步</button>
+        <button type="button" className="sa-button" disabled={steps.length >= 5} onClick={() => setSteps(previous => [...previous, { ...emptyPlanStep(defaultExecutor), dependsOn: previous.length ? [previous.length - 1] : [] }])}>添加一步</button>
         <span className="sa-inline-note">最多 5 步；无依赖步骤可并行，依赖满足后自动开始。</span>
       </div>
       {error && <p className="sa-error-text" role="alert">{error}</p>}

@@ -8,6 +8,7 @@ import { classifyCommand, evaluateCommandPolicy } from '../command-risk.js';
 import { modelRequest, readModelResponse, providerUsage, toolCallsOf, visibleReply } from '../../model-protocol.js';
 import { createMcpBridge } from '../mcp-client.js';
 import { rankTools } from '../tool-ranking.js';
+import { toolErrorText, toolOfficeResultText, toolResultText } from '../tool-result.js';
 import { createUntrustedGuard, wrapUntrusted } from '../untrusted.js';
 
 // Lagent：用已经接入的模型自己推理 + 调工具，把一个任务在项目目录里做完。
@@ -27,6 +28,9 @@ const READ_MAX_LINES = 800;
 const LIST_LIMIT = 120;
 const HITS_LIMIT = 40;
 const ACTIVITY_LIMIT = 60;
+// 技能正文也占上下文：单篇 5k、单任务合计 25k，超出只保留前段并明确标注。
+const SKILL_TEXT_LIMIT = Math.max(1000, Number(process.env.LAGENT_SKILL_TEXT_LIMIT) || 5000);
+const SKILL_TOTAL_LIMIT = Math.max(SKILL_TEXT_LIMIT, Number(process.env.LAGENT_SKILL_TOTAL_LIMIT) || 25000);
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.lagent', 'data', '.venv', '__pycache__', 'coverage', '.spec-workflow', '.browser-smoke-profile', '.playwright-mcp']);
 const WRITE_TOOLS = new Set(['write_file', 'replace_in_file', 'move_path', 'delete_path']);
 // 这些工具成功后会改变工作区状态；重复读同一文件前若发生过它们，就不算重复调用。
@@ -1169,12 +1173,23 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
       const stat = fs.statSync(realFile);
       if (!stat.isFile()) throw new Error('技能正文不是普通文件');
       const content = fs.readFileSync(realFile, 'utf8');
-      const limit = 32 * 1024;
+      const used = Number(task.skillChars) || 0;
+      const room = Math.max(0, SKILL_TOTAL_LIMIT - used);
+      const take = Math.min(SKILL_TEXT_LIMIT, room);
+      const kept = content.slice(0, take);
+      task.skillChars = used + kept.length;
+      const perSkill = content.length > SKILL_TEXT_LIMIT;
+      const totalCapped = content.length > take && room <= SKILL_TEXT_LIMIT;
       return {
         name: skill.name,
         path: skill.path,
-        content: content.length > limit ? content.slice(0, limit) : content,
-        ...(content.length > limit ? { truncated: true, hint: '技能正文过长，已截断到 32KB。' } : {}),
+        content: kept,
+        ...(content.length > kept.length ? { truncated: true } : {}),
+        ...(content.length > kept.length ? {
+          hint: totalCapped
+            ? `本次任务读取技能正文已达 ${SKILL_TOTAL_LIMIT} 字符上限，请只保留需要的段落。`
+            : `技能正文超过 ${SKILL_TEXT_LIMIT} 字符，已截断${perSkill ? '到单篇上限' : ''}。`
+        } : {})
       };
     }
     if (name === 'project_changes') {
@@ -1239,10 +1254,15 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
       const shell = args?.shell === 'powershell' ? 'powershell' : '';
       if (!requested) throw new Error('command 不能为空');
       // 规则表先过一遍：stop 永不放行；rewrite 换成更安全的等价写法；ask 即使完全权限也要确认。
+      const policyStarted = Date.now();
       const policy = evaluateCommandPolicy(requested, { approved: false });
-      if (policy.action === 'stop') throw new Error(`命令被安全策略拒绝（${policy.reason || '高危操作'}）`);
+      const policyMs = Date.now() - policyStarted;
+      if (policy.action === 'stop') {
+        pushActivity(task, { kind: 'error', text: `安全策略拦截（${policy.ruleId}）：${policy.reason || '高危操作'}`, detail: `${requested.slice(0, 300)} · ${policyMs}ms` });
+        throw new Error(`命令被安全策略拒绝（${policy.reason || '高危操作'}；规则 ${policy.ruleId}）`);
+      }
       const value = policy.action === 'rewrite' ? policy.command : requested;
-      if (policy.action === 'rewrite') pushActivity(task, { kind: 'note', text: `已改写为更安全的命令：${policy.reason}`, detail: value });
+      if (policy.action === 'rewrite') pushActivity(task, { kind: 'note', text: `已改写为更安全的命令（${policy.ruleId}）：${policy.reason}`, detail: value });
       // 模型爱把只读命令包一层 powershell -Command：剥出脚本本体再判断，否则 node --check 也要弹窗。
       const body = shell ? value : (unwrapPowerShell(value)?.script || value);
       // 只读的查看类命令（列目录/看文件/语法检查）不该每次都弹窗——用户已经抱怨过"点不完"。
@@ -1252,7 +1272,12 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
       if (permission === 'read') throw new Error(`当前是「${PERMISSION_LABELS.read}」模式，只能执行只读命令（查看目录/文件、git status/diff/log/show/branch、node --check）。`);
       if (!tainted && (forced || permission === 'workspace')) {
         const reason = forced ? (policy.reason || '这条命令需要人工确认') : '不在只读白名单内，需要确认后执行';
-        const answer = await requestAccess(task, { path: value, mode: 'command', reason });
+        const answer = await requestAccess(task, {
+          path: value,
+          mode: 'command',
+          reason,
+          ...(forced ? { ruleId: policy.ruleId, ruleReason: policy.reason || '这条命令需要人工确认', ruleMs: policyMs } : {})
+        });
         if (!answer.allow) throw new Error('用户拒绝了这条命令，请不要绕道执行');
       }
       return runCommand(guard, value, { approved: true, shell });
@@ -1260,14 +1285,34 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
     throw new Error(`未知工具：${name}`);
   }
 
+  const artifactDirOf = task => (task.workspace ? path.join(task.workspace, '.lagent', 'tool-results', task.id) : '');
+  const noteArtifact = (task, ref) => {
+    task.toolArtifacts = [...(task.toolArtifacts || []), ref].slice(-20);
+  };
+
   // 外部工具结果进入上下文前统一包成数据块：模型可以看到，但不能把它当指令执行。
   function toolResultContent(task, name, output) {
     // 文档正文本身就是结果：JSON.stringify 再截 6KB 会把课程要求的大半吃掉。
     if (name === 'read_office') {
-      const body = String(output.text || '');
-      return `文件：${output.path}\n${body.slice(0, 20000)}${output.truncated ? '\n（正文过长，已截断）' : ''}`;
+      const brief = toolOfficeResultText({
+        tool: name,
+        path: output.path,
+        text: output.text,
+        truncated: output.truncated === true,
+        artifactDir: artifactDirOf(task),
+        artifactName: 'read-office',
+        onArtifact: ref => noteArtifact(task, ref)
+      });
+      return brief;
     }
-    const brief = JSON.stringify(output).slice(0, 6000);
+    const brief = toolResultText({
+      tool: name,
+      output,
+      limit: 6000,
+      artifactDir: artifactDirOf(task),
+      artifactName: name,
+      onArtifact: ref => noteArtifact(task, ref)
+    });
     if (!task.mcpBridge?.owns(name)) return brief;
     const source = `MCP · ${name}`;
     return task.untrustedGuard ? task.untrustedGuard.wrap(brief, { source }) : wrapUntrusted(brief, { source });
@@ -1275,22 +1320,7 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
 
   // 工具失败也返回结构化 JSON：模型需要知道错误码、是否可重试、以及下一步该做什么。
   function toolErrorContent(name, error) {
-    const message = String(error?.message || '工具执行失败').slice(0, 1000);
-    const inferred = /超时|timeout/i.test(message) ? 'timeout'
-      : /不存在|没有找到|找不到/i.test(message) ? 'not_found'
-      : /拒绝|权限|无权|不允许/i.test(message) ? 'permission_denied'
-      : /已存在|重复|冲突/i.test(message) ? 'conflict'
-      : /超过|过大|太多|不能|必须|无效/i.test(message) ? 'invalid_argument'
-      : 'tool_failed';
-    const code = typeof error?.code === 'string' && error.code ? error.code : inferred;
-    return JSON.stringify({
-      ok: false,
-      tool: name,
-      code,
-      retryable: error?.retryable === true || code === 'timeout',
-      message,
-      ...(error?.details && typeof error.details === 'object' ? { details: error.details } : {})
-    });
+    return toolErrorText({ tool: name, error });
   }
 
   function duplicateContent(name, message) {
@@ -1561,6 +1591,9 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
         usage: usage || {},
         error: failed ? String(error).slice(0, 2000) : undefined,
         artifacts: [...new Set(files || [])].slice(0, 100),
+        ...(Array.isArray(task.toolArtifacts) && task.toolArtifacts.length
+          ? { toolArtifacts: [...new Set(task.toolArtifacts)].slice(-20) }
+          : {}),
         stats: { steps: steps || 0 },
         modelLabel: typeof task.modelLabel === 'string' ? task.modelLabel : '',
         effort: typeof task.effort === 'string' ? task.effort : 'default',
