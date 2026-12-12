@@ -43,6 +43,8 @@ function configHash(row = {}, { toolsMode = true } = {}) {
   const env = Object.entries(row.env && typeof row.env === 'object' ? row.env : {})
     .sort(([left], [right]) => left.localeCompare(right));
   const tools = Array.isArray(row.tools) ? [...row.tools].sort() : [];
+  const headers = Object.entries(row.headers && typeof row.headers === 'object' ? row.headers : {})
+    .sort(([left], [right]) => left.localeCompare(right));
   const shape = {
     command: row.command || '',
     args: Array.isArray(row.args) ? row.args : [],
@@ -50,6 +52,7 @@ function configHash(row = {}, { toolsMode = true } = {}) {
     env,
     tools,
     networkAllowlist: normalizeNetworkAllowlist(row.networkAllowlist),
+    ...(row.transport === 'http' ? { transport: 'http', url: row.url || '', headers } : {}),
     ...(toolsMode ? { toolsMode: row.toolsMode || (tools.length ? 'list' : 'all') } : {})
   };
   return createHash('sha256').update(JSON.stringify(shape)).digest('hex');
@@ -86,14 +89,21 @@ export function saveMcpConfig(store, ownerId, rows) {
 }
 
 export function publicMcpServer(row) {
+  const transport = row.transport === 'http' ? 'http' : 'stdio';
   return {
     id: row.id,
     name: row.name,
-    command: row.command,
+    transport,
+    command: row.command || '',
     args: row.args || [],
+    ...(transport === 'http' ? {
+      url: row.url || '',
+      headerKeys: Object.keys(row.headers && typeof row.headers === 'object' ? row.headers : {}),
+    } : {}),
     enabled: row.enabled !== false,
     toolsMode: row.toolsMode || ((row.tools || []).length ? 'list' : 'all'),
     tools: row.tools || [],
+    approval: row.approval === 'always' ? 'always' : 'never',
     networkAllowlist: normalizeNetworkAllowlist(row.networkAllowlist),
     envKeys: [...new Set([...Object.keys(row.env || {}), ...(Array.isArray(row.envKeys) ? row.envKeys : [])])],
     cwd: row.cwd || '',

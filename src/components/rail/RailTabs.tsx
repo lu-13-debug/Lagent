@@ -3,7 +3,9 @@ import { RAIL_TABS, type RailTab } from '../../rail';
 export const RAIL_TAB_LABELS: Record<RailTab, string> = {
   inbox: '需要你',
   files: '文件',
-  tasks: '任务'
+  tasks: '任务',
+  changes: '改动',
+  followup: '追问'
 };
 
 type Props = {

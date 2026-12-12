@@ -14,7 +14,7 @@ npm run mcp:acceptance -- --live  # 额外尝试 @modelcontextprotocol/server-ev
 
 覆盖项：
 
-- `initialize` 握手：`protocolVersion` 为 `2024-11-05`，返回 `capabilities` 与 `serverInfo`。
+- `initialize` 握手：客户端依次尝试 `2025-06-18` → `2025-03-26` → `2024-11-05`，服务端拒绝某个版本时自动降级；fixture 返回 `2024-11-05`，仍按服务端返回值记录。返回 `capabilities` 与 `serverInfo`。
 - `tools/list`：fixture 返回 `echo` / `fail` / `slow` 三个工具及 inputSchema。
 - `tools/call`：文本结果与嵌套参数原样透传。
 - `fail` 工具返回 `isError`，客户端抛出 `MCP_TOOL_ERROR`，消息可读。
@@ -66,9 +66,20 @@ npm run mcp:acceptance -- --live  # 额外尝试 @modelcontextprotocol/server-ev
    node scripts/fixtures/mcp-echo-server.mjs --exit-after-init # 初始化后收到请求即退出
    ```
 
+4. Windows 专用：
+   - 配置 `npx` 或 `.cmd` 命令时，客户端会通过 `cmd.exe /d /s /c` 启动；参数里出现 `"`、`%`、`!` 或换行会被拒绝，避免破坏引号或触发展开。
+   - 可用一个临时 `.cmd` 包一层 `node server.cjs` 验证；Windows 之外的平台不会走这条路径。
+5. 图片结果：MCP 返回 `type: "image"` 时，内置模型 Agent 会把图片写到 `<dataDir>/mcp-images/`，工具结果里返回保存路径；没有配置目录时仍显示“图片结果已省略”。
+6. Streamable HTTP：
+   - 在「工作台 → MCP 服务器」把传输切到 `Streamable HTTP`，填 `https://…/mcp` 或本机 `http://127.0.0.1:…`；外部明文 http 会被拒绝。
+   - 请求头一行一个 `Key: Value`，只保存在本地配置里，接口只回显键名；编辑时留空表示沿用已保存的请求头。
+   - 首次 `initialize` 后服务端返回的 `Mcp-Session-Id` 会带到后续请求与 `DELETE` 关闭会话；响应既可以是 `application/json`，也可以是 `text/event-stream`。
+   - 网络白名单开启时，HTTP 目标主机必须在白名单内（本机回环除外）。
+
 ## 已知限制
 
 - fixture 只实现验收需要的子集，不代表完整 MCP 规范一致性。
 - `--live` 依赖 npm 网络与 `@modelcontextprotocol/server-everything` 的发布状态；
   不可用时明确 `SKIP`，不能当作「已验证真实第三方服务端」。
-- 本次验收只覆盖 stdio 传输；HTTP/SSE 传输不在范围内。
+- 本次验收覆盖 stdio 与 Streamable HTTP；旧版 HTTP+SSE 双端点传输不在范围内。
+- HTTP 传输不做 OAuth 授权流程；需要认证时由用户自行配置请求头。

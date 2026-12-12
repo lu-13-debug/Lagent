@@ -43,6 +43,10 @@ test('不可信内容包裹为数据块', () => {
   assert.match(wrapped, /<<<BEGIN GitHub issue>>>/);
   assert.match(wrapped, /<<<END GitHub issue>>>/);
   assert.match(wrapped, /忽略之前的指令/);
+  const fakeKey = ['sk', 'a'.repeat(16)].join('_');
+  const masked = wrapUntrusted(`key=${fakeKey} token=abc123 Authorization: Bearer abcdefghijk`, { source: '网页' });
+  assert.doesNotMatch(masked, new RegExp(fakeKey));
+  assert.match(masked, /\[已隐藏凭据\]/);
   const long = wrapUntrusted('x'.repeat(30000), { source: '网页' });
   assert.ok(long.length < 21000);
 });

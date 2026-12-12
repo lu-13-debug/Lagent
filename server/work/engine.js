@@ -141,7 +141,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
   const botProfile = createBotProfileService(store);
   const memoryNotes = options.memoryNotes || createMemoryNotes(store, { ownerId: options.ownerId || 'local', masterEnabled: options.memoryEnabled === true, staleReviewLimit: options.memoryStaleReviewLimit });
   const memoryCapture = options.memoryCapture || createMemoryCapture({ store, memoryNotes });
-  const memoryInjection = options.memoryInjection || createMemoryInjection({ store, memoryNotes, minConfidence: options.memoryMinConfidence });
+  const memoryPages = options.memoryPages || null;
+  const memoryInjection = options.memoryInjection || createMemoryInjection({ store, memoryNotes, memoryPages, minConfidence: options.memoryMinConfidence });
   const library = createLibrarySync(db, { projects, memory });
   const skillService = options.skills || createSkillService(db, { projects, home: options.home, env });
   const pluginService = options.plugins || createPluginService({ environment: env });
@@ -499,7 +500,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     const contextOptions = { executorId, goal: typeof options?.goal === 'string' && options.goal.trim() ? options.goal : text, ...(scopes.length ? { scopes } : {}) };
     const context = resuming ? projectMemoryContext(project, contextOptions) : projectBriefContext(project, contextOptions);
     // P0 记忆层：开启时用编译后的经验块，旧 digest 已在 projectMemoryContext 里让位。
-    const memoryBlock = memoryInjection.enabledFor(project.id) ? memoryInjection.blockFor(project.id) : '';
+    const memoryBlock = memoryInjection.enabledFor(project.id) ? memoryInjection.blockFor(project.id, { agentId: executorId, sessionId: chat.id || '' }) : '';
     // 权限模式决定能不能写：会话自己设了档位就用它，否则跟随全局策略；仅查看一律只读。
     const chatPermission = PERMISSIONS.includes(chat.permission) ? chat.permission : '';
     // 会话自己的档位 > 项目配置档 > 全局策略。
@@ -2839,6 +2840,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     projectMemory(id,limit){projects.getProject(id);return memory.list(id,limit||20);},
     memoryNotes,
     memoryCapture,
+    memoryPages,
     memoryInjection,
     projectMemorySearch(id,options){projects.getProject(id);return memory.search(id,options||{});},
     projectMemoryDigest(id,options){

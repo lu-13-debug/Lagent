@@ -19,6 +19,8 @@ import { RailWorkbench } from './rail/RailWorkbench';
 import { useUiFlag } from '../ui-flags';
 import { ReportCenter } from './ReportCenter';
 import { EvalReportsPanel } from './EvalReportsPanel';
+import { DiagnosticsPage } from './DiagnosticsPage';
+import { DiagnosticsCard } from './DiagnosticsCard';
 import { reportTextOf as reportText } from '../report-text';
 import { lagentOnlySuggestion } from '../agent-choice';
 import { teamBudget } from '../budget';
@@ -45,7 +47,7 @@ import { baseExecutorId, EXECUTOR_LABELS as executorNames } from '../executor-la
 import '../superagent.css';
 import '../ia-theme.css';
 
-type ShellView = 'command' | 'project' | 'projects' | 'agents' | 'runs' | 'reports' | 'tools' | 'skills' | 'memory' | 'settings';
+type ShellView = 'command' | 'project' | 'projects' | 'agents' | 'runs' | 'reports' | 'tools' | 'skills' | 'memory' | 'diagnostics' | 'settings';
 type ShellNavItem = { id: ShellView; label: string; icon: typeof Terminal };
 // 1.4.9 导航：指挥台 / 项目 / 运行 / 设置，其余收进「更多」。ui.shellV2=0 时回退到这一组。
 const legacyPrimaryNav: ShellNavItem[] = [
@@ -75,6 +77,7 @@ const capabilityNav: ShellNavItem[] = [
   { id: 'tools', label: '工具', icon: Wrench },
   { id: 'skills', label: '技能与插件', icon: Puzzle },
   { id: 'memory', label: '记忆', icon: Brain },
+  { id: 'diagnostics', label: '运行诊断', icon: Activity },
 ];
 type AgentTab = 'agents' | 'tools' | 'skills' | 'memory';
 const statusNames: Record<string, string> = {
@@ -347,7 +350,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     if (raw === 'tickets') return 'reports';
     // shellV2 不再给工具/技能/记忆一级入口，旧链接落到 Agents 的对应 tab。
     if (shellV2 && ['tools', 'skills', 'memory'].includes(raw || '')) return 'agents';
-    const known: ShellView[] = ['command', 'project', 'projects', 'agents', 'runs', 'reports', 'tools', 'skills', 'memory', 'settings'];
+    const known: ShellView[] = ['command', 'project', 'projects', 'agents', 'runs', 'reports', 'tools', 'skills', 'memory', 'diagnostics', 'settings'];
     if (known.includes(raw as ShellView)) return raw as ShellView;
     return params.get('project') ? 'projects' : 'command';
   });
@@ -504,6 +507,21 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const [handoffText, setHandoffText] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState('general');
+  const [railFollowupDraft, setRailFollowupDraft] = useState('');
+  // 常用设置只留日常会改的项；执行器、连接、数据与自动化收进高级层，状态记在本地。
+  const [settingsAdvanced, setSettingsAdvanced] = useState(() => {
+    try { return window.localStorage.getItem('lagent.settings.advanced') === '1'; } catch { return false; }
+  });
+  const toggleSettingsAdvanced = () => {
+    const next = !settingsAdvanced;
+    setSettingsAdvanced(next);
+    try { window.localStorage.setItem('lagent.settings.advanced', next ? '1' : '0'); } catch { /* 本地偏好不可写时只影响本次。 */ }
+    if (!next && ['executors', 'connections', 'data', 'automation', 'account'].includes(settingsSection)) setSettingsSection('general');
+  };
+  // 从工具箱等入口直接跳到高级页时自动展开高级层，避免页头与导航不一致。
+  useEffect(() => {
+    if (!settingsAdvanced && ['executors', 'connections', 'data', 'automation', 'account'].includes(settingsSection)) setSettingsAdvanced(true);
+  }, [settingsSection, settingsAdvanced]);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateHint, setUpdateHint] = useState('');
   const [accountOpen, setAccountOpen] = useState(false);
@@ -3381,15 +3399,16 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
 
   const settingsSections = [
     { id: 'general', label: '常规', icon: Settings2, description: '外观、默认模型与工作区配置。' },
-    { id: 'executors', label: '执行器与权限', icon: ShieldCheck, description: '允许哪些 Agent 执行，以及权限、预算与可访问目录。' },
+    { id: 'executors', label: '执行器与权限', icon: ShieldCheck, description: '允许哪些 Agent 执行，以及权限、预算与可访问目录。', advanced: true },
     { id: 'mobile', label: '通知与移动', icon: Smartphone, description: '手机指挥、配对设备与系统通知。' },
-    { id: 'connections', label: '连接与远程', icon: Globe, description: '外部 Agent、GitHub 与第二台电脑。' },
-    { id: 'data', label: '数据与备份', icon: Database, description: '导出、恢复与诊断。' },
-    { id: 'automation', label: '协作与自动化', icon: Users, description: 'Library、例行任务、市场、IM 与团队房间。' },
-    ...(runtime.mode === 'cloud' ? [{ id: 'account', label: '账号与安全', icon: ShieldCheck, description: '密码、手机号与登录状态。' }] : []),
+    { id: 'connections', label: '连接与远程', icon: Globe, description: '外部 Agent、GitHub 与第二台电脑。', advanced: true },
+    { id: 'data', label: '数据与备份', icon: Database, description: '导出、恢复与诊断。', advanced: true },
+    { id: 'automation', label: '协作与自动化', icon: Users, description: 'Library、例行任务、市场、IM 与团队房间。', advanced: true },
+    ...(runtime.mode === 'cloud' ? [{ id: 'account', label: '账号与安全', icon: ShieldCheck, description: '密码、手机号与登录状态。', advanced: true }] : []),
     { id: 'about', label: '关于', icon: Info, description: '版本与更新。' },
   ];
-  const activeSettingsSection = settingsSections.find(item => item.id === settingsSection) || settingsSections[0];
+  const visibleSettingsSections = settingsAdvanced ? settingsSections : settingsSections.filter(item => !item.advanced);
+  const activeSettingsSection = visibleSettingsSections.find(item => item.id === settingsSection) || visibleSettingsSections[0];
   const checkAppUpdate = async () => {
     if (updateBusy) return;
     setUpdateBusy(true); setUpdateHint('');
@@ -3406,7 +3425,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     } catch { setUpdateHint('检查更新失败，请检查网络后重试。'); }
     finally { setUpdateBusy(false); }
   };
-  const settingsPage = <section className="sa-page sa-settings-page"><div className="sa-settings-layout"><nav className="sa-settings-nav" aria-label="设置分类">{settingsSections.map(item => <button type="button" key={item.id} className={settingsSection === item.id ? 'active' : ''} aria-current={settingsSection === item.id ? 'page' : undefined} onClick={() => setSettingsSection(item.id)}><item.icon size={15} /><span>{item.label}</span></button>)}</nav><div className="sa-settings-panel"><header className="sa-settings-head"><h1>{activeSettingsSection.label}</h1><p>{activeSettingsSection.description}</p></header>
+  const settingsPage = <section className="sa-page sa-settings-page"><div className="sa-settings-layout"><nav className="sa-settings-nav" aria-label="设置分类">{visibleSettingsSections.map(item => <button type="button" key={item.id} className={settingsSection === item.id ? 'active' : ''} aria-current={settingsSection === item.id ? 'page' : undefined} onClick={() => setSettingsSection(item.id)}><item.icon size={15} /><span>{item.label}</span></button>)}<button type="button" className="sa-settings-advanced-toggle" aria-pressed={settingsAdvanced} onClick={toggleSettingsAdvanced}>{settingsAdvanced ? '收起高级设置' : '显示高级设置'}</button></nav><div className="sa-settings-panel"><header className="sa-settings-head"><h1>{activeSettingsSection.label}</h1><p>{activeSettingsSection.description}</p></header>
   {settingsSection === 'general' && <article className="sa-card"><h2>外观与模型</h2><p>主题与显示密度，以及 Agent 使用的默认模型和凭据。</p><div className="sa-settings-actions"><button className="sa-button" onClick={() => setAppearanceOpen(true)}><SunMoon size={15} />显示设置</button><button className="sa-button" onClick={() => setSettingsOpen(true)}><Settings2 size={15} />模型与 API</button></div></article>}{runtime.mode === 'cloud' && settingsSection === 'account' && <article className="sa-card"><h2><ShieldCheck size={16} />账号与安全</h2><p>修改密码、绑定手机号，或退出当前账号。</p><div className="sa-settings-actions"><button className="sa-button" onClick={() => setAccountOpen(true)}><ShieldCheck size={15} />账号与安全</button></div></article>}{settingsSection === 'executors' && <article className="sa-card sa-policy-card"><h2>执行器与权限</h2><p>与「Agent」页的开关同步，勾选即时生效；这里还可设置权限模式、预算与额外目录。外部执行器还需 <code>LAGENT_ALLOW_EXTERNAL_EXECUTORS=1</code>。</p>
     {work?.externalExecutors === false && <p className="sa-policy-alert"><AlertTriangle size={14} />服务未开启外部执行器总开关，下面勾选的 CLI Agent 不会生效。请设置 <code>LAGENT_ALLOW_EXTERNAL_EXECUTORS=1</code> 后重启服务；用「启动 Lagent.cmd」或 <code>npm run dev</code> 启动会自动开启。</p>}
     {policy ? <><div className="sa-policy-executors">{executorIds.map(id => <label key={id}><input type="checkbox" checked={(policy.allowedExecutors || []).includes(id)} disabled={executorBusy === id} onChange={() => void setExecutorEnabled(id, !(policy.allowedExecutors || []).includes(id))} />{executorNames[id]}</label>)}</div>
@@ -3437,7 +3456,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     <div className="sa-code-note"><input type="file" accept=".lagentbackup,application/octet-stream" onChange={event => setBackupFile(event.target.files?.[0] || null)} /><button className="sa-button" disabled={!backupFile || !backupPassphrase || Boolean(backupBusy)} onClick={() => void restoreBackup()}>{backupBusy === 'restore' ? '恢复中…' : '从备份恢复'}</button></div>
     {backupLog.length > 0 && <p className="sa-inline-note">最近备份记录：{time(backupLog[0].at)} · {backupLog[0].kind} · {backupLog[0].result}{typeof backupLog[0].bytes === 'number' ? ` · ${Math.round(backupLog[0].bytes / 1024)} KB` : ''}</p>}
     <p className="sa-inline-note"><ShieldCheck size={13} />定时备份可用 <code>LAGENT_BACKUP_INTERVAL_HOURS</code>、<code>LAGENT_BACKUP_DIR</code>、<code>LAGENT_BACKUP_PASSPHRASE</code> 配置。</p>
-  </article>}{settingsSection === 'connections' && <article className="sa-card"><h2><Terminal size={16} />作用域 MCP 令牌</h2><p>给外部 Agent 的令牌可限定项目、有效期与预算；越权调用返回 403 并记入审计。</p>
+  </article>}{settingsSection === 'data' && <article className="sa-card"><h2>运行诊断页</h2><p>服务状态、环境能力与评测结果放在独立页面，便于长期观察。</p><div className="sa-settings-actions"><button type="button" className="sa-button" onClick={() => setView('diagnostics')}><Activity size={15} />打开运行诊断</button></div></article>}{settingsSection === 'data' && <DiagnosticsCard />}{settingsSection === 'connections' && <article className="sa-card"><h2><Terminal size={16} />作用域 MCP 令牌</h2><p>给外部 Agent 的令牌可限定项目、有效期与预算；越权调用返回 403 并记入审计。</p>
     <div className="sa-policy-budgets">
       <label>名称<input value={scopedForm.name} onChange={event => setScopedForm(previous => ({ ...previous, name: event.target.value }))} /></label>
       <label>绑定项目<select value={scopedForm.projectId} onChange={event => setScopedForm(previous => ({ ...previous, projectId: event.target.value }))}><option value="">全部项目（可写令牌慎用）</option>{(work?.projects || projects || []).map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
@@ -3603,8 +3622,21 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       : <p className="sa-inspector-empty">还没有工作。在对话里描述一个目标开始。</p>}
     <button type="button" className="sa-rail-jump" onClick={() => setChatPage('run')}>在主区查看运行<ChevronRight size={12} /></button>
   </div>;
+  const railChanges = <div className="sa-rail-list">
+    {roundFiles.length
+      ? roundFiles.slice(0, 60).map(file => <div className="sa-rail-row" key={file.path}>
+          <span className="sa-rail-row-name" title={file.path}>{file.path}</span>
+        </div>)
+      : <p className="sa-inspector-empty">本轮还没有改动文件。执行器写入或修改文件后会出现在这里。</p>}
+    <button type="button" className="sa-rail-jump" onClick={() => setChatPage('changes')}>在主区查看本轮改动<ChevronRight size={12} /></button>
+  </div>;
+  const railFollowup = <div className="sa-rail-list">
+    <p className="sa-inspector-empty">追问会追加到当前会话，不会另开对话。</p>
+    <textarea className="sa-rail-followup-input" rows={5} maxLength={3000} value={railFollowupDraft} placeholder="例如：把刚才的结论整理成三条，并列出需要我确认的风险。" onChange={event => setRailFollowupDraft(event.target.value)} />
+    <button type="button" className="sa-button sa-primary" disabled={!railFollowupDraft.trim() || sending} onClick={() => { const text = railFollowupDraft.trim(); setRailFollowupDraft(''); void send(text); }}>{sending ? '发送中…' : '发送追问'}</button>
+  </div>;
 
-  const page = view === 'reports' || view === 'runs' ? runsPage : view === 'command' ? conversationPage : view === 'project' ? <ProjectsPanel mode="project" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} onBackToProjects={() => setView('projects')} allowedExecutors={projectAllowedExecutors} /> : view === 'projects' ? <ProjectsPanel mode="manage" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} requestImport={importTick} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} allowedExecutors={projectAllowedExecutors} /> : view === 'agents' ? agentsPage : view === 'tools' ? toolsPage : view === 'skills' ? <SkillsPanel projects={projects || work?.projects || []} notify={notify} /> : view === 'memory' ? <section className="sa-page"><header className="sa-page-head"><div><p className="sa-eyebrow">长期上下文</p><h1>记忆</h1><p>你确认过的偏好、术语和决定。</p></div></header><MemoryPanel /></section> : settingsPage;
+  const page = view === 'reports' || view === 'runs' ? runsPage : view === 'command' ? conversationPage : view === 'project' ? <ProjectsPanel mode="project" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} onBackToProjects={() => setView('projects')} allowedExecutors={projectAllowedExecutors} /> : view === 'projects' ? <ProjectsPanel mode="manage" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} requestImport={importTick} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} allowedExecutors={projectAllowedExecutors} /> : view === 'agents' ? agentsPage : view === 'tools' ? toolsPage : view === 'skills' ? <SkillsPanel projects={projects || work?.projects || []} notify={notify} /> : view === 'memory' ? <section className="sa-page"><header className="sa-page-head"><div><p className="sa-eyebrow">长期上下文</p><h1>记忆</h1><p>你确认过的偏好、术语和决定。</p></div></header><MemoryPanel /></section> : view === 'diagnostics' ? <DiagnosticsPage /> : settingsPage;
 
   const renderNavItem = (item: ShellNavItem) => {
     const active = item.id === 'projects' ? ['project', 'projects'].includes(view)
@@ -3769,8 +3801,8 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           open={inspectorOpen}
           onOpen={() => setInspectorOpen(true)}
           onClose={() => setInspectorOpen(false)}
-          counts={{ inbox: attentionRows.length, files: artifactFiles.length, tasks: railTaskCount }}
-          slots={{ inbox: railInbox, files: railArtifacts, tasks: railTasks }}
+          counts={{ inbox: attentionRows.length, files: artifactFiles.length, tasks: railTaskCount, changes: roundFiles.length }}
+          slots={{ inbox: railInbox, files: railArtifacts, tasks: railTasks, changes: railChanges, followup: railFollowup }}
           projectId={artifactProjectId}
           artifacts={artifactFiles}
           footer={<><span>{runtime.mode === 'cloud' ? '云端运行时' : '本地运行时'}</span><span>{tickets.length} 个工单</span></>}

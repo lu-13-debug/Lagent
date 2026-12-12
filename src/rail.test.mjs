@@ -42,7 +42,9 @@ test('损坏的存储与未知 tab 不会打穿右坞', () => {
   assert.deepEqual(readRailState(storage, 'x'), { tab: 'inbox', width: 300, previewPath: null });
   storage.setItem(railStorageKey('y'), JSON.stringify({ tab: 'terminal', width: 9999, previewPath: 42 }));
   assert.deepEqual(readRailState(storage, 'y'), { tab: 'inbox', width: 720, previewPath: null });
-  // 旧版本存过「改动」tab；撤掉后按默认打开，而不是白屏。
-  storage.setItem(railStorageKey('z'), JSON.stringify({ tab: 'changes', width: 300, previewPath: null }));
+  // 已撤掉的旧 tab 按默认打开，而不是白屏；changes / followup 现在是合法 tab。
+  storage.setItem(railStorageKey('z'), JSON.stringify({ tab: 'retired-tab', width: 300, previewPath: null }));
   assert.deepEqual(readRailState(storage, 'z'), { tab: 'inbox', width: 300, previewPath: null });
+  storage.setItem(railStorageKey('w'), JSON.stringify({ tab: 'changes', width: 300, previewPath: null }));
+  assert.deepEqual(readRailState(storage, 'w'), { tab: 'changes', width: 300, previewPath: null });
 });

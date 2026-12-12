@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { parseStatus, safeRelativePath } from './checkpoints.js';
 import { addedFileDiff, lineCount, parseUnifiedDiff } from './diff.js';
+import { runFile } from '../adapter/process.js';
 
 // 工作区：把一次任务放进独立的 git worktree 里跑，改坏也只坏在这个工作区，
 // 主工作区不动。任务结束后停在 review 状态，由人决定提交、合并还是丢弃。
@@ -54,6 +55,42 @@ function isIgnored(projectPath, relative) {
     git(projectPath, ['check-ignore', '-q', '--', relative], { stdio: ['ignore', 'ignore', 'ignore'] });
     return true;
   } catch { return false; }
+}
+
+// porcelain 的 XY 两位：X 是暂存区，Y 是工作区。评审台要分别显示「已暂存 / 未暂存」，
+// 所以不能复用只保留一个 state 的 parseStatus。
+function parseReviewStatus(stdout) {
+  const entries = [];
+  for (const line of String(stdout || '').split(/\r?\n/)) {
+    if (!line.trim() || line.length < 4) continue;
+    const code = line.slice(0, 2);
+    let raw = line.slice(3).trim();
+    if (!raw) continue;
+    if (raw.startsWith('"') && raw.endsWith('"')) raw = raw.slice(1, -1);
+    if (code === '??') {
+      const file = safeRelativePath(raw);
+      if (file) entries.push({ path: file, oldPath: '', status: 'untracked', staged: false, unstaged: true });
+      continue;
+    }
+    let oldPath = '';
+    let pathValue = raw;
+    const arrow = raw.indexOf(' -> ');
+    if (arrow > 0) {
+      oldPath = safeRelativePath(raw.slice(0, arrow));
+      pathValue = raw.slice(arrow + 4);
+    }
+    const file = safeRelativePath(pathValue);
+    if (!file) continue;
+    const letter = (code.trim()[0] || 'M').toUpperCase();
+    entries.push({
+      path: file,
+      oldPath,
+      status: letter === 'A' ? 'added' : letter === 'D' ? 'deleted' : letter === 'R' ? 'renamed' : 'modified',
+      staged: code[0] !== ' ',
+      unstaged: code[1] !== ' '
+    });
+  }
+  return entries;
 }
 
 export function createWorktreeService(store, {
@@ -455,8 +492,132 @@ export function createWorktreeService(store, {
     return removed;
   }
 
+  function selectedPaths(value) {
+    const list = (Array.isArray(value) ? value : []).map(safeRelativePath).filter(Boolean);
+    if (!list.length) throw worktreeError('请选择要操作的文件', 400);
+    if (list.length > MAX_DIFF_FILES) throw worktreeError('一次最多操作 200 个文件', 400);
+    return [...new Set(list)];
+  }
+
+  // 评审台的文件清单：带暂存状态，供 Stage / Unstage / Revert 使用。
+  function reviewFiles(id) {
+    const row = get(id);
+    if (!existsSync(row.path)) throw worktreeError('工作区目录已不存在', 409);
+    let raw = '';
+    try { raw = String(git(row.path, ['status', '--porcelain'])); }
+    catch (error) { throw worktreeError(`读取工作区状态失败：${gitErrorText(error)}`, 409); }
+    return {
+      workspaceId: row.id,
+      branch: row.branch,
+      head: headOf(row.path),
+      files: parseReviewStatus(raw)
+    };
+  }
+
+  // 只动暂存区，不碰文件内容。stage → git add；unstage → 恢复索引到 HEAD。
+  function stage(id, { paths = [], action = 'stage' } = {}) {
+    const row = get(id);
+    if (!existsSync(row.path)) throw worktreeError('工作区目录已不存在', 409);
+    const list = selectedPaths(paths);
+    if (!['stage', 'unstage'].includes(action)) throw worktreeError('未知的暂存操作', 400);
+    try {
+      if (action === 'stage') git(row.path, ['add', '--', ...list]);
+      else git(row.path, ['restore', '--staged', '--', ...list]);
+    } catch (error) {
+      if (action === 'unstage') {
+        try { git(row.path, ['reset', '-q', 'HEAD', '--', ...list]); }
+        catch { throw worktreeError(`取消暂存失败：${gitErrorText(error)}`, 409); }
+      } else {
+        throw worktreeError(`暂存失败：${gitErrorText(error)}`, 409);
+      }
+    }
+    return reviewFiles(id);
+  }
+
+  // 丢弃改动是破坏性操作：必须显式 confirm；只处理传入的路径，不碰其它文件。
+  function revert(id, { paths = [], confirm = false } = {}) {
+    if (confirm !== true) throw worktreeError('撤销改动需要显式确认', 400);
+    const row = get(id);
+    if (!existsSync(row.path)) throw worktreeError('工作区目录已不存在', 409);
+    const list = selectedPaths(paths);
+    const results = [];
+    for (const relative of list) {
+      let inHead = true;
+      try { git(row.path, ['cat-file', '-e', `HEAD:${relative}`], { stdio: ['ignore', 'ignore', 'ignore'] }); }
+      catch { inHead = false; }
+      try {
+        if (inHead) {
+          try { git(row.path, ['reset', '-q', 'HEAD', '--', relative]); } catch { /* 没有 HEAD 时 checkout 也会失败，交给下面统一报错。 */ }
+          git(row.path, ['checkout', 'HEAD', '--', relative]);
+          results.push({ path: relative, action: 'restored' });
+        } else {
+          // 新增文件不在 HEAD 里：先取消暂存，再删掉文件。
+          try { git(row.path, ['reset', '-q', 'HEAD', '--', relative]); } catch { /* 未暂存时本来就不在索引里。 */ }
+          const full = path.join(row.path, relative);
+          if (existsSync(full)) {
+            if (lstatSync(full).isDirectory()) rmSync(full, { recursive: true, force: true });
+            else unlinkSync(full);
+          }
+          results.push({ path: relative, action: 'removed' });
+        }
+      } catch (error) {
+        throw worktreeError(`撤销 ${relative} 失败：${gitErrorText(error)}`, 409);
+      }
+    }
+    return { ...reviewFiles(id), results };
+  }
+
+  // 推送只推工作区分支；不创建 PR，也不改主工作区。
+  function push(id, { confirm = false } = {}) {
+    if (confirm !== true) throw worktreeError('推送需要显式确认', 400);
+    const row = get(id);
+    if (!existsSync(row.path)) throw worktreeError('工作区目录已不存在', 409);
+    try { git(row.path, ['push', '-u', 'origin', row.branch]); }
+    catch (error) { throw worktreeError(`推送失败：${gitErrorText(error)}`, 409); }
+    return { workspaceId: row.id, branch: row.branch, pushed: true };
+  }
+
+  // 一键 PR 的预览不做任何外部写入；真正创建需要 confirm 且先推送分支。
+  function pullRequestPreview(id, { base = '', title = '', body = '' } = {}) {
+    const row = get(id);
+    const baseBranch = text(base, 100) || 'main';
+    const nextTitle = text(title, 200) || `lagent: ${row.branch}`;
+    const nextBody = text(body, 6000) || `由 Lagent 工作区 ${row.branch} 生成。\n\n提交：${row.commit || '未提交'}`;
+    return {
+      workspaceId: row.id,
+      branch: row.branch,
+      base: baseBranch,
+      head: existsSync(row.path) ? headOf(row.path) : '',
+      title: nextTitle,
+      body: nextBody,
+      ready: Boolean(row.commit),
+      command: `gh pr create --head ${row.branch} --base ${baseBranch} --title "${nextTitle}"`
+    };
+  }
+
+  function createPullRequest(id, { confirm = false, base = '', title = '', body = '' } = {}) {
+    if (confirm !== true) throw worktreeError('创建 PR 需要显式确认', 400);
+    const preview = pullRequestPreview(id, { base, title, body });
+    if (!preview.ready) throw worktreeError('请先提交工作区改动，再创建 PR', 409);
+    const row = get(id);
+    push(id, { confirm: true });
+    let output = '';
+    try {
+      output = String(runFile('gh', ['pr', 'create', '--head', preview.branch, '--base', preview.base, '--title', preview.title, '--body', preview.body], {
+        cwd: row.path, timeout: 60000
+      })).trim();
+    } catch (error) {
+      const detail = String(error?.stderr || error?.stdout || error?.message || '').trim();
+      if (error?.code === 'ENOENT') throw worktreeError('未安装 GitHub CLI（gh），无法一键创建 PR；分支已推送', 409);
+      throw worktreeError(`创建 PR 失败：${detail.slice(0, 300)}`, 409);
+    }
+    const url = output.split(/\r?\n/).map(line => line.trim()).find(line => /^https?:\/\//.test(line)) || '';
+    return { ...preview, url, created: true };
+  }
+
   return {
     enabled, prepare, list, get, byTicket, status, changedSince, diff, markWorking, finish,
-    commit, merge, release, prune, root: () => root
+    commit, merge, release, prune, reviewFiles, stage, revert, push, pullRequestPreview, createPullRequest,
+    root: () => root
   };
 }

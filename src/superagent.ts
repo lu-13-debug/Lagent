@@ -200,6 +200,33 @@ export interface WorkCheckpointRestore {
   files: { path: string; action: string; reason?: string }[];
   counts: Record<string, number>;
 }
+/** 评审台的文件状态：X=暂存区，Y=工作区；untracked 两个都为 false。 */
+export interface WorkReviewFile {
+  path: string;
+  oldPath: string;
+  status: 'added' | 'modified' | 'deleted' | 'renamed' | 'untracked' | string;
+  staged: boolean;
+  unstaged: boolean;
+}
+export interface WorkReviewFiles {
+  workspaceId: string;
+  branch: string;
+  head: string;
+  files: WorkReviewFile[];
+  results?: { path: string; action: 'restored' | 'removed' | string }[];
+}
+export interface WorkPullRequestPreview {
+  workspaceId: string;
+  branch: string;
+  base: string;
+  head: string;
+  title: string;
+  body: string;
+  ready: boolean;
+  command: string;
+  url?: string;
+  created?: boolean;
+}
 export interface WorkAgent { id: string; name: string; kind: 'model' | 'claude-code' | 'codex' | 'browser' | 'terminal' | 'window' | string; status: string; capabilities: string[] }
 /** Agent 档案：能力、权限、成本、可靠性与最近使用，用于路由解释。 */
 export interface WorkRosterEntry {
@@ -332,7 +359,8 @@ export interface WorkProjectMemory { digest: string; entries: WorkProjectMemoryE
 
 // 记忆分层 P0：候选笔记必须人工确认后才进入注入快照。
 export interface WorkMemoryNote {
-  id: string; projectId: string; scope: string; kind: 'rule' | 'trap' | 'decision' | 'constraint' | 'fact' | 'preference' | string;
+  id: string; projectId: string; scope: 'project' | 'user' | 'agent' | 'session' | string; scopeKey?: string;
+  kind: 'rule' | 'trap' | 'decision' | 'constraint' | 'fact' | 'preference' | string;
   title: string; body: string;
   provenanceRunId: string; provenanceThreadId: string | null;
   provenanceEventFrom: number; provenanceEventTo: number;
@@ -344,6 +372,15 @@ export interface WorkMemoryNote {
   supersedesId: string | null; contentHash: string; owner: string;
   createdAt: string; updatedAt: string;
 }
+export interface WorkMemoryPage {
+  id: string; projectId: string; title: string; body: string; links: string[]; noteIds: string[];
+  writer: string; version: number; contentHash: string; createdAt: string; updatedAt: string;
+}
+export interface WorkMemoryPageGraph {
+  pages: { id: string; title: string; links: string[]; writer: string; version: number; updatedAt: string }[];
+  backlinks: Record<string, { id: string; title: string }[]>;
+  dangling: string[];
+}
 export interface WorkMemoryStats {
   total: number; candidate: number; confirmed: number; needsReview: number; retired: number;
   rejected: number; superseded: number; expired: number;
@@ -353,9 +390,20 @@ export interface WorkMemorySnapshot {
   id: string; projectId: string; compiledAt: string; noteIds: string[]; pageIds: string[];
   bytes: number; hash: string; previousSnapshotId: string | null; pinned: boolean; content?: string;
 }
+export interface WorkMemoryDreamChange {
+  noteId: string; title: string; kind: 'transcript-mismatch' | 'source-missing' | 'needs-review';
+  confidenceFrom: number; confidenceTo: number;
+  staleChecksFrom?: number; staleChecksTo?: number;
+  statusFrom?: string; statusTo?: string;
+}
 export interface WorkMemoryDream {
   dreamRunId: string; checked: number; verified: number; stale: number; needsReview: number;
-  report: { verified: number; stale: number; needsReview: number };
+  transcriptMatched?: number; transcriptMismatched?: number;
+  report: { verified: number; stale: number; needsReview: number; transcriptMatched?: number; transcriptMismatched?: number; changes?: WorkMemoryDreamChange[] };
+}
+export interface WorkMemoryDreamRun {
+  id: string; projectId: string; trigger: string; inputNoteIds: string[]; tokenCost: number;
+  status: string; report: WorkMemoryDream['report'] | null; startedAt: string; endedAt: string | null;
 }
 export interface WorkProjectChat {
   id: string; projectId: string; executorId: 'claude-code' | 'codex' | 'window' | string; title: string;
@@ -398,6 +446,19 @@ export interface WorkNode {
   workspaces: string[];
 }
 export interface WorkPairingCode { code: string; expiresAt: string; maxUses: number }
+/** 统一运行环境：本机与远程节点共用一份能力状态。 */
+export interface WorkEnvironment {
+  id: string; kind: 'local' | 'remote' | string; name: string; nodeId?: string;
+  online: boolean; lastSeen?: number;
+  capabilities: {
+    executors: { id: string; name: string; available?: boolean }[];
+    executorsAvailable: number;
+    filesystem?: boolean; worktree?: boolean;
+    detected?: unknown;
+    workspaces?: string[];
+  };
+  projects: number;
+}
 /** Agent 市场：一套可安装的「执行器 + 权限 + 指令 + 技能」配置。 */
 export interface WorkAgentBundle {
   id: string; name: string; description: string; executorId: string;
@@ -415,11 +476,18 @@ export interface WorkToolEntry {
   id: string; name: string; source: 'builtin' | 'executor' | 'mcp' | 'skill' | string;
   risk: 'low' | 'medium' | 'high'; description: string; enabled: boolean;
   trust?: 'local' | 'third-party' | string; approvalRequired?: boolean;
+  schemaChanged?: boolean;
   available?: boolean; detail?: Record<string, unknown>;
+  lifecycle?: 'active' | 'attention' | 'disabled' | string;
+  availableTo?: { id: string; name: string }[];
+  usedBy?: { id: string; name: string; count: number }[];
 }
+/** 单个工具的最小自检结果：只看注册、文件与 schema 是否就绪，不执行工具本身。 */
+export interface WorkToolSmoke { id: string; name: string; source: string; passed: boolean; checks: { name: string; passed: boolean; detail?: string }[]; at: string }
 export interface WorkToolSummary {
   total: number; enabled: number;
   bySource: Record<string, number>; byRisk: Record<string, number>;
+  byLifecycle?: Record<string, number>;
   byTrust?: Record<string, number>;
 }
 /** 工作流：可重复执行的多步计划模板。 */
@@ -444,8 +512,18 @@ export interface WorkEval { id: string; name: string; at: string; ticketIds: str
 /** 黄金集 / 真实模型评测报告：运行页只读展示落盘结果。 */
 export interface WorkEvalReportMeta {
   id: string; name: string; mode: string; executorId: string; model: string; at: string;
-  summary: { total: number; passed: number; failed: number; passRate: number; totalTokens: number; totalCostUsd: number };
+  projectId?: string; version?: string; commit?: string;
+  summary: {
+    total: number; passed: number; failed: number; passRate: number; totalTokens: number; totalCostUsd: number;
+    steps?: number; stepFailures?: number; stepFailureRate?: number; avgSteps?: number; avgDurationMs?: number; errored?: number;
+  };
   failed: string[];
+}
+export interface WorkEvalEnvironment {
+  key: string; platform?: string; arch?: string; node?: string; commit?: string;
+  isolated: boolean; runs: number; total: number; passed: number; passRate: number;
+  totalTokens: number; totalCostUsd: number; lastAt: string;
+  steps?: number; stepFailures?: number; stepFailureRate?: number; avgSteps?: number; avgDurationMs?: number; errored?: number;
 }
 export interface WorkEvalReport extends Omit<WorkEvalReportMeta, 'summary' | 'failed'> {
   schema: string;
@@ -755,7 +833,10 @@ export interface ProviderPool {
   strategy: 'priority' | 'round-robin' | 'least-failed' | 'cheapest'; maxAttempts: number; cooldownMs: number;
   version: number; members: ProviderPoolMember[]; createdAt: string; updatedAt: string;
 }
-export interface WorkMcpServer { id: string; name: string; command: string; args: string[]; enabled: boolean; toolsMode: 'all' | 'list' | 'none'; tools: string[]; networkAllowlist: string[]; envKeys: string[]; cwd: string; source?: 'manual' | 'plugin'; pluginId?: string; pluginName?: string; configHash?: string }
+export interface WorkMcpServer { id: string; name: string; transport?: 'stdio' | 'http'; command: string; args: string[]; url?: string; headerKeys?: string[]; enabled: boolean; toolsMode: 'all' | 'list' | 'none'; tools: string[]; approval?: 'never' | 'always'; networkAllowlist: string[]; envKeys: string[]; cwd: string; source?: 'manual' | 'plugin'; pluginId?: string; pluginName?: string; configHash?: string }
+export interface WorkMcpResource { serverId: string; serverName: string; uri: string; name: string; description: string; mimeType: string }
+export interface WorkMcpResourceContent { uri: string; mimeType: string; text?: string; blobOmitted?: boolean; bytes?: number }
+export interface WorkMcpResourceRead { server: string; uri: string; contents: WorkMcpResourceContent[] }
 export interface WorkImChannel { id: string; name: string; kind: 'slack' | 'teams' | 'feishu' | 'wecom' | 'dingtalk' | 'generic'; enabled: boolean; events: string[]; webhookHost: string; createdAt: string }
 export interface WorkImConfig { kinds: WorkImChannel['kind'][]; baseUrl: string; channels: WorkImChannel[] }
 export interface WorkLiveSession { id: string; handle: number; process: string; title: string; ticketId: string; status: 'live' | 'paused' | 'takeover' | 'error'; pausedReason: string; lastError: string; intervalMs: number; frames: number; seq: number; startedAt: string; lastFrameAt: string | null; width: number; height: number }

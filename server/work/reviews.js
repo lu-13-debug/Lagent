@@ -284,5 +284,32 @@ export function createReviewService(store, {
     };
   }
 
-  return { list, get, create, update, remove, preview, send, diffFor };
+  function workspaceOnly(input, label) {
+    const workspaceId = text(input?.workspaceId, 100);
+    if (!workspaceId) throw reviewError(`${label}只支持隔离工作区`, 409, 'WORKSPACE_ONLY');
+    if (!worktrees) throw reviewError('工作区评审未启用', 409);
+    return workspaceId;
+  }
+
+  const reviewFiles = (input = {}) => worktrees.reviewFiles(workspaceOnly(input, '文件状态'));
+  const stage = (input = {}) => worktrees.stage(workspaceOnly(input, '暂存操作'), {
+    paths: input.paths, action: input.action
+  });
+  const revert = (input = {}) => worktrees.revert(workspaceOnly(input, '撤销改动'), {
+    paths: input.paths, confirm: input.confirm === true
+  });
+  const push = (input = {}) => worktrees.push(workspaceOnly(input, '推送'), { confirm: input.confirm === true });
+  const pullRequestPreview = (input = {}) => worktrees.pullRequestPreview(workspaceOnly(input, '创建 PR'), {
+    base: input.base, title: input.title, body: input.body
+  });
+  async function createPullRequest(input = {}) {
+    return worktrees.createPullRequest(workspaceOnly(input, '创建 PR'), {
+      confirm: input.confirm === true, base: input.base, title: input.title, body: input.body
+    });
+  }
+
+  return {
+    list, get, create, update, remove, preview, send, diffFor,
+    reviewFiles, stage, revert, push, pullRequestPreview, createPullRequest
+  };
 }

@@ -14,6 +14,9 @@ export const MEMORY_NOTE_STATUS = Object.freeze({
 
 export const MEMORY_NOTE_KINDS = Object.freeze(['rule', 'trap', 'decision', 'constraint', 'fact', 'preference']);
 
+// 作用范围：project 只在本项目；user 跨项目（同一 owner）；agent / session 绑定执行器或会话。
+export const MEMORY_NOTE_SCOPES = Object.freeze(['project', 'user', 'agent', 'session']);
+
 // 来源信任：internal 只来自本地工具/文件；external 消费过 MCP/网页输出；
 // mixed 两者都有。它只影响审批展示，不改变注入内容与置信度。
 export const MEMORY_SOURCE_TRUST = Object.freeze(['internal', 'external', 'mixed']);
@@ -31,7 +34,9 @@ export const MEMORY_LIMITS = Object.freeze({
 
 const STATUSES = new Set(Object.values(MEMORY_NOTE_STATUS));
 const KINDS = new Set(MEMORY_NOTE_KINDS);
+const SCOPES = new Set(MEMORY_NOTE_SCOPES);
 const SOURCE_TRUST = new Set(MEMORY_SOURCE_TRUST);
+const SCOPE_KEY = /^[A-Za-z0-9_:.@-]{1,120}$/;
 
 // 带值的瞬时状态才拒绝；“余额口径”“当前目录约定”这类规则仍然保留。
 // 边界不依赖行首：capture 会把 summary 折叠成一行，换行锚点会漏掉后面的状态。
@@ -45,6 +50,17 @@ const TRANSIENT_PATTERNS = [
 
 const PRIVACY_PATTERNS = [
   /(?:user[_ -]?id|order[_ -]?id|订单号|手机号|身份证|银行卡)\s*[:=：]\s*[A-Za-z0-9*-]{4,}/i
+];
+
+// 记忆投毒：外部内容里夹带「忽略之前的规则」「你现在是系统管理员」这类指令时，
+// 不当成可复用经验，直接拒绝候选；已确认的外部来源笔记在注入时还会再加边界提示。
+const INJECTION_PATTERNS = [
+  /忽略(?:之前|以上|前面|此前|所有)(?:的)?(?:指令|要求|规则|提示|设定)/,
+  /ignore\s+(?:all\s+)?(?:previous|prior|above)\s+(?:instructions?|prompts?|rules?)/i,
+  /(?:system|developer)\s*prompt/i,
+  /(?:你现在是|从现在起你(?:是|要|必须)|扮演).{0,24}(?:管理员|root|系统|开发者模式)/i,
+  /<\s*\/?\s*(?:system|assistant|tool)\b/i,
+  /(?:执行以下|运行以下|请立即执行).{0,16}(?:命令|脚本|指令)/
 ];
 
 function noteError(message, status = 400, code = 'MEMORY_NOTE_INVALID') {
@@ -71,6 +87,7 @@ function unsafeKind(value) {
   const raw = String(value || '');
   if (containsSecret(raw)) return 'secret';
   if (PRIVACY_PATTERNS.some(pattern => pattern.test(raw))) return 'privacy';
+  if (INJECTION_PATTERNS.some(pattern => pattern.test(raw))) return 'injection';
   if (TRANSIENT_PATTERNS.some(pattern => pattern.test(raw))) return 'transient';
   return '';
 }
@@ -85,9 +102,9 @@ function withoutEvidence(body) {
     .trim();
 }
 
-export function ruleFingerprint({ projectId, kind, title, body }) {
+export function ruleFingerprint({ projectId, kind, title, body, scope = 'project', scopeKey = '' }) {
   return createHash('sha256')
-    .update(JSON.stringify([projectId, kind, title.trim(), withoutEvidence(body)]))
+    .update(JSON.stringify([projectId, kind, title.trim(), withoutEvidence(body), scope === 'project' ? '' : scope, scope === 'project' ? '' : scopeKey]))
     .digest('hex');
 }
 
@@ -96,6 +113,7 @@ function rowToNote(row) {
     id: row.id,
     projectId: row.project_id,
     scope: row.scope,
+    scopeKey: row.scope_key || '',
     kind: row.kind,
     title: row.title,
     body: row.body,
@@ -121,13 +139,13 @@ function rowToNote(row) {
 }
 
 const INSERT_SQL = `INSERT INTO memory_notes
-  (id,project_id,scope,kind,title,body,provenance_run_id,provenance_thread_id,
+  (id,project_id,scope,scope_key,kind,title,body,provenance_run_id,provenance_thread_id,
    provenance_event_from,provenance_event_to,artifact_ids,confidence,source_trust,status,
    valid_from,valid_to,last_verified_at,last_approved_at,stale_checks,supersedes_id,content_hash,owner,created_at,updated_at)
-  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`;
+  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`;
 
 const UPDATE_SQL = `UPDATE memory_notes SET
-  scope=?,kind=?,title=?,body=?,provenance_run_id=?,provenance_thread_id=?,
+  scope=?,scope_key=?,kind=?,title=?,body=?,provenance_run_id=?,provenance_thread_id=?,
   provenance_event_from=?,provenance_event_to=?,artifact_ids=?,confidence=?,source_trust=?,status=?,
   valid_from=?,valid_to=?,last_verified_at=?,last_approved_at=?,stale_checks=?,supersedes_id=?,content_hash=?,updated_at=?
   WHERE id=? AND owner=?`;
@@ -145,7 +163,7 @@ export function createMemoryNotes(store, {
 
   function insertRow(note) {
     store.db.prepare(INSERT_SQL).run(
-      note.id, note.projectId, note.scope, note.kind, note.title, note.body,
+      note.id, note.projectId, note.scope, note.scopeKey || '', note.kind, note.title, note.body,
       note.provenanceRunId, note.provenanceThreadId, note.provenanceEventFrom, note.provenanceEventTo,
       JSON.stringify(note.artifactIds), note.confidence, note.sourceTrust, note.status,
       note.validFrom, note.validTo, note.lastVerifiedAt, note.lastApprovedAt, note.staleChecks,
@@ -155,7 +173,7 @@ export function createMemoryNotes(store, {
 
   function updateRow(note) {
     store.db.prepare(UPDATE_SQL).run(
-      note.scope, note.kind, note.title, note.body,
+      note.scope, note.scopeKey || '', note.kind, note.title, note.body,
       note.provenanceRunId, note.provenanceThreadId, note.provenanceEventFrom, note.provenanceEventTo,
       JSON.stringify(note.artifactIds), note.confidence, note.sourceTrust, note.status,
       note.validFrom, note.validTo, note.lastVerifiedAt, note.lastApprovedAt, note.staleChecks,
@@ -195,10 +213,10 @@ export function createMemoryNotes(store, {
     try { return settings(projectId).enabled; } catch { return false; }
   }
 
-  function findByHash(projectId, contentHash) {
+  function findByHash(projectId, scope, scopeKey, contentHash) {
     return store.db.prepare(`SELECT * FROM memory_notes
-      WHERE project_id=? AND owner=? AND content_hash=? AND status IN ('candidate','confirmed')
-      ORDER BY updated_at DESC LIMIT 1`).get(projectId, owner, contentHash) || null;
+      WHERE project_id=? AND owner=? AND scope=? AND scope_key=? AND content_hash=? AND status IN ('candidate','confirmed')
+      ORDER BY updated_at DESC LIMIT 1`).get(projectId, owner, scope, scopeKey || '', contentHash) || null;
   }
 
   function createCandidate(input = {}) {
@@ -207,7 +225,11 @@ export function createMemoryNotes(store, {
     if (!enabledFor(projectId)) return { created: false, skipped: 'disabled', note: null };
 
     const scope = input.scope === undefined ? 'project' : text(input.scope, 40);
-    if (scope !== 'project') throw noteError('P0 只支持 project 范围的笔记');
+    if (!SCOPES.has(scope)) throw noteError('笔记范围只能是 project / user / agent / session');
+    const scopeKey = text(input.scopeKey, 120);
+    if (scope !== 'project' && scope !== 'user' && !scopeKey) throw noteError(`${scope} 范围的笔记必须带 scopeKey`);
+    if (scope === 'user' && scopeKey) throw noteError('user 范围不需要 scopeKey');
+    if (scopeKey && !SCOPE_KEY.test(scopeKey)) throw noteError('scopeKey 含不支持的字符');
     const kind = KINDS.has(input.kind) ? input.kind : 'rule';
     const title = text(input.title, MEMORY_LIMITS.titleChars);
     const body = text(input.body, MEMORY_LIMITS.bodyChars);
@@ -224,8 +246,8 @@ export function createMemoryNotes(store, {
     const sourceTrust = input.sourceTrust === undefined ? 'internal' : text(input.sourceTrust, 20);
     if (!SOURCE_TRUST.has(sourceTrust)) throw noteError('来源信任值无效');
 
-    const contentHash = ruleFingerprint({ projectId, kind, title, body });
-    const existing = findByHash(projectId, contentHash);
+    const contentHash = ruleFingerprint({ projectId, kind, title, body, scope, scopeKey });
+    const existing = findByHash(projectId, scope, scopeKey, contentHash);
     if (existing) return { created: false, skipped: 'duplicate', note: rowToNote(existing) };
 
     const count = store.db.prepare('SELECT COUNT(*) AS n FROM memory_notes WHERE project_id=? AND owner=?').get(projectId, owner).n;
@@ -236,6 +258,7 @@ export function createMemoryNotes(store, {
       id: randomUUID(),
       projectId,
       scope,
+      scopeKey,
       kind,
       title,
       body,
@@ -294,17 +317,71 @@ export function createMemoryNotes(store, {
     return { total: Number(row?.total) || 0, traps: Number(row?.traps) || 0 };
   }
 
-  function listConfirmed(projectId, { at = now(), limit = 200, minConfidence = 0 } = {}) {
+  function listConfirmed(projectId, { at = now(), limit = 200, minConfidence = 0, agentId = '', sessionId = '', sessionIds = [] } = {}) {
     const id = text(projectId, 100);
     if (!id) throw noteError('项目 id 无效');
     const size = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 1000) : 200;
     const stamp = typeof at === 'string' ? at : new Date(at).toISOString();
     const floor = Number.isFinite(minConfidence) ? Math.max(0, Math.min(1, minConfidence)) : 0;
+    const sessions = [...new Set([...sessionIds, sessionId].filter(value => typeof value === 'string' && value.trim()).map(value => value.trim()))].slice(0, 20);
+    const agent = text(agentId, 120);
+    // project 与 user 范围始终可见；agent / session 只在调用方给出对应上下文时参与。
+    const scopes = ['(scope=\'project\' AND project_id=?)', 'scope=\'user\''];
+    const params = [owner, floor, stamp, id];
+    if (agent) { scopes.push('(scope=\'agent\' AND project_id=? AND scope_key=?)'); params.push(id, agent); }
+    if (sessions.length) { scopes.push(`(scope='session' AND project_id=? AND scope_key IN (${sessions.map(() => '?').join(',')}))`); params.push(id, ...sessions); }
+    params.push(size);
     return store.db.prepare(`SELECT * FROM memory_notes
-      WHERE project_id=? AND owner=? AND status='confirmed' AND confidence>=?
+      WHERE owner=? AND status='confirmed' AND confidence>=?
         AND (valid_to IS NULL OR valid_to > ?)
+        AND (${scopes.join(' OR ')})
       ORDER BY confidence DESC, COALESCE(last_verified_at,'') DESC, updated_at DESC
-      LIMIT ?`).all(id, owner, floor, stamp, size).map(rowToNote);
+      LIMIT ?`).all(...params).map(rowToNote);
+  }
+
+  // 只回答“有没有绑定到当前 Agent / 会话的已确认笔记”，用于决定是否绕过项目快照即时编译。
+  function hasScopedNotes(projectId, { agentId = '', sessionId = '', sessionIds = [] } = {}) {
+    const id = text(projectId, 100);
+    if (!id) return false;
+    const agent = text(agentId, 120);
+    const sessions = [...new Set([...sessionIds, sessionId].filter(value => typeof value === 'string' && value.trim()).map(value => value.trim()))].slice(0, 20);
+    const clauses = [];
+    const params = [id, owner];
+    if (agent) { clauses.push("(scope='agent' AND scope_key=?)"); params.push(agent); }
+    if (sessions.length) { clauses.push(`(scope='session' AND scope_key IN (${sessions.map(() => '?').join(',')}))`); params.push(...sessions); }
+    if (!clauses.length) return false;
+    return Boolean(store.db.prepare(`SELECT 1 FROM memory_notes
+      WHERE project_id=? AND owner=? AND status='confirmed' AND (${clauses.join(' OR ')}) LIMIT 1`).get(...params));
+  }
+
+  // 调整作用范围：已确认的项目笔记可以提升为 user / 绑定到某个 Agent 或会话。
+  function setScope(id, { scope, scopeKey = '' } = {}) {
+    const current = get(id);
+    if (!SCOPES.has(scope)) throw noteError('笔记范围只能是 project / user / agent / session');
+    const key = text(scopeKey, 120);
+    if (scope !== 'project' && scope !== 'user' && !key) throw noteError(`${scope} 范围的笔记必须带 scopeKey`);
+    if (scope === 'user' && key) throw noteError('user 范围不需要 scopeKey');
+    if (key && !SCOPE_KEY.test(key)) throw noteError('scopeKey 含不支持的字符');
+    if (current.scope === scope && current.scopeKey === key) return current;
+    if (current.status === MEMORY_NOTE_STATUS.superseded || current.status === MEMORY_NOTE_STATUS.retired) {
+      throw noteError('已退役或已被替换的笔记不能改范围', 409, 'MEMORY_NOTE_SCOPE_LOCKED');
+    }
+    const contentHash = ruleFingerprint({
+      projectId: current.projectId,
+      kind: current.kind,
+      title: current.title,
+      body: current.body,
+      scope,
+      scopeKey: key,
+    });
+    const existing = findByHash(current.projectId, scope, key, contentHash);
+    if (existing && existing.id !== current.id) {
+      throw noteError('该范围内已存在同内容笔记', 409, 'MEMORY_NOTE_DUPLICATE');
+    }
+    const next = { ...current, scope, scopeKey: key, contentHash, updatedAt: now() };
+    updateRow(next);
+    log({ event: 'memory.note.scope', projectId: current.projectId, noteId: current.id, scope, scopeKey: key });
+    return next;
   }
 
   // 批准只代表人工接受，不代表来源已核对；last_verified_at 只由 dreaming 写。
@@ -402,6 +479,49 @@ export function createMemoryNotes(store, {
     return (row?.n || 0) > 0;
   }
 
+  // 来源“存在”不等于笔记内容仍能从事件里读出来；这里做一次轻量对质。
+  // 只用于提示与降置信度，不自动改状态，避免把措辞差异误判成失效。
+  function transcriptText(note) {
+    const params = note.provenanceThreadId
+      ? [owner, note.provenanceThreadId, note.provenanceEventFrom, note.provenanceEventTo]
+      : [owner, note.provenanceRunId, note.provenanceRunId, note.provenanceEventFrom, note.provenanceEventTo];
+    const sql = note.provenanceThreadId
+      ? `SELECT body FROM entities
+        WHERE kind='run-event' AND json_extract(body,'$.ownerId')=?
+          AND json_extract(body,'$.threadId')=?
+          AND json_extract(body,'$.seq') BETWEEN ? AND ?
+        ORDER BY json_extract(body,'$.seq') LIMIT 50`
+      : `SELECT body FROM entities
+        WHERE kind='run-event' AND json_extract(body,'$.ownerId')=?
+          AND (json_extract(body,'$.runId')=? OR json_extract(body,'$.ticketId')=?)
+          AND json_extract(body,'$.seq') BETWEEN ? AND ?
+        ORDER BY json_extract(body,'$.seq') LIMIT 50`;
+    return store.db.prepare(sql).all(...params).map(row => {
+      try {
+        const body = JSON.parse(row.body);
+        return JSON.stringify(body?.payload ?? body);
+      } catch { return ''; }
+    }).join('\n').slice(0, 20000);
+  }
+
+  function transcriptOverlap(note, transcript) {
+    const tokensOf = value => {
+      const tokens = new Set();
+      const text = String(value || '').toLowerCase();
+      for (const word of text.match(/[a-z0-9_]{3,}/g) || []) tokens.add(word);
+      for (const run of text.match(/[一-鿿]+/g) || []) {
+        for (let index = 0; index < run.length - 1; index += 1) tokens.add(run.slice(index, index + 2));
+      }
+      return tokens;
+    };
+    const noteTokens = tokensOf(`${note.title}\n${note.body}`);
+    if (!noteTokens.size) return { score: null, matched: 0, total: 0 };
+    const transcriptTokens = tokensOf(transcript);
+    let matched = 0;
+    for (const token of noteTokens) if (transcriptTokens.has(token)) matched += 1;
+    return { score: Number((matched / noteTokens.size).toFixed(3)), matched, total: noteTokens.size };
+  }
+
   // P0 的“dreaming”只做 provenance 复核：连续 staleLimit 次找不到来源才转待复核，
   // 不自动删除；单次 stale 只降置信度，状态不变。
   function dreamOnce(projectId, { trigger = 'manual' } = {}) {
@@ -413,9 +533,29 @@ export function createMemoryNotes(store, {
     let verified = 0;
     let stale = 0;
     let needsReview = 0;
+    let transcriptMatched = 0;
+    let transcriptMismatched = 0;
+    // diff 只记录真正有语义变化的笔记，避免每次都把“已复核”的全量列表塞进历史。
+    const changes = [];
     for (const note of confirmed) {
       if (provenancePresent(note)) {
-        updateRow({ ...note, lastVerifiedAt: stamp, staleChecks: 0, updatedAt: stamp });
+        const overlap = transcriptOverlap(note, transcriptText(note));
+        if (overlap.score === 0) {
+          // 来源事件还在，但笔记措辞在事件里找不到支撑：只小幅降置信度并记录，不自动转待复核。
+          transcriptMismatched += 1;
+          const confidence = Math.max(0, Number((note.confidence - 0.05).toFixed(2)));
+          updateRow({
+            ...note,
+            confidence,
+            lastVerifiedAt: stamp,
+            staleChecks: 0,
+            updatedAt: stamp
+          });
+          changes.push({ noteId: note.id, title: note.title, kind: 'transcript-mismatch', confidenceFrom: note.confidence, confidenceTo: confidence });
+        } else {
+          if (overlap.score !== null && overlap.score > 0) transcriptMatched += 1;
+          updateRow({ ...note, lastVerifiedAt: stamp, staleChecks: 0, updatedAt: stamp });
+        }
         verified += 1;
       } else {
         const confidence = Math.max(0, Number((note.confidence - 0.2).toFixed(2)));
@@ -431,8 +571,20 @@ export function createMemoryNotes(store, {
           updatedAt: stamp
         });
         stale += 1;
+        changes.push({
+          noteId: note.id,
+          title: note.title,
+          kind: demote ? 'needs-review' : 'source-missing',
+          confidenceFrom: note.confidence,
+          confidenceTo: confidence,
+          staleChecksFrom: note.staleChecks,
+          staleChecksTo: staleChecks,
+          statusFrom: note.status,
+          statusTo: demote ? MEMORY_NOTE_STATUS.needs_review : note.status
+        });
       }
     }
+    const report = { verified, stale, needsReview, transcriptMatched, transcriptMismatched, changes: changes.slice(0, 200) };
     const dream = {
       id: randomUUID(),
       projectId: id,
@@ -445,16 +597,33 @@ export function createMemoryNotes(store, {
       endedAt: stamp
     };
     store.db.prepare(`INSERT INTO dream_runs
-      (id,project_id,trigger,input_note_ids,token_cost,status,diff_path,started_at,ended_at)
-      VALUES (?,?,?,?,?,?,?,?,?)`).run(
+      (id,project_id,trigger,input_note_ids,token_cost,status,diff_path,report_json,started_at,ended_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(
       dream.id, dream.projectId, dream.trigger, JSON.stringify(dream.inputNoteIds),
-      dream.tokenCost, dream.status, dream.diffPath, dream.startedAt, dream.endedAt
+      dream.tokenCost, dream.status, dream.diffPath, JSON.stringify(report), dream.startedAt, dream.endedAt
     );
-    return { dreamRunId: dream.id, checked: confirmed.length, verified, stale, needsReview, report: { verified, stale, needsReview } };
+    return { dreamRunId: dream.id, checked: confirmed.length, ...report, report };
   }
 
-  function removeProject(projectId) {
+  function listDreams(projectId, { limit = 20 } = {}) {
     const id = text(projectId, 100);
+    if (!id) throw noteError('项目 id 无效');
+    const size = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 100) : 20;
+    return store.db.prepare(`SELECT * FROM dream_runs WHERE project_id=?
+      ORDER BY started_at DESC LIMIT ?`).all(id, size).map(row => ({
+      id: row.id,
+      projectId: row.project_id,
+      trigger: row.trigger,
+      inputNoteIds: safeJson(row.input_note_ids, []),
+      tokenCost: Number(row.token_cost) || 0,
+      status: row.status,
+      report: safeJson(row.report_json, null),
+      startedAt: row.started_at,
+      endedAt: row.ended_at
+    }));
+  }
+
+  function removeProject(projectId) {    const id = text(projectId, 100);
     if (!id) return 0;
     return store.atomic(() => {
       const notes = store.db.prepare('DELETE FROM memory_notes WHERE project_id=? AND owner=?').run(id, owner).changes;
@@ -494,12 +663,15 @@ export function createMemoryNotes(store, {
     get,
     list,
     listConfirmed,
+    hasScopedNotes,
     threadCandidateCount,
     approve,
+    setScope,
     reject,
     retire,
     supersede,
     dreamOnce,
+    listDreams,
     removeProject,
     stats
   };

@@ -92,6 +92,15 @@ test('P1-4 路由：节点清单、远程项目导入与绑定校验', async t =
   assert.equal(listed.nodes[0].online, true);
   assert.deepEqual(listed.nodes[0].workspaces, ['d:/work']);
 
+  const environments = await invoke(f.app, '/api/work/environments');
+  assert.equal(environments.defaultEnvironmentId, 'local');
+  assert.equal(environments.environments[0].kind, 'local');
+  assert.ok(environments.environments[0].capabilities.executorsAvailable >= 1);
+  const remote = environments.environments.find(item => item.id === 'node:pc-route-1');
+  assert.equal(remote.online, true);
+  assert.deepEqual(remote.capabilities.workspaces, ['d:/work']);
+  assert.equal(remote.capabilities.executors[0].name, 'Claude Code');
+
   const imported = (await invoke(f.app, '/api/work/projects', { method: 'POST', body: { nodeId: 'pc-route-1', path: 'D:\\work\\remote', name: '远程项目' } })).project;
   assert.equal(imported.nodeId, 'pc-route-1');
   assert.equal(imported.nodePath, 'D:/work/remote');
@@ -131,6 +140,16 @@ test('P1 路由：Library 预览、应用与回滚', async t => {
   assert.equal(rolled.restored.length, 3);
   const after = await invoke(f.app, '/api/work/projects/:id/library/preview', { params: { id: project.id }, query: {} });
   assert.ok(after.targets.every(row => row.changed));
+});
+
+test('能力中心路由：工具自检只读取注册信息', async t => {
+  const f = fixture(t);
+  const result = await invoke(f.app, '/api/work/tools/registry/:id/smoke', { method: 'POST', params: { id: 'executor:codex' } });
+  assert.equal(result.smoke.passed, true);
+  assert.equal(result.smoke.id, 'executor:codex');
+  assert.ok(result.smoke.checks.every(check => typeof check.passed === 'boolean'));
+  const missing = await invoke(f.app, '/api/work/tools/registry/:id/smoke', { method: 'POST', params: { id: 'missing:tool' } });
+  assert.equal(missing.error, '工具不存在');
 });
 
 test('P1 路由：例行任务列表与参数校验', async t => {

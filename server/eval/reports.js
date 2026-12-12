@@ -21,7 +21,7 @@ export function createEvalReports({ dataDir } = {}) {
     }
   };
 
-  function list({ limit = 20 } = {}) {
+  function list({ limit = 20, executorId = '', projectId = '', version = '' } = {}) {
     let files = [];
     try { files = fs.readdirSync(dir).filter(name => FILE.test(name)); } catch { return []; }
     const cap = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 100) : 20;
@@ -37,25 +37,43 @@ export function createEvalReports({ dataDir } = {}) {
           .filter(Boolean)
           .sort()
           .at(-1) || '';
+        // 轨迹指标：步数、失败步数、错误数与平均耗时，用来区分「结果对了但绕了很多路」。
+        const trajectory = summary.trajectory || {};
+        const steps = Number(trajectory.steps) || 0;
+        const stepFailures = (Number(trajectory.failed) || 0) + (Number(trajectory.blocked) || 0) + (Number(trajectory.missing) || 0);
+        const durationMs = report.records.reduce((total, row) => total + (Number(row?.durationMs) || 0), 0);
+        const total = summary.total || 0;
         return {
           id: file.slice(0, -5),
           name: text(meta.mode, 80) || file.slice(0, -5),
           mode: text(meta.mode, 80),
           executorId: text(meta.executorId, 60),
           model: text(meta.model, 80),
+          projectId: text(meta.projectId, 100),
+          version: text(meta.version, 40) || text(meta.build, 40),
+          commit: text(meta.commit, 40),
           at: text(report.finishedAt, 40) || finished,
           summary: {
-            total: summary.total || 0,
+            total,
             passed: summary.passed || 0,
             failed: summary.failed || 0,
             passRate: summary.passRate || 0,
             totalTokens: summary.totalTokens || 0,
-            totalCostUsd: summary.totalCostUsd || 0
+            totalCostUsd: summary.totalCostUsd || 0,
+            steps,
+            stepFailures,
+            stepFailureRate: steps ? Number((stepFailures / steps).toFixed(3)) : 0,
+            avgSteps: total ? Number((steps / total).toFixed(2)) : 0,
+            avgDurationMs: total ? Math.round(durationMs / total) : 0,
+            errored: report.records.filter(row => row?.error).length
           },
           failed
         };
       })
       .filter(Boolean)
+      .filter(row => !executorId || row.executorId === executorId)
+      .filter(row => !projectId || row.projectId === projectId)
+      .filter(row => !version || row.version === version || row.commit === version)
       .sort((left, right) => String(right.at || '').localeCompare(String(left.at || '')))
       .slice(0, cap);
   }
@@ -70,5 +88,55 @@ export function createEvalReports({ dataDir } = {}) {
     return { id: base, ...report };
   }
 
-  return { list, get };
+  // 跨环境对比：同一台机器 / Node / 提交视为一个环境；isolated 单独标记。
+  function environments({ limit = 20 } = {}) {
+    let files = [];
+    try { files = fs.readdirSync(dir).filter(name => FILE.test(name)); } catch { return []; }
+    const groups = new Map();
+    for (const file of files) {
+      const report = read(file);
+      if (!report || !Array.isArray(report.records) || !report.records.length) continue;
+      const environment = report.records.find(row => row?.environment)?.environment || {};
+      const key = [
+        text(environment.platform, 30) || 'unknown',
+        text(environment.arch, 20) || 'unknown',
+        text(environment.node, 20) || 'unknown',
+        text(environment.commit, 40) || text(environment.build, 60) || 'unknown',
+        environment.isolated === true ? 'isolated' : 'shared'
+      ].join(' / ');
+      if (!groups.has(key)) groups.set(key, {
+        key, platform: text(environment.platform, 30), arch: text(environment.arch, 20),
+        node: text(environment.node, 20), commit: text(environment.commit, 40) || text(environment.build, 60),
+        isolated: environment.isolated === true, runs: 0, total: 0, passed: 0,
+        totalTokens: 0, totalCostUsd: 0, steps: 0, stepFailures: 0, errored: 0, durationMs: 0, lastAt: ''
+      });
+      const group = groups.get(key);
+      const summary = report.summary || summarizeRecords(report.records);
+      const trajectory = summary.trajectory || {};
+      group.runs += 1;
+      group.total += summary.total || 0;
+      group.passed += summary.passed || 0;
+      group.totalTokens += summary.totalTokens || 0;
+      group.totalCostUsd += summary.totalCostUsd || 0;
+      group.steps += Number(trajectory.steps) || 0;
+      group.stepFailures += (Number(trajectory.failed) || 0) + (Number(trajectory.blocked) || 0) + (Number(trajectory.missing) || 0);
+      group.errored += report.records.filter(row => row?.error).length;
+      group.durationMs += report.records.reduce((total, row) => total + (Number(row?.durationMs) || 0), 0);
+      const at = text(report.finishedAt, 40);
+      if (at > group.lastAt) group.lastAt = at;
+    }
+    return [...groups.values()]
+      .map(group => ({
+        ...group,
+        passRate: group.total ? Number((group.passed / group.total).toFixed(3)) : 0,
+        stepFailureRate: group.steps ? Number((group.stepFailures / group.steps).toFixed(3)) : 0,
+        avgSteps: group.total ? Number((group.steps / group.total).toFixed(2)) : 0,
+        avgDurationMs: group.total ? Math.round(group.durationMs / group.total) : 0
+      }))
+      .map(({ durationMs, ...group }) => group)
+      .sort((left, right) => String(right.lastAt).localeCompare(String(left.lastAt)))
+      .slice(0, Math.max(1, Math.min(Number(limit) || 20, 50)));
+  }
+
+  return { list, get, environments };
 }

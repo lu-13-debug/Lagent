@@ -1,5 +1,5 @@
 import {
-  MemoryNoteDecisionBody, MemoryNoteQuery, MemorySettingBody, MemorySnapshotQuery,
+  MemoryDreamQuery, MemoryNoteDecisionBody, MemoryNoteQuery, MemoryNoteScopeBody, MemoryPageBody, MemoryPageDeleteBody, MemorySettingBody, MemorySnapshotQuery,
   parseBody, parseQuery
 } from './schemas.js';
 
@@ -13,6 +13,7 @@ const disabled = () => Object.assign(new Error('项目记忆层未启用'), {
 export function registerMemoryRoutes(app, { engine, enabled = false } = {}) {
   if (!enabled) return;
   const notes = () => engine.memoryNotes;
+  const pages = () => engine.memoryPages;
   const injection = () => engine.memoryInjection;
   const project = id => engine.getProject(id);
   const assertEnabled = id => {
@@ -68,6 +69,16 @@ export function registerMemoryRoutes(app, { engine, enabled = false } = {}) {
     } catch (error) { fail(res, error, '处理记忆笔记失败'); }
   });
 
+  // 调整作用范围：项目笔记可提升为跨项目 user，或绑定到某个 Agent / 会话。
+  app.post('/api/work/memory-notes/:noteId/scope', (req, res) => {
+    try {
+      const note = notes().get(req.params.noteId);
+      assertEnabled(note.projectId);
+      const body = parseBody(MemoryNoteScopeBody, req.body, '笔记范围');
+      res.json({ note: notes().setScope(note.id, body) });
+    } catch (error) { fail(res, error, '调整记忆笔记范围失败'); }
+  });
+
   // 人工退役：保留来源与审计，只从注入层移除。
   app.post('/api/work/memory-notes/:noteId/retire', (req, res) => {
     try {
@@ -78,6 +89,37 @@ export function registerMemoryRoutes(app, { engine, enabled = false } = {}) {
       const snapshot = injection().compile(note.projectId);
       res.json({ note: retired, snapshot });
     } catch (error) { fail(res, error, '退役记忆笔记失败'); }
+  });
+
+  // 记忆页：一页一主，writer 首次写入后不能换人；保存后用 expectedVersion 防并发覆盖。
+  app.get('/api/work/projects/:id/memory-pages', (req, res) => {
+    try {
+      project(req.params.id);
+      assertEnabled(req.params.id);
+      res.json({ pages: pages().list(req.params.id), graph: pages().graph(req.params.id) });
+    } catch (error) { fail(res, error, '读取记忆页失败'); }
+  });
+
+  app.post('/api/work/projects/:id/memory-pages', (req, res) => {
+    try {
+      project(req.params.id);
+      assertEnabled(req.params.id);
+      const body = parseBody(MemoryPageBody, req.body, '记忆页');
+      const page = pages().save(req.params.id, body);
+      // 页面变化后立刻重编译，下一次注入就能看到新的索引。
+      const snapshot = injection().compile(req.params.id, { force: true });
+      res.status(page.version > 1 ? 200 : 201).json({ page, snapshot });
+    } catch (error) { fail(res, error, '保存记忆页失败'); }
+  });
+
+  app.delete('/api/work/projects/:id/memory-pages/:pageId', (req, res) => {
+    try {
+      project(req.params.id);
+      assertEnabled(req.params.id);
+      const page = pages().get(req.params.id, req.params.pageId);
+      const body = parseBody(MemoryPageDeleteBody, req.body, '删除记忆页');
+      res.json({ page: pages().remove(page.projectId, page.id, body), snapshot: injection().compile(page.projectId, { force: true }) });
+    } catch (error) { fail(res, error, '删除记忆页失败'); }
   });
 
   app.get('/api/work/projects/:id/injected-snapshots', (req, res) => {
@@ -111,6 +153,15 @@ export function registerMemoryRoutes(app, { engine, enabled = false } = {}) {
       assertEnabled(req.params.id);
       res.json({ dream: notes().dreamOnce(req.params.id, { trigger: 'manual' }) });
     } catch (error) { fail(res, error, '核对记忆来源失败'); }
+  });
+
+  app.get('/api/work/projects/:id/memory-dreams', (req, res) => {
+    try {
+      project(req.params.id);
+      assertEnabled(req.params.id);
+      const query = parseQuery(MemoryDreamQuery, req.query, {});
+      res.json({ dreams: notes().listDreams(req.params.id, { limit: query.limit || 20 }) });
+    } catch (error) { fail(res, error, '读取记忆核对记录失败'); }
   });
 
   // 手动重编译：忽略 pin 与同 hash 复用，新建一份非固定快照；没有可注入笔记时返回 null。

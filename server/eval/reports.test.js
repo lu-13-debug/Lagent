@@ -14,15 +14,18 @@ function workspace() {
   return { dir, evals, cleanup: () => removeTempDir(dir) };
 }
 
-function writeReport(evals, name, { passed = true, tokens = 100, finishedAt = '2026-12-07T10:00:00.000Z', mode = 'golden:golden' } = {}) {
+function writeReport(evals, name, { passed = true, tokens = 100, finishedAt = '2026-12-07T10:00:00.000Z', mode = 'golden:golden', meta = {}, environment = null, trajectory = [], durationMs = 12, error = null } = {}) {
   const record = createEvalRecord({
     task: { id: passed ? 'docs-readme' : 'code-sum', name: '任务', category: passed ? 'docs' : 'code' },
     passed,
-    durationMs: 12,
+    durationMs,
+    trajectory,
+    error,
     cost: { tokens, usd: 0.01 },
-    finishedAt
+    finishedAt,
+    environment
   });
-  const report = { ...reportOf([record]), meta: { mode, executorId: 'scripted', model: '' } };
+  const report = { ...reportOf([record]), meta: { mode, executorId: 'scripted', model: '', ...meta } };
   fs.writeFileSync(path.join(evals, name), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
   return report;
 }
@@ -79,5 +82,71 @@ test('评测报告：按 id 读取，拒绝目录穿越', () => {
     assert.throws(() => service.get('missing'), error => error.status === 404);
     fs.writeFileSync(path.join(evals, 'broken.json'), '{not json', 'utf8');
     assert.throws(() => service.get('broken'), error => error.status === 404);
+  } finally { cleanup(); }
+});
+
+test('评测报告：按执行器、项目与版本筛选', () => {
+  const { dir, evals, cleanup } = workspace();
+  try {
+    writeReport(evals, 'claude-a.json', { mode: 'live:claude-code', finishedAt: '2026-12-07T09:00:00.000Z', meta: { executorId: 'claude-code', projectId: 'p1', version: '2.4.1', commit: 'abc1234' } });
+    writeReport(evals, 'codex-a.json', { mode: 'live:codex', finishedAt: '2026-12-07T10:00:00.000Z', meta: { executorId: 'codex', projectId: 'p1', version: '2.4.2', commit: 'def5678' } });
+    writeReport(evals, 'other.json', { mode: 'golden:golden', finishedAt: '2026-12-07T11:00:00.000Z', meta: { executorId: 'scripted', projectId: 'p2' } });
+    const service = createEvalReports({ dataDir: dir });
+    assert.deepEqual(service.list({ executorId: 'codex' }).map(row => row.id), ['codex-a']);
+    assert.deepEqual(service.list({ projectId: 'p1' }).map(row => row.id), ['codex-a', 'claude-a']);
+    assert.deepEqual(service.list({ version: '2.4.1' }).map(row => row.id), ['claude-a']);
+    assert.deepEqual(service.list({ version: 'def5678' }).map(row => row.id), ['codex-a'], 'commit 也可以作为版本筛选');
+    assert.equal(service.list({ projectId: 'p1' })[0].projectId, 'p1');
+  } finally { cleanup(); }
+});
+
+test('评测报告：轨迹指标按报告与环境聚合', () => {
+  const { dir, evals, cleanup } = workspace();
+  try {
+    const environment = { platform: 'win32', arch: 'x64', node: 'v22.0.0', commit: 'abc1234', isolated: true };
+    writeReport(evals, 'a.json', {
+      finishedAt: '2026-12-07T09:00:00.000Z', durationMs: 30, error: '工具超时', environment,
+      trajectory: [{ step: 1, status: 'completed' }, { step: 2, status: 'failed' }]
+    });
+    writeReport(evals, 'b.json', {
+      passed: false, finishedAt: '2026-12-07T10:00:00.000Z', durationMs: 10, environment,
+      trajectory: [{ step: 1, status: 'completed' }]
+    });
+    const service = createEvalReports({ dataDir: dir });
+    const report = service.list().find(row => row.id === 'a');
+    assert.equal(report.summary.steps, 2);
+    assert.equal(report.summary.stepFailures, 1);
+    assert.equal(report.summary.stepFailureRate, 0.5);
+    assert.equal(report.summary.avgSteps, 2);
+    assert.equal(report.summary.avgDurationMs, 30);
+    assert.equal(report.summary.errored, 1);
+
+    const [group] = service.environments();
+    assert.equal(group.steps, 3);
+    assert.equal(group.stepFailures, 1);
+    assert.equal(group.stepFailureRate, 0.333);
+    assert.equal(group.avgSteps, 1.5);
+    assert.equal(group.avgDurationMs, 20);
+    assert.equal(group.errored, 1);
+    assert.equal('durationMs' in group, false, '内部累加字段不对外返回');
+  } finally { cleanup(); }
+});
+
+test('评测报告：按环境聚合，隔离环境单独成组', () => {
+  const { dir, evals, cleanup } = workspace();
+  try {
+    const base = { platform: 'win32', arch: 'x64', node: 'v22.0.0', commit: 'abc1234', isolated: true };
+    writeReport(evals, 'a.json', { finishedAt: '2026-12-07T09:00:00.000Z', environment: base });
+    writeReport(evals, 'b.json', { passed: false, finishedAt: '2026-12-07T10:00:00.000Z', environment: base });
+    writeReport(evals, 'c.json', { finishedAt: '2026-12-07T11:00:00.000Z', environment: { ...base, commit: 'def5678', isolated: false } });
+    const groups = createEvalReports({ dataDir: dir }).environments();
+    assert.equal(groups.length, 2);
+    const isolated = groups.find(row => row.commit === 'abc1234');
+    assert.equal(isolated.isolated, true);
+    assert.equal(isolated.runs, 2);
+    assert.equal(isolated.total, 2);
+    assert.equal(isolated.passed, 1);
+    assert.equal(isolated.passRate, 0.5);
+    assert.equal(groups.find(row => row.commit === 'def5678').isolated, false);
   } finally { cleanup(); }
 });

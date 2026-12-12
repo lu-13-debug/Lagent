@@ -75,7 +75,9 @@ export const AgentBundleBody = z.object({
 
 export const ToolRegistryBody = z.object({
   enabled: z.boolean().optional(),
-  risk: z.enum(['low', 'medium', 'high']).optional()
+  risk: z.enum(['low', 'medium', 'high']).optional(),
+  // 只确认当前 schema 哈希，不允许客户端自己指定哈希。
+  approveSchema: z.boolean().optional()
 });
 
 export const PlanReplanBody = z.object({
@@ -93,9 +95,30 @@ export const MemoryNoteQuery = z.object({
   limit: z.coerce.number().int().min(1).max(500).optional()
 });
 
+export const MemoryDreamQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(100).optional()
+});
+
 export const MemoryNoteDecisionBody = z.object({
   decision: z.enum(['approve', 'reject']),
   note: z.string().trim().max(300).optional()
+});
+
+export const MemoryNoteScopeBody = z.object({
+  scope: z.enum(['project', 'user', 'agent', 'session']),
+  scopeKey: z.string().trim().max(120).optional()
+});
+
+export const MemoryPageBody = z.object({
+  title: z.string().trim().min(1).max(120),
+  body: z.string().trim().min(1).max(20000),
+  writer: z.string().trim().min(1).max(80),
+  noteIds: z.array(z.string().trim().max(100)).max(100).optional(),
+  expectedVersion: z.coerce.number().int().min(1).optional()
+});
+
+export const MemoryPageDeleteBody = z.object({
+  writer: z.string().trim().min(1).max(80)
 });
 
 export const MemorySettingBody = z.object({

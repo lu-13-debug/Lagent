@@ -75,7 +75,14 @@ export async function runLiveEval({
   if (relay && team) throw new Error('relay 与 team 只能选一种');
   const results = [];
   const records = [];
-  const environment = { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1' };
+  // 反污染：评测不继承用户的记忆层与 MCP 配置，只保留执行器所需的环境变量。
+  const environment = {
+    ...process.env,
+    LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1',
+    LAGENT_EVAL_ISOLATED: '1',
+    LAGENT_MEMORY_LAYERS: '0'
+  };
+  delete environment.LAGENT_EVAL_MCP_SERVERS;
   const engineIdOf = id => (id === 'scripted' ? 'terminal' : id);
   const metaIds = new Set();
 

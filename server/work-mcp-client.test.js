@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createMcpBridge, createMcpClient, loadMcpServers, normalizeMcpServers } from './work/mcp-client.js';
+import { createMcpBridge, createMcpClient, loadMcpServers, needsWindowsCommandShell, normalizeMcpHttpUrl, normalizeMcpServers, windowsCommandShell } from './work/mcp-client.js';
 import { modelExecutor } from './work/executors/model.js';
 import { Store } from './store.js';
 import { createTempDir, removeTempDir } from './test-temp.js';
@@ -18,9 +19,11 @@ rl.on('line', line => {
   if (!line.trim()) return;
   let message;
   try { message = JSON.parse(line); } catch { return; }
-  if (message.method === 'initialize') return send({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'calc', version: '1.0.0' } } });
+  if (message.method === 'initialize') return send({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'calc', version: '1.0.0' } } });
   if (message.method === 'notifications/initialized') return;
   if (message.method === 'tools/list') return send({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: 'add', description: '相加', inputSchema: { type: 'object', properties: { a: { type: 'number' }, b: { type: 'number' } }, required: ['a', 'b'] } }] } });
+  if (message.method === 'resources/list') return send({ jsonrpc: '2.0', id: message.id, result: { resources: [{ uri: 'file:///note.txt', name: 'note', mimeType: 'text/plain' }] } });
+  if (message.method === 'resources/read') return send({ jsonrpc: '2.0', id: message.id, result: { contents: [{ uri: message.params?.uri, mimeType: 'text/plain', text: 'resource text' }] } });
   if (message.method === 'tools/call') {
     const value = message.params?.arguments || {};
     return send({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: String(Number(value.a) + Number(value.b)) }] } });
@@ -36,6 +39,29 @@ function fixture(t) {
   return { dir, script };
 }
 
+const IMAGE_SERVER = String.raw`
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin });
+const send = value => process.stdout.write(JSON.stringify(value) + '\n');
+rl.on('line', line => {
+  if (!line.trim()) return;
+  let message;
+  try { message = JSON.parse(line); } catch { return; }
+  if (message.method === 'initialize') return send({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'image' } } });
+  if (message.method === 'notifications/initialized') return;
+  if (message.method === 'tools/list') return send({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: 'screenshot', inputSchema: { type: 'object', properties: {} } }] } });
+  if (message.method === 'tools/call') return send({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'image', mimeType: 'image/png', data: Buffer.from('hello').toString('base64') }] } });
+  send({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'unknown method' } });
+});
+`;
+
+function imageFixture(t) {
+  const dir = createTempDir('lagent-mcp-image-');
+  const script = join(dir, 'image.cjs');
+  writeFileSync(script, IMAGE_SERVER);
+  return { dir, script };
+}
+
 function cleanup(t, dir, close) {
   // 先关子进程再删临时目录；Windows 上未退出的子进程会锁住 cwd。
   t.after(async () => {
@@ -44,6 +70,31 @@ function cleanup(t, dir, close) {
     removeTempDir(dir);
   });
 }
+
+test('MCP 图片结果保存到磁盘并返回路径', async t => {
+  const f = imageFixture(t);
+  const imageDir = join(f.dir, 'images');
+  const client = createMcpClient({ id: 'image', command: process.execPath, args: [f.script], cwd: f.dir, env: { ...process.env }, imageDir });
+  cleanup(t, f.dir, () => client.close());
+  await client.initialize();
+  const result = await client.callTool('screenshot', {});
+  assert.match(result.content, /\[图片已保存：/);
+  assert.equal(result.images.length, 1);
+  assert.equal(result.images[0].mimeType, 'image/png');
+  assert.equal(result.images[0].bytes, 5);
+  assert.equal(existsSync(result.images[0].path), true);
+  assert.equal(readFileSync(result.images[0].path, 'utf8'), 'hello');
+});
+
+test('没有 imageDir 时保留图片省略提示', async t => {
+  const f = imageFixture(t);
+  const client = createMcpClient({ id: 'image', command: process.execPath, args: [f.script], cwd: f.dir, env: { ...process.env } });
+  cleanup(t, f.dir, () => client.close());
+  await client.initialize();
+  const result = await client.callTool('screenshot', {});
+  assert.equal(result.content, '[图片结果已省略]');
+  assert.equal(result.images, undefined);
+});
 
 test('MCP 客户端完成 initialize / tools/list / tools/call', async t => {
   const f = fixture(t);
@@ -57,6 +108,96 @@ test('MCP 客户端完成 initialize / tools/list / tools/call', async t => {
   assert.equal(tools[0].inputSchema.properties.a.type, 'number');
   const result = await client.callTool('add', { a: 2, b: 40 });
   assert.equal(result.content, '42');
+  const resources = await client.listResources();
+  assert.deepEqual(resources.map(row => row.uri), ['file:///note.txt']);
+  const resource = await client.readResource('file:///note.txt');
+  assert.equal(resource.contents[0].text, 'resource text');
+});
+
+test('Windows .cmd 启动判定与参数转义', () => {
+  assert.equal(needsWindowsCommandShell('npx.cmd', 'win32'), true);
+  assert.equal(needsWindowsCommandShell('C:\\tools\\server.BAT', 'win32'), true);
+  assert.equal(needsWindowsCommandShell('npx', 'win32'), true);
+  assert.equal(needsWindowsCommandShell('node', 'win32'), false);
+  assert.equal(needsWindowsCommandShell('npx.cmd', 'linux'), false);
+
+  const launch = windowsCommandShell('C:\\Program Files (x86)\\node\\npx.cmd', ['-y', 'some-package'], { ComSpec: 'C:\\Windows\\System32\\cmd.exe' });
+  assert.equal(launch.command, 'C:\\Windows\\System32\\cmd.exe');
+  assert.deepEqual(launch.args.slice(0, 3), ['/d', '/s', '/c']);
+  assert.match(launch.args[3], /^""C:\\Program Files \(x86\)\\node\\npx\.cmd" "-y" "some-package""$/);
+  assert.equal(launch.windowsVerbatimArguments, true);
+  assert.throws(() => windowsCommandShell('npx.cmd', ['-y', 'pkg%PATH%']), { code: 'MCP_SHELL_UNSAFE_ARG' });
+  assert.throws(() => windowsCommandShell('npx.cmd', ['-y', 'pkg!value']), { code: 'MCP_SHELL_UNSAFE_ARG' });
+  assert.doesNotThrow(() => windowsCommandShell('npx.cmd', ['-y', 'https://example.com/a?x=1&y=2']));
+});
+
+test('Windows 上通过 .cmd 启动 MCP 服务器', { skip: process.platform !== 'win32' }, async t => {
+  const f = fixture(t);
+  const shim = join(f.dir, 'server.cmd');
+  writeFileSync(shim, '@echo off\r\nnode "%~dp0server.cjs"\r\n');
+  const client = createMcpClient({ id: 'calc-cmd', name: '计算器', command: shim, cwd: f.dir, env: { ...process.env } });
+  cleanup(t, f.dir, () => client.close());
+  const init = await client.initialize();
+  assert.equal(init.serverInfo.name, 'calc');
+  const result = await client.callTool('add', { a: 20, b: 22 });
+  assert.equal(result.content, '42');
+});
+
+test('服务端拒绝新协议版本时按列表降级重试', async t => {
+  const dir = createTempDir('lagent-mcp-negotiate-');
+  const script = join(dir, 'negotiate.cjs');
+  const attempts = join(dir, 'attempts.log');
+  writeFileSync(script, String.raw`
+const fs = require('node:fs');
+const readline = require('node:readline');
+const log = process.argv[2];
+const rl = readline.createInterface({ input: process.stdin });
+const send = value => process.stdout.write(JSON.stringify(value) + '\n');
+rl.on('line', line => {
+  if (!line.trim()) return;
+  let message;
+  try { message = JSON.parse(line); } catch { return; }
+  if (message.method === 'initialize') {
+    const version = message.params?.protocolVersion;
+    fs.appendFileSync(log, version + '\n');
+    if (version !== '2025-03-26') return send({ jsonrpc: '2.0', id: message.id, error: { code: -32602, message: 'Unsupported protocol version' } });
+    return send({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: version, capabilities: { tools: {} }, serverInfo: { name: 'negotiated' } } });
+  }
+  if (message.method === 'notifications/initialized') return;
+  if (message.method === 'tools/list') return send({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: 'ping', inputSchema: { type: 'object', properties: {} } }] } });
+  send({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'unknown method' } });
+});
+`);
+  const client = createMcpClient({ id: 'negotiated', command: process.execPath, args: [script, attempts], cwd: dir, env: { ...process.env }, protocolVersions: ['2025-06-18', '2025-03-26'] });
+  cleanup(t, dir, () => client.close());
+  const init = await client.initialize();
+  assert.equal(init.protocolVersion, '2025-03-26');
+  assert.equal(client.protocolVersion, '2025-03-26');
+  assert.deepEqual(readFileSync(attempts, 'utf8').trim().split('\n'), ['2025-06-18', '2025-03-26']);
+  const tools = await client.listTools();
+  assert.deepEqual(tools.map(tool => tool.name), ['ping']);
+});
+
+test('服务端超时或退出时不会换协议版本重试', async t => {
+  const dir = createTempDir('lagent-mcp-no-retry-');
+  const script = join(dir, 'silent.cjs');
+  const attempts = join(dir, 'attempts.log');
+  writeFileSync(script, String.raw`
+const fs = require('node:fs');
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', line => {
+  if (!line.trim()) return;
+  let message;
+  try { message = JSON.parse(line); } catch { return; }
+  if (message.method === 'initialize') fs.appendFileSync(process.argv[2], message.params?.protocolVersion + '\n');
+});
+setInterval(() => {}, 1000);
+`);
+  const client = createMcpClient({ id: 'silent', command: process.execPath, args: [script, attempts], cwd: dir, env: { ...process.env }, timeoutMs: 1000, protocolVersions: ['2025-06-18', '2025-03-26', '2024-11-05'] });
+  cleanup(t, dir, () => client.close());
+  await assert.rejects(client.initialize(), { code: 'MCP_TIMEOUT' });
+  assert.deepEqual(readFileSync(attempts, 'utf8').trim().split('\n'), ['2025-06-18']);
 });
 
 test('MCP 工具桥映射工具名并转发调用', async t => {
@@ -66,6 +207,10 @@ test('MCP 工具桥映射工具名并转发调用', async t => {
   const connected = await bridge.connect();
   assert.equal(connected.tools, 1);
   assert.equal(bridge.health()[0].ok, true);
+  assert.equal(bridge.requiresApproval('mcp__calc__add'), false);
+  assert.deepEqual(bridge.resources().map(row => row.uri), ['file:///note.txt']);
+  const resource = await bridge.readResource('calc', 'file:///note.txt');
+  assert.equal(resource.contents[0].text, 'resource text');
   const schemas = bridge.schemas();
   assert.equal(schemas[0].function.name, 'mcp__calc__add');
   assert.deepEqual(bridge.toolNames(), ['add'], '白名单保存需要原始工具名，不能带 mcp__ 前缀');
@@ -74,6 +219,15 @@ test('MCP 工具桥映射工具名并转发调用', async t => {
   const result = await bridge.call('mcp__calc__add', { a: 5, b: 7 });
   assert.equal(result.content, '12');
   await assert.rejects(bridge.call('mcp__calc__missing', {}), { status: 404 });
+});
+
+test('MCP 服务器可配置为每次调用前确认', async t => {
+  const f = fixture(t);
+  const bridge = createMcpBridge({ servers: [{ id: 'calc', name: 'calc', command: process.execPath, args: [f.script], cwd: f.dir, env: { ...process.env }, enabled: true, approval: 'always' }] });
+  cleanup(t, f.dir, () => bridge.close());
+  await bridge.connect();
+  assert.equal(bridge.requiresApproval('mcp__calc__add'), true);
+  assert.equal(bridge.requiresApproval('mcp__calc__missing'), false);
 });
 
 test('MCP 白名单只暴露指定工具', async t => {
@@ -105,6 +259,10 @@ test('旧配置没有 toolsMode：有白名单按 list，没有白名单按 all'
   assert.equal(open.toolsMode, 'all');
   const [off] = normalizeMcpServers([{ name: 'calc', command: 'npx', args: ['x'], toolsMode: 'none' }], { env: {} });
   assert.equal(off.toolsMode, 'none');
+  const [always] = normalizeMcpServers([{ name: 'calc', command: 'npx', args: ['x'], approval: 'always' }], { env: {} });
+  assert.equal(always.approval, 'always');
+  const [never] = normalizeMcpServers([{ name: 'calc', command: 'npx', args: ['x'] }], { env: {} });
+  assert.equal(never.approval, 'never');
 });
 
 test('MCP 配置读取：托管配置可用，项目 .mcp.json 需显式开启', t => {
@@ -268,4 +426,86 @@ test('开启白名单时工具参数里的外部 URL 被拒绝，命中与回环
   assert.ok(audits.some(entry => entry.allowed === false && entry.host === 'evil.example.com'));
   assert.ok(audits.some(entry => entry.allowed === true && entry.host === 'allowed.example.com'));
   assert.ok(audits.some(entry => entry.allowed === true && entry.host === '127.0.0.1'));
+});
+
+test('MCP HTTP 地址只接受 https 或本机 http，且拒绝凭据', () => {
+  assert.equal(normalizeMcpHttpUrl('https://mcp.example.com/rpc'), 'https://mcp.example.com/rpc');
+  assert.equal(normalizeMcpHttpUrl('http://127.0.0.1:8787/mcp'), 'http://127.0.0.1:8787/mcp');
+  assert.equal(normalizeMcpHttpUrl('http://localhost:8787/mcp'), 'http://localhost:8787/mcp');
+  assert.equal(normalizeMcpHttpUrl('http://mcp.example.com/rpc'), '');
+  assert.equal(normalizeMcpHttpUrl('ftp://example.com/rpc'), '');
+  assert.equal(normalizeMcpHttpUrl('https://user:bad@example.com/rpc'), '');
+  assert.equal(normalizeMcpHttpUrl('https://example.com/rpc#fragment'), '');
+});
+
+test('MCP Streamable HTTP：协商会话、SSE 响应、headers 与工具桥', async t => {
+  const requests = [];
+  const server = http.createServer(async (req, res) => {
+    if (req.method === 'DELETE') { res.writeHead(204); res.end(); return; }
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    let message;
+    try { message = JSON.parse(body); } catch { res.writeHead(400); res.end(); return; }
+    requests.push({ method: message.method, id: message.id, session: req.headers['mcp-session-id'], authorization: req.headers.authorization });
+    if (message.method === 'initialize') {
+      res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'sess-123' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'remote' } } }));
+      return;
+    }
+    if (message.method === 'notifications/initialized') { res.writeHead(202); res.end(); return; }
+    if (message.method === 'tools/list') {
+      // 工具列表用 SSE 返回，验证事件流解析。
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: 'echo', description: '回显', inputSchema: { type: 'object', properties: { text: { type: 'string' } } } }] } })}\n\n`);
+      res.end();
+      return;
+    }
+    if (message.method === 'tools/call') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: String(message.params?.arguments?.text || '') }] } }));
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'unknown method' } }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${server.address().port}/mcp`;
+
+  const [config] = normalizeMcpServers([{ name: 'remote', transport: 'http', url, headers: { Authorization: 'Bearer test-token' }, toolsMode: 'all' }]);
+  assert.equal(config.transport, 'http');
+  assert.equal(config.command, undefined);
+  assert.equal(config.url, url);
+
+  const bridge = createMcpBridge({ servers: [config] });
+  t.after(async () => {
+    try { await bridge.close(); } catch { /* ignore */ }
+    await new Promise(resolve => server.close(resolve));
+  });
+
+  const connected = await bridge.connect();
+  assert.equal(connected.health[0].ok, true, connected.health[0].error);
+  assert.equal(bridge.owns('mcp__remote__echo'), true);
+  const result = await bridge.call('mcp__remote__echo', { text: '你好' });
+  assert.equal(result.content, '你好');
+  assert.equal(result.server, 'remote');
+
+  const list = requests.find(row => row.method === 'tools/list');
+  assert.equal(list.session, 'sess-123');
+  assert.equal(list.authorization, 'Bearer test-token');
+  const call = requests.find(row => row.method === 'tools/call');
+  assert.equal(call.session, 'sess-123');
+});
+
+test('MCP Streamable HTTP 配置进入哈希，但 stdio 旧哈希不变', async () => {
+  const { mcpConfigHash, mcpChangeRequiresConfirmation } = await import('./work/mcp-config.js');
+  const stdio = { name: 'local', command: 'node', args: ['server.js'] };
+  assert.equal(mcpConfigHash({ ...stdio, toolsMode: 'all' }), mcpConfigHash({ ...stdio, transport: 'stdio', toolsMode: 'all' }));
+  assert.notEqual(
+    mcpConfigHash({ name: 'remote', transport: 'http', url: 'https://a.example.com/mcp', headers: { Authorization: 'Bearer a' }, toolsMode: 'all' }),
+    mcpConfigHash({ name: 'remote', transport: 'http', url: 'https://a.example.com/mcp', headers: { Authorization: 'Bearer b' }, toolsMode: 'all' })
+  );
+  assert.equal(mcpChangeRequiresConfirmation(
+    { ...stdio, toolsMode: 'all', networkAllowlist: [], configHash: mcpConfigHash({ ...stdio, toolsMode: 'all' }) },
+    { ...stdio, toolsMode: 'all', networkAllowlist: [] }
+  ), false);
 });

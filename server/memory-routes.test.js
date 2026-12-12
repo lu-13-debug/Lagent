@@ -191,6 +191,11 @@ test('手动核对只记录结果，不自动改变已确认状态', async t => 
   assert.equal(dream.dream.checked, 1);
   // 没有对应 run-event，来源核验应算作 stale，但状态仍是 confirmed。
   assert.equal(dream.dream.stale, 1);
+  const dreams = await invoke(f.app, '/api/work/projects/:id/memory-dreams', { params: { id: f.project.id } });
+  assert.equal(dreams.status, 200);
+  assert.equal(dreams.dreams.length, 1);
+  assert.equal(dreams.dreams[0].report.stale, 1);
+  assert.equal(dreams.dreams[0].trigger, 'manual');
   const note = f.engine.memoryNotes.get(created.note.id);
   assert.equal(note.status, 'confirmed');
   assert.equal(note.confidence, 0.6);
@@ -248,4 +253,56 @@ test('手动重编译忽略固定快照，生成非固定快照；没有笔记�
   });
   assert.equal(empty.status, 200);
   assert.equal(empty.snapshot, null);
+});
+
+test('记忆页 API：创建、更新、一页一主与删除', async t => {
+  const f = fixture(t);
+  await invoke(f.app, '/api/work/projects/:id/memory-settings', {
+    method: 'PUT', params: { id: f.project.id }, body: { enabled: true }
+  });
+  const created = await invoke(f.app, '/api/work/projects/:id/memory-pages', {
+    method: 'POST', params: { id: f.project.id }, body: { title: '发布流程', body: '先构建再发布。参见 [[术语表]]。', writer: 'desktop' }
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.page.version, 1);
+  assert.deepEqual(created.page.links, ['术语表']);
+
+  const listed = await invoke(f.app, '/api/work/projects/:id/memory-pages', { params: { id: f.project.id } });
+  assert.equal(listed.pages.length, 1);
+  assert.deepEqual(listed.graph.dangling, ['术语表']);
+
+  const updated = await invoke(f.app, '/api/work/projects/:id/memory-pages', {
+    method: 'POST', params: { id: f.project.id }, body: { title: '发布流程', body: '先构建再发布，然后打 tag。', writer: 'desktop', expectedVersion: 1 }
+  });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.page.version, 2);
+
+  const denied = await invoke(f.app, '/api/work/projects/:id/memory-pages/:pageId', {
+    method: 'DELETE', params: { id: f.project.id, pageId: created.page.id }, body: { writer: 'other' }
+  });
+  assert.equal(denied.status, 409);
+
+  const removed = await invoke(f.app, '/api/work/projects/:id/memory-pages/:pageId', {
+    method: 'DELETE', params: { id: f.project.id, pageId: created.page.id }, body: { writer: 'desktop' }
+  });
+  assert.equal(removed.status, 200);
+  assert.equal(removed.page.id, created.page.id);
+});
+
+test('笔记范围 API：提升为 user 并拒绝 agent 缺少 scopeKey', async t => {
+  const f = fixture(t);
+  await invoke(f.app, '/api/work/projects/:id/memory-settings', {
+    method: 'PUT', params: { id: f.project.id }, body: { enabled: true }
+  });
+  const note = f.engine.memoryNotes.createCandidate(candidate(f.project.id, 1)).note;
+  f.engine.memoryNotes.approve(note.id);
+  const moved = await invoke(f.app, '/api/work/memory-notes/:noteId/scope', {
+    method: 'POST', params: { noteId: note.id }, body: { scope: 'user' }
+  });
+  assert.equal(moved.status, 200);
+  assert.equal(moved.note.scope, 'user');
+  const rejected = await invoke(f.app, '/api/work/memory-notes/:noteId/scope', {
+    method: 'POST', params: { noteId: note.id }, body: { scope: 'agent' }
+  });
+  assert.equal(rejected.status, 400);
 });

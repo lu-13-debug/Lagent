@@ -137,3 +137,37 @@ test('合并冲突自动中止，主工作区保持原状', t => {
   assert.equal(readFileSync(join(project, 'a.txt'), 'utf8').replace(/\r\n/g, '\n'), 'main-edit\n', '主工作区内容不被覆盖');
   assert.equal(git(project, ['status', '--porcelain']).trim(), '', '冲突已中止，没有残留合并状态');
 });
+
+test('评审台：文件状态、暂存、撤销与 PR 预览', t => {
+  const { project, service } = fixture(t);
+  const row = service.prepare({ projectPath: project, ticketId: 't-review' });
+  writeFileSync(join(row.path, 'a.txt'), 'edited\n');
+  writeFileSync(join(row.path, 'new.txt'), 'new\n');
+
+  const initial = service.reviewFiles(row.id);
+  assert.equal(initial.files.find(file => file.path === 'a.txt').unstaged, true);
+  assert.equal(initial.files.find(file => file.path === 'new.txt').status, 'untracked');
+
+  const staged = service.stage(row.id, { paths: ['a.txt'], action: 'stage' });
+  assert.equal(staged.files.find(file => file.path === 'a.txt').staged, true);
+  const unstaged = service.stage(row.id, { paths: ['a.txt'], action: 'unstage' });
+  assert.equal(unstaged.files.find(file => file.path === 'a.txt').staged, false);
+
+  assert.throws(() => service.revert(row.id, { paths: ['a.txt'] }), /显式确认/);
+  const reverted = service.revert(row.id, { paths: ['a.txt', 'new.txt'], confirm: true });
+  assert.equal(readFileSync(join(row.path, 'a.txt'), 'utf8').replace(/\r\n/g, '\n'), 'one\n');
+  assert.equal(existsSync(join(row.path, 'new.txt')), false);
+  assert.equal(reverted.files.length, 0);
+  assert.deepEqual(reverted.results.map(item => item.action).sort(), ['removed', 'restored']);
+
+  assert.throws(() => service.createPullRequest(row.id, { confirm: true }), /先提交/);
+  const preview = service.pullRequestPreview(row.id, { base: 'main', title: '测试 PR' });
+  assert.equal(preview.base, 'main');
+  assert.equal(preview.title, '测试 PR');
+  assert.match(preview.command, /gh pr create/);
+  assert.equal(preview.ready, false);
+
+  service.commit(row.id, 'ready');
+  assert.equal(service.pullRequestPreview(row.id).ready, true);
+  service.release(row.id);
+});
