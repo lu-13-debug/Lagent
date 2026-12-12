@@ -12,7 +12,7 @@
 - 评测反污染与跨环境对比：真实模型评测关闭记忆层、移除 MCP 环境变量并标记 `LAGENT_EVAL_ISOLATED=1`；EvalRecord 记录 `isolated` 与环境快照，诊断页按平台 / Node / 提交聚合通过率。
 - 设置拆成「常用 / 高级」两层；右坞补「改动 / 追问」tab；新增产品术语表、性能预算与回退文档、ReWOO / Tree of Thoughts 只读调研。
 - 质量：全量测试 1197 条通过，`npm run gate:arch` 5 项棘轮通过；新增 `server/adapter/process.js` 统一子进程调用，`exec-file-outside-adapter` 保持 19。
-- Android 外壳维持 2.4.0（versionCode 20400），本版本只更新桌面端与云端前端。
+- Android 外壳同步升至 2.5.0（versionCode 20500），桌面端与手机端可独立安装；手机页面会把 2.4.0 及更早外壳提示更新到 `Lagent-android-2.5.0.apk`。
 
 ## 2.4.1 — 2026-12-11
 
