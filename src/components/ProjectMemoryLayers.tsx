@@ -2,10 +2,21 @@ import { useEffect, useState } from 'react';
 import { Check, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { api } from '../api';
 import { formatFileSize } from './ProjectFilePreview';
-import type { WorkMemoryNote, WorkMemorySetting, WorkMemorySnapshot, WorkMemoryStats } from '../superagent';
+import type { WorkMemoryDreamRun, WorkMemoryNote, WorkMemoryPage, WorkMemoryPageGraph, WorkMemorySetting, WorkMemorySnapshot, WorkMemoryStats } from '../superagent';
 
 const MEMORY_KIND_LABELS: Record<string, string> = {
   rule: '规则', trap: '陷阱', decision: '决策', constraint: '约束', fact: '事实', preference: '偏好'
+};
+const DREAM_CHANGE_LABELS: Record<string, string> = {
+  'transcript-mismatch': '措辞与来源不符',
+  'source-missing': '来源缺失',
+  'needs-review': '转待复核'
+};
+const SCOPE_LABELS: Record<string, string> = {
+  project: '本项目',
+  user: '跨项目',
+  agent: '指定 Agent',
+  session: '指定会话'
 };
 const timeLabel = (value: string | null) => value
   ? new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
@@ -24,6 +35,11 @@ export function ProjectMemoryLayers({ projectId, notify, refreshToken = 0 }: Pro
   const [notes, setNotes] = useState<WorkMemoryNote[]>([]);
   const [stats, setStats] = useState<WorkMemoryStats | null>(null);
   const [snapshots, setSnapshots] = useState<WorkMemorySnapshot[]>([]);
+  const [dreams, setDreams] = useState<WorkMemoryDreamRun[]>([]);
+  const [pages, setPages] = useState<WorkMemoryPage[]>([]);
+  const [pageGraph, setPageGraph] = useState<WorkMemoryPageGraph | null>(null);
+  const [pageDraft, setPageDraft] = useState({ title: '', body: '', writer: 'desktop', expectedVersion: 0 });
+  const [pageBusy, setPageBusy] = useState(false);
   const [busy, setBusy] = useState('');
 
   const load = async () => {
@@ -37,15 +53,23 @@ export function ProjectMemoryLayers({ projectId, notify, refreshToken = 0 }: Pro
         setNotes([]);
         setStats(null);
         setSnapshots([]);
+        setDreams([]);
+        setPages([]);
+        setPageGraph(null);
         return;
       }
-      const [listed, rows] = await Promise.all([
+      const [listed, rows, dreamRows, pageRows] = await Promise.all([
         api.workMemoryNotes(projectId, { limit: 100 }),
-        api.workMemorySnapshots(projectId)
+        api.workMemorySnapshots(projectId),
+        api.workMemoryDreams(projectId),
+        api.workMemoryPages(projectId)
       ]);
       setNotes(listed.notes);
       setStats(listed.stats);
       setSnapshots(rows.snapshots);
+      setDreams(dreamRows.dreams);
+      setPages(pageRows.pages);
+      setPageGraph(pageRows.graph);
     } catch (cause) {
       // 全局开关关闭时接口是 404：安静隐藏，不影响原有项目记忆。
       if ((cause as { status?: number }).status === 404) {
@@ -77,6 +101,51 @@ export function ProjectMemoryLayers({ projectId, notify, refreshToken = 0 }: Pro
     } catch (cause) { notify((cause as Error).message, true); }
     finally { setBusy(''); }
   };
+  const changeScope = async (note: WorkMemoryNote, scope: 'project' | 'user' | 'agent' | 'session') => {
+    if (note.scope === scope) return;
+    let scopeKey = '';
+    if (scope === 'agent' || scope === 'session') {
+      const value = window.prompt(scope === 'agent' ? '输入执行器 ID（例如 model / codex）' : '输入会话 ID', note.scopeKey || '');
+      scopeKey = (value || '').trim();
+      if (!scopeKey) return;
+    }
+    setBusy(note.id);
+    try {
+      await api.workMemoryNoteScope(note.id, scope, scopeKey);
+      notify(scope === 'project' ? '已改为仅本项目可见。' : scope === 'user' ? '已改为跨项目可见。' : '已绑定到指定范围。');
+      await load();
+    } catch (cause) { notify((cause as Error).message, true); }
+    finally { setBusy(''); }
+  };
+  const openPage = (page: WorkMemoryPage) => setPageDraft({ title: page.title, body: page.body, writer: page.writer, expectedVersion: page.version });
+  const newPage = () => setPageDraft({ title: '', body: '', writer: pageDraft.writer || 'desktop', expectedVersion: 0 });
+  const savePage = async () => {
+    if (!pageDraft.title.trim() || !pageDraft.body.trim()) { notify('记忆页标题和正文不能为空。', true); return; }
+    setPageBusy(true);
+    try {
+      await api.workSaveMemoryPage(projectId, {
+        title: pageDraft.title.trim(),
+        body: pageDraft.body,
+        writer: pageDraft.writer.trim() || 'desktop',
+        ...(pageDraft.expectedVersion ? { expectedVersion: pageDraft.expectedVersion } : {})
+      });
+      notify('记忆页已保存并重新编译。');
+      setPageDraft(previous => ({ ...previous, expectedVersion: 0 }));
+      await load();
+    } catch (cause) { notify((cause as Error).message, true); }
+    finally { setPageBusy(false); }
+  };
+  const deletePage = async (page: WorkMemoryPage) => {
+    if (!window.confirm(`删除记忆页「${page.title}」？`)) return;
+    setPageBusy(true);
+    try {
+      await api.workDeleteMemoryPage(projectId, page.id, page.writer);
+      notify('记忆页已删除。');
+      if (pageDraft.title === page.title) newPage();
+      await load();
+    } catch (cause) { notify((cause as Error).message, true); }
+    finally { setPageBusy(false); }
+  };
   const retire = async (note: WorkMemoryNote) => {
     setBusy(note.id);
     try {
@@ -90,7 +159,10 @@ export function ProjectMemoryLayers({ projectId, notify, refreshToken = 0 }: Pro
     setBusy('dream');
     try {
       const { dream: result } = await api.workMemoryDream(projectId);
-      notify(`来源核对完成：${result.verified} 条仍有事件来源，${result.stale} 条已找不到来源${result.needsReview ? `，${result.needsReview} 条转入待复核` : ''}。`);
+      const transcript = result.transcriptMismatched
+        ? `，${result.transcriptMismatched} 条来源在、但措辞对不上（已小幅降低置信度）`
+        : '';
+      notify(`来源核对完成：${result.verified} 条仍有事件来源，${result.stale} 条已找不到来源${transcript}${result.needsReview ? `，${result.needsReview} 条转入待复核` : ''}。`);
       await load();
     } catch (cause) { notify((cause as Error).message, true); }
     finally { setBusy(''); }
@@ -195,14 +267,61 @@ export function ProjectMemoryLayers({ projectId, notify, refreshToken = 0 }: Pro
                 </div>
                 <pre className="pj-layer-body">{note.body}</pre>
                 <div className="pj-layer-meta">
+                  <span>范围 {SCOPE_LABELS[note.scope] || note.scope}{note.scopeKey ? `（${note.scopeKey}）` : ''}</span>
                   <span>来源 {note.provenanceRunId} · 事件 {note.provenanceEventFrom}-{note.provenanceEventTo}</span>
                   <span>置信度 {note.confidence.toFixed(2)}</span>
                   <span>最后核对 {timeLabel(note.lastVerifiedAt)}</span>
                   <span>批准于 {timeLabel(note.lastApprovedAt)}</span>
                 </div>
                 <div className="pj-layer-actions">
+                  <select value={note.scope} disabled={Boolean(busy)} onChange={event => void changeScope(note, event.target.value as 'project' | 'user' | 'agent' | 'session')} aria-label="笔记作用范围">
+                    {Object.entries(SCOPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  </select>
                   <button type="button" className="pj-link pj-danger" disabled={Boolean(busy)} onClick={() => void retire(note)}><X size={12} />退役</button>
                 </div>
+              </li>)}
+            </ul>}
+        </details>
+        <details className="pj-layer-fold">
+          <summary>记忆页 {pages.length} 个
+            <button type="button" className="pj-link" onClick={event => { event.preventDefault(); event.stopPropagation(); newPage(); }}>新建</button>
+          </summary>
+          {pages.length === 0
+            ? <p className="pj-empty">还没有记忆页。把稳定的项目规则、术语或决策写成一页，用 [[双链]] 连接其他页。</p>
+            : <ul className="pj-layer-list">
+              {pages.map(page => <li key={page.id} className="pj-layer-note">
+                <div className="pj-layer-note-head"><strong>{page.title}</strong><span className="pj-layer-kind">v{page.version} · {page.writer}</span></div>
+                <div className="pj-layer-meta"><span>链接 {(pageGraph?.backlinks?.[page.title] || []).length} 个反向链接 · 更新 {timeLabel(page.updatedAt)}</span></div>
+                <div className="pj-layer-actions"><button type="button" className="pj-link" onClick={() => openPage(page)}>编辑</button><button type="button" className="pj-link pj-danger" disabled={pageBusy} onClick={() => void deletePage(page)}>删除</button></div>
+              </li>)}
+            </ul>}
+          {pageGraph?.dangling?.length ? <p className="pj-inline-note">悬空链接：{pageGraph.dangling.map(title => `[[${title}]]`).join('、')}</p> : null}
+          <div className="pj-page-editor">
+            <label>标题<input value={pageDraft.title} maxLength={120} placeholder="例如：发布流程" onChange={event => setPageDraft(previous => ({ ...previous, title: event.target.value }))} /></label>
+            <label>writer<input value={pageDraft.writer} maxLength={80} placeholder="只有同一 writer 能覆盖" onChange={event => setPageDraft(previous => ({ ...previous, writer: event.target.value }))} /></label>
+            <label>正文<textarea rows={6} value={pageDraft.body} maxLength={20000} placeholder={'规则……\n参见 [[发布流程]]'} onChange={event => setPageDraft(previous => ({ ...previous, body: event.target.value }))} /></label>
+            <div className="pj-layer-actions"><button type="button" className="sa-button sa-primary" disabled={pageBusy || !pageDraft.title.trim() || !pageDraft.body.trim()} onClick={() => void savePage()}>{pageBusy ? '保存中…' : pageDraft.expectedVersion ? '保存更新' : '保存新页'}</button></div>
+          </div>
+        </details>
+        <details className="pj-layer-fold">
+          <summary>核对记录 {dreams.length} 次</summary>
+          {dreams.length === 0
+            ? <p className="pj-empty">还没有核对记录。手动核对或开启定时 dreaming 后会出现在这里。</p>
+            : <ul className="pj-layer-snapshots">
+              {dreams.map(run => <li key={run.id} className="pj-layer-snapshot pj-layer-dream">
+                <div>
+                  <strong>{timeLabel(run.startedAt)} · {run.trigger === 'scheduled' ? '定时' : '手动'}</strong>
+                  <span>{run.report
+                    ? `来源 ${run.report.verified} · 失效 ${run.report.stale} · 待复核 ${run.report.needsReview}${run.report.transcriptMismatched ? ` · 措辞不符 ${run.report.transcriptMismatched}` : ''}`
+                    : '旧记录没有报告明细'}</span>
+                </div>
+                {run.report?.changes?.length ? <ul className="pj-layer-diff">
+                  {run.report.changes.map(change => <li key={change.noteId} className={`is-${change.kind}`}>
+                    <span className="pj-layer-diff-kind">{DREAM_CHANGE_LABELS[change.kind] || change.kind}</span>
+                    <strong>{change.title}</strong>
+                    <span>置信度 {change.confidenceFrom.toFixed(2)} → {change.confidenceTo.toFixed(2)}{change.statusTo && change.statusTo !== change.statusFrom ? ` · 状态 ${change.statusFrom} → ${change.statusTo}` : ''}</span>
+                  </li>)}
+                </ul> : null}
               </li>)}
             </ul>}
         </details>

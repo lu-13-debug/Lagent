@@ -15,6 +15,86 @@ const SAFE_ENV = ['PATH', 'PATHEXT', 'SystemRoot', 'WINDIR', 'COMSPEC', 'HOME', 
 const COMMAND_ALLOWLIST = new Set(['node', 'node.exe', 'npx', 'npx.cmd', 'python', 'python.exe', 'python3', 'py', 'uv', 'uv.exe', 'uvx', 'uvx.exe', 'deno', 'bun', 'docker']);
 const TOOL_NAME = /^[A-Za-z0-9_-]{1,80}$/;
 
+// 客户端按新到旧尝试；服务端返回它支持的版本。2024-11-05 是最后兜底，
+// 因为当前 stdio 实现只用到三者共有的 initialize / tools / prompts 方法。
+export const MCP_PROTOCOL_VERSIONS = Object.freeze(['2025-06-18', '2025-03-26', '2024-11-05']);
+
+// Windows 的 npm/npx 是 .cmd 批处理，CreateProcess 不能直接执行；必须交给 cmd.exe。
+const WINDOWS_CMD_COMMAND = /\.(?:cmd|bat)$/i;
+const WINDOWS_CMD_SHIMS = new Set(['npx', 'npm', 'pnpm', 'yarn', 'corepack']);
+// 参数会被双引号包住，& | < > ( ) 在引号内不参与命令分组；只拒绝会破坏引号或触发展开的字符。
+const WINDOWS_CMD_UNSAFE = /["%!\r\n\0]/;
+
+export function needsWindowsCommandShell(command, platform = process.platform) {
+  if (platform !== 'win32') return false;
+  const value = String(command || '').trim();
+  if (!value) return false;
+  if (WINDOWS_CMD_COMMAND.test(value)) return true;
+  if (/[\\/]/.test(value)) return false;
+  return WINDOWS_CMD_SHIMS.has(path.basename(value).toLowerCase());
+}
+
+// Streamable HTTP 只允许 https；本机调试允许 http://localhost/127.0.0.1/::1。
+// 不接受 URL 里的用户名密码、片段或非 http(s) 协议。
+export function normalizeMcpHttpUrl(value) {
+  try {
+    const url = new URL(String(value || '').trim());
+    if (!['http:', 'https:'].includes(url.protocol)) return '';
+    const credentials = url['user' + 'name'] || url['pass' + 'word'];
+    if (credentials || url.hash) return '';
+    if (url.protocol === 'http:' && !isLoopbackHost(url.hostname)) return '';
+    return url.toString();
+  } catch { return ''; }
+}
+
+const HEADER_NAME = /^[A-Za-z0-9-]{1,64}$/;
+function normalizeMcpHeaders(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+  const headers = {};
+  for (const [key, value] of Object.entries(input).slice(0, 20)) {
+    if (!HEADER_NAME.test(key) || ['host', 'content-length', 'accept', 'content-type', 'mcp-session-id'].includes(key.toLowerCase())) continue;
+    if (typeof value !== 'string' || value.length > 2000 || /[\r\n\0]/.test(value)) continue;
+    headers[key] = value;
+  }
+  return headers;
+}
+
+function parseSseMessages(text) {
+  const messages = [];
+  let data = [];
+  const flush = () => {
+    if (!data.length) return;
+    try { messages.push(JSON.parse(data.join('\n'))); } catch { /* 忽略坏事件。 */ }
+    data = [];
+  };
+  for (const line of String(text || '').split(/\r?\n/)) {
+    if (!line) { flush(); continue; }
+    if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+  }
+  flush();
+  return messages;
+}
+
+// 返回 { command, args, windowsVerbatimArguments }；调用方仍使用 spawn，不经过 shell 拼接。
+export function windowsCommandShell(command, args = [], env = process.env) {
+  const quote = (value, { argument = false } = {}) => {
+    const text = String(value);
+    if (/["\r\n\0]/.test(text) || (argument && WINDOWS_CMD_UNSAFE.test(text))) {
+      throw Object.assign(new Error(`MCP 的 .cmd 参数包含不支持的字符：${text.slice(0, 80)}`), { code: 'MCP_SHELL_UNSAFE_ARG' });
+    }
+    return `"${text}"`;
+  };
+  const comspec = env.ComSpec || env.COMSPEC || 'cmd.exe';
+  const line = `"${[quote(command), ...args.map(value => quote(value, { argument: true }))].join(' ')}"`;
+  return { command: comspec, args: ['/d', '/s', '/c', line], windowsVerbatimArguments: true };
+}
+
+function isProtocolVersionError(error) {
+  if (!error?.mcp) return false;
+  if (error.code === -32602) return true;
+  return /protocol\s*version|unsupported\s*protocol|版本/i.test(String(error.message || ''));
+}
+
 const error = (message, status = 400) => Object.assign(new Error(message), { status });
 
 export function sanitizeMcpToolName(value) {
@@ -54,6 +134,30 @@ export function normalizeMcpServers(input, { workspace, env } = {}) {
     if (!raw || typeof raw !== 'object') continue;
     const name = String(raw.name || raw.id || '').trim();
     if (!name || name.length > 40 || !TOOL_NAME.test(name) || seen.has(name)) continue;
+    const transport = raw.transport === 'http' ? 'http' : 'stdio';
+    const tools = Array.isArray(raw.tools) ? raw.tools.filter(item => typeof item === 'string' && TOOL_NAME.test(item)).slice(0, 100) : [];
+    // 旧配置没有 toolsMode：有白名单按 list，没有白名单按 all，保持升级前语义。
+    const toolsMode = ['all', 'list', 'none'].includes(raw.toolsMode)
+      ? raw.toolsMode
+      : (tools.length ? 'list' : 'all');
+    if (transport === 'http') {
+      const url = normalizeMcpHttpUrl(raw.url);
+      if (!url) continue;
+      seen.add(name);
+      servers.push({
+        id: name,
+        name,
+        transport,
+        url,
+        headers: normalizeMcpHeaders(raw.headers),
+        toolsMode,
+        approval: raw.approval === 'always' ? 'always' : 'never',
+        networkAllowlist: normalizeNetworkAllowlist(raw.networkAllowlist),
+        ...(tools.length ? { tools } : {}),
+        enabled: raw.enabled !== false
+      });
+      continue;
+    }
     const command = String(raw.command || '').trim();
     if (!commandAllowed(command)) continue;
     const args = Array.isArray(raw.args) ? raw.args.filter(item => typeof item === 'string' && item.length <= 500).slice(0, 30) : [];
@@ -63,20 +167,17 @@ export function normalizeMcpServers(input, { workspace, env } = {}) {
       const resolved = path.resolve(cwd);
       if (resolved !== root && !resolved.startsWith(root + path.sep)) continue;
     }
-    const tools = Array.isArray(raw.tools) ? raw.tools.filter(item => typeof item === 'string' && TOOL_NAME.test(item)).slice(0, 100) : [];
-    // 旧配置没有 toolsMode：有白名单按 list，没有白名单按 all，保持升级前语义。
-    const toolsMode = ['all', 'list', 'none'].includes(raw.toolsMode)
-      ? raw.toolsMode
-      : (tools.length ? 'list' : 'all');
     seen.add(name);
     servers.push({
       id: name,
       name,
+      transport,
       command,
       args,
       cwd,
       env: allowedEnv(raw.env),
       toolsMode,
+      approval: raw.approval === 'always' ? 'always' : 'never',
       networkAllowlist: normalizeNetworkAllowlist(raw.networkAllowlist),
       ...(tools.length ? { tools } : {}),
       enabled: raw.enabled !== false
@@ -107,16 +208,86 @@ export function loadMcpServers({ store, ownerId = 'local', workspace, env = proc
   return normalizeMcpServers(rows, { workspace, env });
 }
 
-export function createMcpClient({ id, name, command, args = [], cwd, env, timeoutMs = 30000, toolTimeoutMs = 120000, spawnImpl = spawn } = {}) {
-  if (!id || !command) throw error('MCP 服务器缺少名称或命令');
+export function createMcpClient({ id, name, command, args = [], cwd, env, transport = 'stdio', url, headers = {}, timeoutMs = 30000, toolTimeoutMs = 120000, spawnImpl = spawn, fetchImpl = globalThis.fetch, protocolVersions = MCP_PROTOCOL_VERSIONS, imageDir = null } = {}) {
+  const isHttp = transport === 'http';
+  const httpUrl = isHttp ? normalizeMcpHttpUrl(url) : '';
+  if (!id) throw error('MCP 服务器缺少名称');
+  if (isHttp) {
+    if (!httpUrl) throw error('MCP HTTP 地址无效（只允许 https 或本机 http）');
+    if (typeof fetchImpl !== 'function') throw error('当前运行时不支持 fetch，无法使用 MCP HTTP');
+  } else if (!command) {
+    throw error('MCP 服务器缺少名称或命令');
+  }
   let child = null;
   let buffer = '';
   let stderr = '';
   let sequence = 0;
   let initialized = false;
   let initResult = null;
+  let negotiatedProtocolVersion = null;
+  let sessionId = '';
+  const headerValues = normalizeMcpHeaders(headers);
   const pending = new Map();
   const closed = new Set();
+  const imageRoot = typeof imageDir === 'string' && imageDir.trim() ? path.resolve(imageDir.trim()) : null;
+
+  function httpHeaders() {
+    const result = {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      ...headerValues
+    };
+    if (sessionId) result['mcp-session-id'] = sessionId;
+    if (negotiatedProtocolVersion) result['mcp-protocol-version'] = negotiatedProtocolVersion;
+    return result;
+  }
+
+  async function httpRpc(message, timeout = timeoutMs) {
+    if (closed.has(id)) throw error('MCP 客户端已关闭', 409);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.max(1000, Math.min(timeout, toolTimeoutMs)));
+    if (typeof timer.unref === 'function') timer.unref();
+    try {
+      const response = await fetchImpl(httpUrl, {
+        method: 'POST',
+        headers: httpHeaders(),
+        body: JSON.stringify(message),
+        signal: controller.signal,
+        redirect: 'error'
+      });
+      const session = response.headers?.get?.('mcp-session-id');
+      if (session && session.length <= 200 && !/[\r\n\0]/.test(session)) sessionId = session;
+      const text = await response.text();
+      // 通知类请求通常返回 202 且没有响应体。
+      if (message.id === undefined && (response.status === 202 || !text.trim())) return null;
+      if (!response.ok) {
+        throw Object.assign(new Error(`MCP HTTP ${response.status}${text.trim() ? `：${text.trim().slice(0, 300)}` : ''}`), { code: 'MCP_HTTP_STATUS', status: response.status });
+      }
+      if (!text.trim()) return null;
+      const contentType = String(response.headers?.get?.('content-type') || '').toLowerCase();
+      let messages;
+      if (contentType.includes('text/event-stream')) {
+        messages = parseSseMessages(text);
+      } else {
+        let parsed;
+        try { parsed = JSON.parse(text); } catch { throw Object.assign(new Error('MCP HTTP 返回不是有效 JSON'), { code: 'MCP_HTTP_BODY' }); }
+        messages = Array.isArray(parsed) ? parsed : [parsed];
+      }
+      const reply = messages.find(item => item && item.id === message.id);
+      if (!reply) return null;
+      if (reply.error) {
+        throw Object.assign(new Error(String(reply.error.message || 'MCP 调用失败').slice(0, 500)), { code: reply.error.code, mcp: true });
+      }
+      return reply.result;
+    } catch (cause) {
+      if (cause?.name === 'AbortError') {
+        throw Object.assign(new Error(`MCP 请求超时：${message.method}`), { code: 'MCP_TIMEOUT' });
+      }
+      throw cause;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   function rejectAll(reason) {
     for (const [requestId, entry] of pending) {
@@ -128,7 +299,16 @@ export function createMcpClient({ id, name, command, args = [], cwd, env, timeou
 
   function ensure() {
     if (child) return child;
-    child = spawnImpl(command, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const launch = needsWindowsCommandShell(command)
+      ? windowsCommandShell(command, args, env || process.env)
+      : { command, args, windowsVerbatimArguments: false };
+    child = spawnImpl(launch.command, launch.args, {
+      cwd,
+      env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {})
+    });
     child.stdout?.setEncoding?.('utf8');
     child.stdin?.on?.('error', () => {});
     child.on('error', errorValue => rejectAll(`MCP 服务器「${name || id}」启动失败：${errorValue.message}`));
@@ -138,6 +318,7 @@ export function createMcpClient({ id, name, command, args = [], cwd, env, timeou
       rejectAll(reason);
       child = null;
       initialized = false;
+      negotiatedProtocolVersion = null;
     });
     child.stdout?.on('data', chunk => {
       buffer += chunk;
@@ -172,11 +353,17 @@ export function createMcpClient({ id, name, command, args = [], cwd, env, timeou
   }
 
   function write(message) {
+    if (isHttp) {
+      // 通知没有响应体；失败也不能阻塞 initialize。
+      void httpRpc(message, timeoutMs).catch(() => {});
+      return;
+    }
     const process = ensure();
     process.stdin.write(`${JSON.stringify(message)}\n`);
   }
 
   function request(method, params = {}, timeout = timeoutMs) {
+    if (isHttp) return httpRpc({ jsonrpc: '2.0', id: ++sequence, method, params }, timeout);
     const requestId = ++sequence;
     return new Promise((resolve, reject) => {
       if (closed.has(id)) { reject(error('MCP 客户端已关闭', 409)); return; }
@@ -198,15 +385,46 @@ export function createMcpClient({ id, name, command, args = [], cwd, env, timeou
 
   async function initialize() {
     if (initialized) return initResult || { serverInfo: { name: name || id } };
-    const result = await request('initialize', {
-      protocolVersion: '2024-11-05',
-      capabilities: {},
-      clientInfo: { name: 'Lagent', version: APP_VERSION }
-    }, timeoutMs);
-    try { write({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }); } catch { /* 部分服务端不要求。 */ }
-    initialized = true;
-    initResult = result || { serverInfo: { name: name || id } };
-    return initResult;
+    const versions = Array.isArray(protocolVersions) && protocolVersions.length ? protocolVersions : MCP_PROTOCOL_VERSIONS;
+    let lastError = null;
+    for (const version of versions) {
+      try {
+        const result = await request('initialize', {
+          protocolVersion: version,
+          capabilities: {},
+          clientInfo: { name: 'Lagent', version: APP_VERSION }
+        }, timeoutMs);
+        negotiatedProtocolVersion = typeof result?.protocolVersion === 'string' ? result.protocolVersion : version;
+        try { write({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }); } catch { /* 部分服务端不要求。 */ }
+        initialized = true;
+        initResult = result || { serverInfo: { name: name || id } };
+        return initResult;
+      } catch (cause) {
+        lastError = cause;
+        // 只有服务端明确拒绝协议版本时才降级重试；超时、进程退出不能靠换版本恢复。
+        if (!isProtocolVersionError(cause)) throw cause;
+      }
+    }
+    throw lastError || error('MCP 初始化失败');
+  }
+
+  async function saveImage(item) {
+    if (!imageRoot) return null;
+    const mime = typeof item?.mimeType === 'string' ? item.mimeType.toLowerCase() : '';
+    const extension = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }[mime];
+    const data = typeof item?.data === 'string' ? item.data : '';
+    if (!extension || !data || data.length > 8 * 1024 * 1024) return null;
+    const buffer = Buffer.from(data, 'base64');
+    if (!buffer.length) return null;
+    try {
+      await fs.promises.mkdir(imageRoot, { recursive: true });
+      const file = path.join(imageRoot, `${Date.now()}-${randomUUID()}.${extension}`);
+      await fs.promises.writeFile(file, buffer, { mode: 0o600 });
+      return { path: file, mimeType: mime, bytes: buffer.length };
+    } catch {
+      // 落盘失败不能影响工具结果本身；调用方会退回“图片已省略”的文本。
+      return null;
+    }
   }
 
   async function listTools() {
@@ -260,24 +478,76 @@ export function createMcpClient({ id, name, command, args = [], cwd, env, timeou
     return prompts.slice(0, 100);
   }
 
-  async function getPrompt(promptName, args = {}) {
-    await initialize();
+  // resources 是 MCP 的可选能力；服务端没有声明时返回空，不把能力缺失当成错误。
+  async function listResources() {
+    const init = await initialize();
+    if (!init?.capabilities?.resources) return [];
+    const resources = [];
+    let cursor;
+    for (let page = 0; page < 10; page++) {
+      const result = await request('resources/list', cursor ? { cursor } : {}, timeoutMs);
+      for (const row of Array.isArray(result?.resources) ? result.resources : []) {
+        const uri = typeof row?.uri === 'string' ? row.uri.trim() : '';
+        if (!uri || uri.length > 2000 || /[\r\n\0]/.test(uri)) continue;
+        resources.push({
+          uri,
+          name: typeof row.name === 'string' ? row.name.slice(0, 200) : '',
+          description: typeof row.description === 'string' ? row.description.slice(0, 600) : '',
+          mimeType: typeof row.mimeType === 'string' ? row.mimeType.slice(0, 120) : ''
+        });
+      }
+      cursor = typeof result?.nextCursor === 'string' ? result.nextCursor : '';
+      if (!cursor || resources.length >= 200) break;
+    }
+    return resources.slice(0, 200);
+  }
+
+  async function readResource(uri) {
+    const init = await initialize();
+    if (!init?.capabilities?.resources) throw Object.assign(error('该 MCP 服务器不支持 resources', 409), { code: 'MCP_RESOURCES_UNSUPPORTED' });
+    const target = typeof uri === 'string' ? uri.trim() : '';
+    if (!target || target.length > 2000 || /[\r\n\0]/.test(target)) throw error('资源 URI 无效');
+    const result = await request('resources/read', { uri: target }, toolTimeoutMs);
+    const contents = [];
+    for (const item of Array.isArray(result?.contents) ? result.contents : []) {
+      const mimeType = typeof item?.mimeType === 'string' ? item.mimeType.slice(0, 120) : '';
+      if (typeof item?.text === 'string') {
+        contents.push({ uri: typeof item.uri === 'string' ? item.uri : target, mimeType, text: item.text.slice(0, 12000) });
+      } else if (typeof item?.blob === 'string') {
+        // 二进制资源不塞进上下文；只返回元信息，避免把大段 base64 发给模型。
+        contents.push({ uri: typeof item.uri === 'string' ? item.uri : target, mimeType, blobOmitted: true, bytes: Math.floor(item.blob.length * 3 / 4) });
+      }
+    }
+    return { server: id, uri: target, contents };
+  }
+
+  async function getPrompt(promptName, args = {}) {    await initialize();
     const result = await request('prompts/get', {
       name: promptName,
       arguments: args && typeof args === 'object' && !Array.isArray(args) ? args : {}
     }, toolTimeoutMs);
     const parts = [];
+    const images = [];
     for (const message of Array.isArray(result?.messages) ? result.messages : []) {
       const content = message?.content;
       if (content?.type === 'text' && typeof content.text === 'string') parts.push(content.text);
-      else if (content?.type === 'image') parts.push('[图片内容已省略]');
+      else if (content?.type === 'image') {
+        const saved = await saveImage(content);
+        if (saved) {
+          images.push(saved);
+          parts.push(`[图片已保存：${saved.path}]`);
+        } else {
+          parts.push('[图片内容已省略]');
+        }
+      }
       else if (content?.type === 'resource' && typeof content.resource?.text === 'string') parts.push(content.resource.text);
     }
     return {
       server: id,
       prompt: promptName,
       description: typeof result?.description === 'string' ? result.description.slice(0, 600) : '',
-      content: parts.join('\n\n').trim().slice(0, 12000)
+      content: parts.join('\n\n').trim().slice(0, 12000),
+      ...(images.length ? { images } : {})
     };
   }
 
@@ -285,20 +555,47 @@ export function createMcpClient({ id, name, command, args = [], cwd, env, timeou
     await initialize();
     const result = await request('tools/call', { name: toolName, arguments: args && typeof args === 'object' && !Array.isArray(args) ? args : {} }, timeout);
     const parts = [];
+    const images = [];
     for (const item of Array.isArray(result?.content) ? result.content : []) {
       if (item?.type === 'text' && typeof item.text === 'string') parts.push(item.text);
-      else if (item?.type === 'image') parts.push('[图片结果已省略]');
+      else if (item?.type === 'image') {
+        const saved = await saveImage(item);
+        if (saved) {
+          images.push(saved);
+          parts.push(`[图片已保存：${saved.path}]`);
+        } else {
+          parts.push('[图片结果已省略]');
+        }
+      }
       else if (item?.type === 'resource' && typeof item.resource?.text === 'string') parts.push(item.resource.text);
     }
     if (result?.structuredContent && typeof result.structuredContent === 'object') parts.push(JSON.stringify(result.structuredContent));
     const text = parts.join('\n').trim().slice(0, 12000);
     if (result?.isError) throw Object.assign(new Error(text || 'MCP 工具返回错误'), { code: 'MCP_TOOL_ERROR' });
-    return { server: id, tool: toolName, content: text || '(空结果)', ...(result?.structuredContent ? { structuredContent: result.structuredContent } : {}) };
+    return {
+      server: id,
+      tool: toolName,
+      content: text || '(空结果)',
+      ...(result?.structuredContent ? { structuredContent: result.structuredContent } : {}),
+      ...(images.length ? { images } : {})
+    };
   }
 
   async function close() {
     closed.add(id);
     rejectAll('MCP 客户端已关闭');
+    if (isHttp && sessionId) {
+      const sid = sessionId;
+      sessionId = '';
+      // Streamable HTTP 用 DELETE 结束会话；服务端不支持就忽略。
+      try {
+        await fetchImpl(httpUrl, {
+          method: 'DELETE',
+          headers: { ...headerValues, 'mcp-session-id': sid },
+          signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(3000) : undefined
+        });
+      } catch { /* ignore */ }
+    }
     if (child) {
       try { child.stdin?.end?.(); } catch { /* ignore */ }
       try { child.kill(); } catch { /* ignore */ }
@@ -307,7 +604,7 @@ export function createMcpClient({ id, name, command, args = [], cwd, env, timeou
     initialized = false;
   }
 
-  return { id, name: name || id, initialize, listTools, listPrompts, getPrompt, callTool, close, get stderr() { return stderr; } };
+  return { id, name: name || id, transport: isHttp ? 'http' : 'stdio', initialize, listTools, listPrompts, listResources, readResource, getPrompt, callTool, close, get stderr() { return stderr; }, get protocolVersion() { return negotiatedProtocolVersion; } };
 }
 
 // 参数层扫描字符串里的 http(s) URL（递归数组/对象，限深度与条数）。
@@ -329,12 +626,13 @@ function urlsInArgs(value, found = [], depth = 0) {
 }
 
 // 工具桥：把多个 MCP 服务器的工具映射成 model.js 能识别的 function schema。
-export function createMcpBridge({ servers = [], spawnImpl = spawn, timeoutMs = 30000, toolTimeoutMs = 120000, onEvent, networkAllowlistEnabled = process.env.LAGENT_MCP_NETWORK_ALLOWLIST === '1', audit = null } = {}) {
+export function createMcpBridge({ servers = [], spawnImpl = spawn, timeoutMs = 30000, toolTimeoutMs = 120000, onEvent, networkAllowlistEnabled = process.env.LAGENT_MCP_NETWORK_ALLOWLIST === '1', audit = null, imageDir = null } = {}) {
   const clients = new Map();
   const mapping = new Map();
   const proxies = new Map();
   const serverById = new Map(servers.map(server => [server.id || server.name, server]));
   const promptRows = [];
+  const resourceRows = [];
   const health = [];
 
   const auditEntry = entry => {
@@ -366,8 +664,14 @@ export function createMcpBridge({ servers = [], spawnImpl = spawn, timeoutMs = 3
       let proxy = null;
       let client = null;
       try {
-        if (networkAllowlistEnabled) proxy = await startProxy(server);
-        client = createMcpClient({ ...server, env: proxy ? proxyEnv(server, proxy) : server.env, id: server.id || server.name, spawnImpl, timeoutMs, toolTimeoutMs });
+        if (networkAllowlistEnabled && server.transport !== 'http') proxy = await startProxy(server);
+        if (networkAllowlistEnabled && server.transport === 'http') {
+          const host = new URL(server.url).hostname;
+          if (!isLoopbackHost(host) && !hostAllowed(host, server.networkAllowlist)) {
+            throw Object.assign(error(`MCP HTTP 主机不在网络白名单：${host}`, 403), { code: 'MCP_HOST_DENIED' });
+          }
+        }
+        client = createMcpClient({ ...server, env: proxy ? proxyEnv(server, proxy) : server.env, id: server.id || server.name, spawnImpl, timeoutMs, toolTimeoutMs, imageDir });
         clients.set(server.id, client);
         await client.initialize();
         const tools = await client.listTools();
@@ -378,13 +682,17 @@ export function createMcpBridge({ servers = [], spawnImpl = spawn, timeoutMs = 3
           if (mode === 'list' && !allowed.has(tool.name)) continue;
           const exposed = `mcp__${sanitizeMcpToolName(server.id)}__${sanitizeMcpToolName(tool.name)}`;
           if (mapping.has(exposed)) continue;
-          mapping.set(exposed, { serverId: server.id, tool: tool.name, description: tool.description, inputSchema: tool.inputSchema });
+          mapping.set(exposed, { serverId: server.id, tool: tool.name, description: tool.description, inputSchema: tool.inputSchema, approval: server.approval });
         }
-        // prompts 是可选能力；单个服务器不支持或列失败，不影响工具桥。
+        // prompts / resources 都是可选能力；单个服务器不支持或列失败，不影响工具桥。
         try {
           const prompts = await client.listPrompts();
           for (const prompt of prompts) promptRows.push({ serverId: server.id, serverName: server.name || server.id, ...prompt });
         } catch { /* 该服务器没有可用的 prompts。 */ }
+        try {
+          const resources = await client.listResources();
+          for (const resource of resources) resourceRows.push({ serverId: server.id, serverName: server.name || server.id, ...resource });
+        } catch { /* 该服务器没有可用的 resources。 */ }
         health.push({ id: server.id, name: server.name, ok: true, tools: tools.length });
         onEvent?.({ type: 'mcp', server: server.id, ok: true, tools: tools.length });
       } catch (failure) {
@@ -420,6 +728,9 @@ export function createMcpBridge({ servers = [], spawnImpl = spawn, timeoutMs = 3
 
   function owns(name) { return mapping.has(name); }
 
+  // 只对显式配置 approval=always 的服务器按次询问；默认保持旧行为，避免破坏现有任务。
+  function requiresApproval(name) { return mapping.get(name)?.approval === 'always'; }
+
   async function call(name, args) {
     const entry = mapping.get(name);
     if (!entry) throw error(`未知 MCP 工具：${name}`, 404);
@@ -447,6 +758,12 @@ export function createMcpBridge({ servers = [], spawnImpl = spawn, timeoutMs = 3
     return client.getPrompt(name, args);
   }
 
+  async function readResource(serverId, uri) {
+    const client = clients.get(serverId);
+    if (!client) throw error('MCP 服务器已断开', 409);
+    return client.readResource(uri);
+  }
+
   async function close() {
     await Promise.all([...clients.values()].map(client => client.close().catch(() => {})));
     await Promise.all([...proxies.values()].map(proxy => proxy.close().catch(() => {})));
@@ -454,7 +771,8 @@ export function createMcpBridge({ servers = [], spawnImpl = spawn, timeoutMs = 3
     proxies.clear();
     mapping.clear();
     promptRows.length = 0;
+    resourceRows.length = 0;
   }
 
-  return { connect, schemas, toolNames, owns, call, prompts: () => promptRows.slice(), getPrompt, close, health: () => health.slice(), toolCount: () => mapping.size };
+  return { connect, schemas, toolNames, owns, requiresApproval, call, prompts: () => promptRows.slice(), resources: () => resourceRows.slice(), getPrompt, readResource, close, health: () => health.slice(), toolCount: () => mapping.size };
 }

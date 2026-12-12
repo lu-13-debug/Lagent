@@ -1,6 +1,6 @@
 import express from 'express';
 import path from 'node:path';
-import { timingSafeEqual } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { createWorkEngine } from './engine.js';
 import { createBackupService } from './backup.js';
 import { scanHistoricalUsage } from './session-usage.js';
@@ -10,6 +10,8 @@ import { createJsonlArchive } from './run-events-archive.js';
 import { createMemoryNotes } from './memory-notes.js';
 import { createMemoryCapture } from './memory-capture.js';
 import { createMemoryInjection } from './memory-inject.js';
+import { createMemoryDreamScheduler } from './memory-dream-scheduler.js';
+import { createMemoryPages } from './memory-pages.js';
 import { registerMemoryRoutes } from './memory-routes.js';
 import { createApprovalService } from './approvals.js';
 import { createAttentionService } from './attention.js';
@@ -277,14 +279,37 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     staleReviewLimit: positiveInt(process.env.LAGENT_MEMORY_DREAM_STALE_LIMIT, 3)
   });
   const memoryCapture = createMemoryCapture({ store, memoryNotes });
+  const memoryPages = createMemoryPages(store, { ownerId });
   const memoryInjection = createMemoryInjection({
     store,
     memoryNotes,
+    memoryPages,
     maxLines: positiveInt(process.env.LAGENT_MEMORY_INJECT_MAX_LINES, 200),
     maxBytes: positiveInt(process.env.LAGENT_MEMORY_INJECT_MAX_BYTES, 8 * 1024),
     minConfidence: confidenceValue(process.env.LAGENT_MEMORY_INJECT_MIN_CONFIDENCE, 0.5)
   });
-  const engine=createWorkEngine(store,executor,publish,{planner,windowBridge,workspace,brain,runEvents,approvals,checkpoints,worktrees,memoryNotes,memoryCapture,memoryInjection,nodeHub:()=>app.locals.nodeHub,outboxEnabled:process.env.LAGENT_WORK_OUTBOX==='1',home,ownerId,marketDir,marketRemoteUrl});
+  const engine=createWorkEngine(store,executor,publish,{planner,windowBridge,workspace,brain,runEvents,approvals,checkpoints,worktrees,memoryNotes,memoryCapture,memoryPages,memoryInjection,nodeHub:()=>app.locals.nodeHub,outboxEnabled:process.env.LAGENT_WORK_OUTBOX==='1',home,ownerId,marketDir,marketRemoteUrl});
+  // 定时 dreaming 默认关闭；只有显式给出正数间隔才启动，避免后台无端消耗。
+  const memoryDreamScheduler = createMemoryDreamScheduler({
+    engine,
+    notes: memoryNotes,
+    intervalMs: positiveInt(process.env.LAGENT_MEMORY_DREAM_INTERVAL_MS, 0),
+    runOnStart: process.env.LAGENT_MEMORY_DREAM_ON_START === '1',
+    log: ({ projectId, error }) => {
+      try {
+        store.put('work-audit', {
+          id: randomUUID(),
+          ticketId: null,
+          action: 'memory/dream-scheduled',
+          executor: 'scheduler',
+          at: new Date().toISOString(),
+          result: 'failed',
+          reason: `${projectId}: ${error}`.slice(0, 200)
+        });
+      } catch { /* 审计失败不影响调度。 */ }
+    }
+  });
+  if (memoryOn) memoryDreamScheduler.start();
   registerMemoryRoutes(app,{engine,enabled:memoryOn});
   // 附件落在项目 .lagent/attachments 下；非项目或远端项目落到 data 目录，agent 只拿名称与提取文本。
   const attachments=createAttachmentService({dataDir:path.dirname(store.dbPath),projectOf:id=>{try{return engine.getProject(id);}catch{return null;}}});
@@ -540,6 +565,40 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
       workspaces:node.workspaces
     }))
   }));
+  // 统一环境视图：本机 + 远程节点，带能力状态与项目数，供选择器一次读完。
+  app.get('/api/work/environments',(_req,res)=>{
+    let agents=[];
+    try{agents=executor.list();}catch{agents=[];}
+    const projects=engine.listProjects();
+    res.json({
+      defaultEnvironmentId:'local',
+      environments:[
+        {
+          id:'local',kind:'local',name:'本机',online:true,
+          capabilities:{
+            executors:agents.map(agent=>({id:agent.id,name:agent.name,available:agent.available!==false})),
+            executorsAvailable:agents.filter(agent=>agent.available!==false).length,
+            filesystem:true,worktree:true
+          },
+          projects:projects.filter(project=>!project.nodeId).length
+        },
+        ...(app.locals.nodeHub?.listNodes?.()||[]).map(node=>{
+          const online=Date.now()-node.lastSeen<90_000;
+          return {
+            id:`node:${node.nodeId}`,kind:'remote',nodeId:node.nodeId,
+            name:node.detected?.hostname||node.detected?.deviceName||node.nodeId.slice(0,8),
+            online,lastSeen:node.lastSeen,
+            capabilities:{
+              executors:(node.agents||[]).map(agent=>({id:agent.id||agent.name,name:agent.name,available:true})),
+              executorsAvailable:(node.agents||[]).length,
+              detected:node.detected||{},workspaces:node.workspaces||[],filesystem:true
+            },
+            projects:projects.filter(project=>project.nodeId===node.nodeId).length
+          };
+        })
+      ]
+    });
+  });
   app.get('/api/work/projects',(_req,res)=>res.json({projects:engine.listProjects()}));
   if(allowFilesystemBrowser)app.get('/api/work/files',(req,res)=>res.json(engine.listDirectory({path:req.query?.path})));
   app.post('/api/work/projects',(req,res)=>{
@@ -657,6 +716,27 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   app.get('/api/work/reviews/diff',(req,res)=>{
     try{res.json(reviews.diffFor({threadId:req.query?.threadId||'',workspaceId:req.query?.workspaceId||''}));}
     catch(error){workspaceError(res,error,'读取评审 diff 失败');}
+  });
+  // 评审台：文件暂存状态、Stage / Unstage、Revert、推送与一键 PR。
+  app.get('/api/work/reviews/files',(req,res)=>{
+    try{res.json(reviews.reviewFiles({workspaceId:req.query?.workspaceId||''}));}
+    catch(error){workspaceError(res,error,'读取工作区文件失败');}
+  });
+  app.post('/api/work/reviews/stage',(req,res)=>{
+    try{res.json(reviews.stage(req.body||{}));}
+    catch(error){workspaceError(res,error,'更新暂存区失败');}
+  });
+  app.post('/api/work/reviews/revert',(req,res)=>{
+    try{res.json(reviews.revert(req.body||{}));}
+    catch(error){workspaceError(res,error,'撤销改动失败');}
+  });
+  app.get('/api/work/reviews/pull-request',(req,res)=>{
+    try{res.json({preview:reviews.pullRequestPreview({workspaceId:req.query?.workspaceId||'',base:req.query?.base||'',title:req.query?.title||'',body:req.query?.body||''})});}
+    catch(error){workspaceError(res,error,'生成 PR 预览失败');}
+  });
+  app.post('/api/work/reviews/pull-request',async(req,res)=>{
+    try{res.json({pullRequest:await reviews.createPullRequest(req.body||{})});}
+    catch(error){workspaceError(res,error,'创建 PR 失败');}
   });
   app.get('/api/work/reviews/prompt',(req,res)=>{
     try{res.json(reviews.preview({threadId:req.query?.threadId||'',workspaceId:req.query?.workspaceId||''}));}
@@ -832,7 +912,13 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     catch(error){res.status(error?.status||500).json({error:error?.message||'评测失败'});}
   });
   // 黄金集 / 真实模型评测报告：只读落盘文件，供运行页展示。
-  app.get('/api/work/eval-reports',(req,res)=>res.json({reports:evalReports.list({limit:Number(req.query?.limit)||20})}));
+  app.get('/api/work/eval-reports',(req,res)=>res.json({reports:evalReports.list({
+    limit:Number(req.query?.limit)||20,
+    executorId:req.query?.executorId||'',
+    projectId:req.query?.projectId||'',
+    version:req.query?.version||''
+  })}));
+  app.get('/api/work/eval-reports/environments',(req,res)=>res.json({environments:evalReports.environments({limit:Number(req.query?.limit)||20})}));
   app.get('/api/work/eval-reports/:id',(req,res)=>{
     try{res.json({report:evalReports.get(req.params.id)});}
     catch(error){res.status(error?.status||500).json({error:error?.message||'读取评测报告失败'});}
@@ -960,14 +1046,16 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   app.post('/api/work/mcp/servers',(req,res)=>{
     const body=req.body||{};
     const [row]=normalizeMcpServers([{...body,id:body.name}],{workspace:workspace||undefined,env:process.env});
-    if(!row)throw Object.assign(new Error('MCP 服务器配置无效：需要名称、允许的命令（node/npx/python/uvx 等）和参数'),{status:400});
+    if(!row)throw Object.assign(new Error('MCP 服务器配置无效：需要名称，以及允许的命令或 https/本机 http 地址'),{status:400});
     const rows=mcpRows();
     const previous=rows.find(item=>item.id===row.id);
     // 同名保存保留插件来源标记，否则编辑一次就会变成手动配置，市场也不再认它。
-    const next={...(body.env&&typeof body.env==='object'?{env:row.env}:{}),id:row.id,name:row.name,command:row.command,args:row.args,enabled:row.enabled,toolsMode:row.toolsMode,tools:row.tools||[],networkAllowlist:row.networkAllowlist,...(row.cwd?{cwd:row.cwd}:{}),...(previous?.pluginId?{pluginId:previous.pluginId,pluginName:previous.pluginName||''}:{})};
+    const next=row.transport==='http'
+      ? {id:row.id,name:row.name,transport:'http',url:row.url,headers:body.headers&&typeof body.headers==='object'?row.headers:(previous?.headers||{}),enabled:row.enabled,toolsMode:row.toolsMode,tools:row.tools||[],approval:row.approval,networkAllowlist:row.networkAllowlist,...(previous?.pluginId?{pluginId:previous.pluginId,pluginName:previous.pluginName||''}:{})}
+      : {...(body.env&&typeof body.env==='object'?{env:row.env}:{}),id:row.id,name:row.name,command:row.command,args:row.args,enabled:row.enabled,toolsMode:row.toolsMode,tools:row.tools||[],approval:row.approval,networkAllowlist:row.networkAllowlist,...(row.cwd?{cwd:row.cwd}:{}),...(previous?.pluginId?{pluginId:previous.pluginId,pluginName:previous.pluginName||''}:{})};
     // 命令/参数/环境/白名单变了必须再确认一次，避免同名服务器被悄悄换成别的可执行文件。
     if(mcpChangeRequiresConfirmation(previous,next,body.confirmChange===true)){
-      return res.status(409).json({error:'MCP 服务器的命令、参数、环境变量或网络白名单已变化，请确认后重新保存',code:'MCP_CONFIG_CHANGED',server:previous?publicMcp(previous):null});
+      return res.status(409).json({error:'MCP 服务器的命令、参数、环境变量、地址或网络白名单已变化，请确认后重新保存',code:'MCP_CONFIG_CHANGED',server:previous?publicMcp(previous):null});
     }
     const rest=rows.filter(item=>item.id!==next.id);
     if(rest.length>=10)throw Object.assign(new Error('最多配置 10 个 MCP 服务器'),{status:429});
@@ -985,8 +1073,11 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     let configs;
     if(typeof input.name==='string'&&input.name.trim()){
       // 测试未保存的草稿：与保存走同一套白名单与路径校验。
-      const [row]=normalizeMcpServers([{...input,id:input.name}],{workspace:workspace||undefined,env:process.env});
-      if(!row)throw Object.assign(new Error('MCP 服务器配置无效：需要名称、允许的命令（node/npx/python/uvx 等）和参数'),{status:400});
+      // 编辑 HTTP 服务器时请求头留空表示沿用已保存值，测试也要用同一份配置。
+      const draft={...input,id:input.name};
+      if(draft.transport==='http'&&!draft.headers){const saved=mcpRows().find(item=>item.id===draft.id);if(saved?.headers)draft.headers=saved.headers;}
+      const [row]=normalizeMcpServers([draft],{workspace:workspace||undefined,env:process.env});
+      if(!row)throw Object.assign(new Error('MCP 服务器配置无效：需要名称，以及允许的命令或 https/本机 http 地址'),{status:400});
       configs=[row];
     }else{
       configs=loadMcpServers({store,ownerId,workspace:workspace||undefined,env:process.env});
@@ -995,6 +1086,29 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     const bridge=createMcpBridge({servers:configs});
     try{const result=await bridge.connect();res.json({ok:result.health.every(row=>row.ok),servers:result.health,tools:result.tools,schemas:bridge.schemas().map(row=>row.function.name),toolNames:bridge.toolNames()});}
     finally{await bridge.close().catch(()=>{});}
+  });
+  // MCP resources 是只读能力：按服务器列出，读取时只返回文本或二进制元信息。
+  app.get('/api/work/mcp/resources',async(req,res)=>{
+    try{
+      const id=typeof req.query?.server==='string'?req.query.server.trim():'';
+      const row=mcpRows().find(item=>item.id===id);
+      if(!row)throw Object.assign(new Error('MCP 服务器不存在'),{status:404});
+      const bridge=createMcpBridge({servers:[row]});
+      try{await bridge.connect();res.json({resources:bridge.resources()});}
+      finally{await bridge.close().catch(()=>{});}
+    }catch(error){apiError(res,error,'读取 MCP 资源失败');}
+  });
+  app.get('/api/work/mcp/resources/read',async(req,res)=>{
+    try{
+      const id=typeof req.query?.server==='string'?req.query.server.trim():'';
+      const uri=typeof req.query?.uri==='string'?req.query.uri.trim():'';
+      const row=mcpRows().find(item=>item.id===id);
+      if(!row)throw Object.assign(new Error('MCP 服务器不存在'),{status:404});
+      if(!uri||uri.length>2000||/[\r\n\0]/.test(uri))throw Object.assign(new Error('资源 URI 无效'),{status:400});
+      const bridge=createMcpBridge({servers:[row]});
+      try{await bridge.connect();res.json({resource:await bridge.readResource(id,uri)});}
+      finally{await bridge.close().catch(()=>{});}
+    }catch(error){apiError(res,error,'读取 MCP 资源失败');}
   });
   // 工具注册表：执行器、MCP 工具、技能与内置工具的统一清单；启停只写注册表，不改执行器。
   const toolRegistry=createToolRegistry({
@@ -1013,6 +1127,11 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   app.get('/api/work/tools/registry/:id',(req,res)=>{
     try{res.json({tool:toolRegistry.find(req.params.id)});}
     catch(error){res.status(error?.status||404).json({error:error?.message||'工具不存在'});}
+  });
+  // 每个 MCP 工具 / 技能自带的最小自检；不执行工具、不产生外部副作用。
+  app.post('/api/work/tools/registry/:id/smoke',(req,res)=>{
+    try{res.json({smoke:toolRegistry.smoke(req.params.id)});}
+    catch(error){res.status(error?.status||500).json({error:error?.message||'自检失败'});}
   });
   app.post('/api/work/tools/registry/:id/state',(req,res)=>{
     try{
@@ -1391,5 +1510,5 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     registerMcpRoutes(app,{engine,gateway:mobileGateway,ownerId:mobileOwnerId,windowBridge,mcpTokens});
   }
   engine.recover();
-  return ()=>{live.close();stopRoutines();stopBackups();stopRunEvents?.();runEvents?.close();stopApprovals?.();approvals?.close();stopOrchestration?.();engine.close();events.close();enginesByWorkspace.delete(typeof workspace==='string'?workspace:'');};
+  return ()=>{memoryDreamScheduler.stop();live.close();stopRoutines();stopBackups();stopRunEvents?.();runEvents?.close();stopApprovals?.();approvals?.close();stopOrchestration?.();engine.close();events.close();enginesByWorkspace.delete(typeof workspace==='string'?workspace:'');};
 }

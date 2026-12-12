@@ -140,3 +140,24 @@ test('直接模式（无工作区）基于检查点基线评审', t => {
   assert.equal(review.line, 2);
   assert.match(reviews.preview({ threadId: 'th-d' }).prompt, /a\.txt:2/);
 });
+
+test('评审台服务：文件状态、Stage 与 Revert 只走隔离工作区', t => {
+  const { workspace, reviews } = fixture(t);
+  writeFileSync(join(workspace.path, 'a.txt'), 'one\nedited\n');
+  writeFileSync(join(workspace.path, 'b.txt'), 'new\n');
+
+  const state = reviews.reviewFiles({ workspaceId: workspace.id });
+  assert.deepEqual(state.files.map(file => file.path).sort(), ['a.txt', 'b.txt']);
+
+  const staged = reviews.stage({ workspaceId: workspace.id, paths: ['b.txt'], action: 'stage' });
+  assert.equal(staged.files.find(file => file.path === 'b.txt').staged, true);
+
+  assert.throws(() => reviews.revert({ workspaceId: workspace.id, paths: ['b.txt'] }), /显式确认/);
+  const reverted = reviews.revert({ workspaceId: workspace.id, paths: ['b.txt'], confirm: true });
+  assert.equal(reverted.files.some(file => file.path === 'b.txt'), false);
+
+  assert.throws(() => reviews.reviewFiles({ threadId: 'th-1' }), /只支持隔离工作区/);
+  const preview = reviews.pullRequestPreview({ workspaceId: workspace.id, title: '评审台 PR' });
+  assert.equal(preview.title, '评审台 PR');
+  assert.match(reviews.pullRequestPreview({ workspaceId: workspace.id }).command, /gh pr create/);
+});

@@ -1,5 +1,5 @@
 import type { ModelUsageReport, Bootstrap, PublicReport, ModelCatalog, Runtime, Settings, User } from './types';
-import type { WorkAction, WorkAcceptance, WorkApproval, WorkAttentionSettings, WorkAttentionSnapshot, WorkBootstrap, WorkCheckpoint, WorkCheckpointPreview, WorkCheckpointRestore, WorkWorktree, WorkDiff, WorkLineReview, WorkLineReviewPrompt, WorkLineReviewSendResult, WorkAgentBundle, WorkMarketRemote, WorkToolEntry, WorkToolSummary, WorkWorkflow, WorkWorkflowStep, WorkEval, WorkConversation, WorkConversationSummary, WorkImChannel, WorkImConfig, WorkLibraryPreview, WorkLibrarySync, WorkLiveFrame, WorkLiveSession, WorkMcpServer, WorkMcpToken, WorkPlan, WorkPlanStep, WorkPlugins, WorkMarketCatalog, WorkMarketPlugin, WorkInstalledPlugin, WorkCommand, WorkCommandInvocation, WorkCommandPalette, WorkPolicy, WorkProfile, WorkProfilesActive, WorkProject, WorkProjectBrief, WorkProjectChange, WorkProjectChat, WorkProjectFileList, WorkProjectFilePreview, WorkProjectFileSearch, WorkProjectMemory, WorkProjectSession, WorkPromptOption, WorkReportDetail, WorkReportList, WorkReview, WorkRoomMessage, WorkRosterEntry, WorkRoutine, WorkRun, WorkSkill, WorkSkillCatalogEntry, WorkSkillPreview, WorkSkillScope, WorkTaskAnalysis, WorkTaskContract, WorkOrchestrationAttempt, WorkOrchestrationGate, WorkOrchestrationTask, WorkWorkersView, WorkGithubConnectorStatus, WorkGithubConnectorUpdate, WorkBotProfile, WorkNode, WorkPairingCode, WorkTeam, WorkTeamRoom, WorkTeamTemplate, WorkThread, WorkThreadSummary, WorkThreadTimelineRow, WorkTicket, WorkTicketDetail, WorkTrace, WorkUsageReport, WorkEvalReport, WorkEvalReportMeta, WorkVerifySpec, WorkMemoryNote, WorkMemorySetting, WorkMemorySnapshot, WorkMemoryStats, WorkMemoryDream } from './superagent';
+import type { WorkAction, WorkAcceptance, WorkApproval, WorkAttentionSettings, WorkAttentionSnapshot, WorkBootstrap, WorkCheckpoint, WorkCheckpointPreview, WorkCheckpointRestore, WorkWorktree, WorkDiff, WorkLineReview, WorkLineReviewPrompt, WorkLineReviewSendResult, WorkReviewFiles, WorkPullRequestPreview, WorkAgentBundle, WorkMarketRemote, WorkToolEntry, WorkToolSmoke, WorkToolSummary, WorkWorkflow, WorkWorkflowStep, WorkEval, WorkConversation, WorkConversationSummary, WorkImChannel, WorkImConfig, WorkLibraryPreview, WorkLibrarySync, WorkLiveFrame, WorkLiveSession, WorkMcpServer, WorkMcpToken, WorkMcpResource, WorkMcpResourceRead, WorkPlan, WorkPlanStep, WorkPlugins, WorkMarketCatalog, WorkMarketPlugin, WorkInstalledPlugin, WorkCommand, WorkCommandInvocation, WorkCommandPalette, WorkPolicy, WorkProfile, WorkProfilesActive, WorkProject, WorkProjectBrief, WorkProjectChange, WorkProjectChat, WorkProjectFileList, WorkProjectFilePreview, WorkProjectFileSearch, WorkProjectMemory, WorkProjectSession, WorkPromptOption, WorkReportDetail, WorkReportList, WorkReview, WorkRoomMessage, WorkRosterEntry, WorkRoutine, WorkRun, WorkSkill, WorkSkillCatalogEntry, WorkSkillPreview, WorkSkillScope, WorkTaskAnalysis, WorkTaskContract, WorkOrchestrationAttempt, WorkOrchestrationGate, WorkOrchestrationTask, WorkWorkersView, WorkGithubConnectorStatus, WorkGithubConnectorUpdate, WorkBotProfile, WorkNode, WorkEnvironment, WorkPairingCode, WorkTeam, WorkTeamRoom, WorkTeamTemplate, WorkThread, WorkThreadSummary, WorkThreadTimelineRow, WorkTicket, WorkTicketDetail, WorkTrace, WorkUsageReport, WorkEvalReport, WorkEvalReportMeta, WorkEvalEnvironment, WorkVerifySpec, WorkMemoryNote, WorkMemorySetting, WorkMemorySnapshot, WorkMemoryStats, WorkMemoryDream, WorkMemoryDreamRun, WorkMemoryPage, WorkMemoryPageGraph } from './superagent';
 
 const sessionExpiredListeners = new Set<() => void>();
 let sessionBoundary = 0;
@@ -73,8 +73,9 @@ export const api = {
     if (options.enabled !== undefined) params.set('enabled', options.enabled ? '1' : '0');
     return request<{ tools: WorkToolEntry[]; summary: WorkToolSummary; sources: string[] }>(`/work/tools/registry${params.size ? `?${params}` : ''}`);
   },
-  workSetToolState: (id: string, input: { enabled?: boolean; risk?: 'low' | 'medium' | 'high' }) => request<{ tool: WorkToolEntry }>(`/work/tools/registry/${encodeURIComponent(id)}/state`, { method: 'POST', body: JSON.stringify(input) }),
+  workSetToolState: (id: string, input: { enabled?: boolean; risk?: 'low' | 'medium' | 'high'; approveSchema?: boolean }) => request<{ tool: WorkToolEntry }>(`/work/tools/registry/${encodeURIComponent(id)}/state`, { method: 'POST', body: JSON.stringify(input) }),
   workResetToolState: (id: string) => request<{ tool: WorkToolEntry }>(`/work/tools/registry/${encodeURIComponent(id)}/state`, { method: 'DELETE' }),
+  workSmokeTool: (id: string) => request<{ smoke: WorkToolSmoke }>(`/work/tools/registry/${encodeURIComponent(id)}/smoke`, { method: 'POST' }),
   workPublishAgentBundle: (input: { name: string; description?: string; executorId: string; permission: 'read' | 'workspace' | 'full'; instructions?: string[]; skills?: string[] }) =>
     request<{ listing: WorkAgentBundle }>('/work/agent-market/publish', { method: 'POST', body: JSON.stringify(input) }),
   workInstallAgentBundle: (id: string) => request<{ listing: WorkAgentBundle; profile: { id: string; name: string } }>(`/work/agent-market/${encodeURIComponent(id)}/install`, { method: 'POST', body: '{}' }),
@@ -86,8 +87,16 @@ export const api = {
   workEvals: (limit = 20) => request<{ evals: WorkEval[] }>(`/work/evals?limit=${limit}`),
   workEval: (id: string) => request<{ eval: WorkEval }>(`/work/evals/${encodeURIComponent(id)}`),
   workEvaluate: (input: { ticketIds?: string[]; name?: string; limit?: number } = {}) => request<{ eval: WorkEval }>('/work/evals', { method: 'POST', body: JSON.stringify(input) }),
-  workEvalReports: (limit = 20) => request<{ reports: WorkEvalReportMeta[] }>(`/work/eval-reports?limit=${limit}`),
+  workEvalReports: (limit = 20, filters: { executorId?: string; projectId?: string; version?: string } = {}) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (filters.executorId) params.set('executorId', filters.executorId);
+    if (filters.projectId) params.set('projectId', filters.projectId);
+    if (filters.version) params.set('version', filters.version);
+    return request<{ reports: WorkEvalReportMeta[] }>(`/work/eval-reports?${params}`);
+  },
   workEvalReport: (id: string) => request<{ report: WorkEvalReport }>(`/work/eval-reports/${encodeURIComponent(id)}`),
+  workEvalEnvironments: (limit = 20) => request<{ environments: WorkEvalEnvironment[] }>(`/work/eval-reports/environments?limit=${limit}`),
+  workTelemetry: () => request<{ startedAt: string; uptimeMs: number; commands: Record<string, number>; attachments: Record<string, number>; previews: Record<string, number> }>('/work/telemetry'),
   workSetIsolation: (id: string, mode: 'direct' | 'worktree') => request<{ project: WorkProject }>(`/work/projects/${encodeURIComponent(id)}/isolation`, { method: 'POST', body: JSON.stringify({ mode }) }),
   workProjectWorktrees: (id: string, status = 'active') => request<{ worktrees: WorkWorktree[] }>(`/work/projects/${encodeURIComponent(id)}/worktrees?status=${encodeURIComponent(status)}`),
   workWorktree: (id: string) => request<{ workspace: WorkWorktree }>(`/work/workspaces/${encodeURIComponent(id)}`),
@@ -125,6 +134,21 @@ export const api = {
   },
   workSendReviews: (input: { threadId?: string; workspaceId?: string; executorId?: string; commentIds?: string[] }) =>
     request<WorkLineReviewSendResult>('/work/reviews/send', { method: 'POST', body: JSON.stringify(input) }),
+  workReviewFiles: (workspaceId: string) =>
+    request<WorkReviewFiles>(`/work/reviews/files?workspaceId=${encodeURIComponent(workspaceId)}`),
+  workStageReviews: (input: { workspaceId: string; paths: string[]; action: 'stage' | 'unstage' }) =>
+    request<WorkReviewFiles>('/work/reviews/stage', { method: 'POST', body: JSON.stringify(input) }),
+  workRevertReviews: (input: { workspaceId: string; paths: string[]; confirm: true }) =>
+    request<WorkReviewFiles>('/work/reviews/revert', { method: 'POST', body: JSON.stringify(input) }),
+  workPullRequestPreview: (workspaceId: string, input: { base?: string; title?: string; body?: string } = {}) => {
+    const params = new URLSearchParams({ workspaceId });
+    if (input.base) params.set('base', input.base);
+    if (input.title) params.set('title', input.title);
+    if (input.body) params.set('body', input.body);
+    return request<{ preview: WorkPullRequestPreview }>(`/work/reviews/pull-request?${params}`);
+  },
+  workCreatePullRequest: (input: { workspaceId: string; base?: string; title?: string; body?: string; confirm: true }) =>
+    request<{ pullRequest: WorkPullRequestPreview }>('/work/reviews/pull-request', { method: 'POST', body: JSON.stringify(input) }),
   workRecordProjectChange: (id: string, input: { title?: string; summary?: string; files?: string[]; executorId?: string; ticketId?: string }) => request<{ change: WorkProjectChange }>(`/work/projects/${encodeURIComponent(id)}/changes`, { method: 'POST', body: JSON.stringify(input) }),
   workDeleteProjectChange: (projectId: string, changeId: string) => request<{ id: string }>(`/work/projects/${encodeURIComponent(projectId)}/changes/${encodeURIComponent(changeId)}`, { method: 'DELETE' }),
   workProjectMemory: (id: string, options?: { query?: string; scope?: string; limit?: number }) => {
@@ -146,10 +170,15 @@ export const api = {
   },
   workMemoryNoteDecision: (noteId: string, decision: 'approve' | 'reject') => request<{ note: WorkMemoryNote; snapshot?: WorkMemorySnapshot | null }>(`/work/memory-notes/${encodeURIComponent(noteId)}/decision`, { method: 'POST', body: JSON.stringify({ decision }) }),
   workMemoryRetireNote: (noteId: string) => request<{ note: WorkMemoryNote; snapshot?: WorkMemorySnapshot | null }>(`/work/memory-notes/${encodeURIComponent(noteId)}/retire`, { method: 'POST' }),
+  workMemoryNoteScope: (noteId: string, scope: 'project' | 'user' | 'agent' | 'session', scopeKey = '') => request<{ note: WorkMemoryNote }>(`/work/memory-notes/${encodeURIComponent(noteId)}/scope`, { method: 'POST', body: JSON.stringify({ scope, ...(scopeKey ? { scopeKey } : {}) }) }),
   workMemorySnapshots: (projectId: string, limit = 20) => request<{ snapshots: WorkMemorySnapshot[] }>(`/work/projects/${encodeURIComponent(projectId)}/injected-snapshots?limit=${limit}`),
   workMemorySnapshot: (projectId: string, snapshotId: string) => request<WorkMemorySnapshot>(`/work/projects/${encodeURIComponent(projectId)}/injected-snapshots/${encodeURIComponent(snapshotId)}`),
   workRollbackMemorySnapshot: (projectId: string, snapshotId: string) => request<{ snapshot: WorkMemorySnapshot }>(`/work/projects/${encodeURIComponent(projectId)}/injected-snapshots/${encodeURIComponent(snapshotId)}/rollback`, { method: 'POST' }),
   workMemoryDream: (projectId: string) => request<{ dream: WorkMemoryDream }>(`/work/projects/${encodeURIComponent(projectId)}/memory-dream`, { method: 'POST' }),
+  workMemoryDreams: (projectId: string) => request<{ dreams: WorkMemoryDreamRun[] }>(`/work/projects/${encodeURIComponent(projectId)}/memory-dreams?limit=20`),
+  workMemoryPages: (projectId: string) => request<{ pages: WorkMemoryPage[]; graph: WorkMemoryPageGraph }>(`/work/projects/${encodeURIComponent(projectId)}/memory-pages`),
+  workSaveMemoryPage: (projectId: string, input: { title: string; body: string; writer: string; noteIds?: string[]; expectedVersion?: number }) => request<{ page: WorkMemoryPage; snapshot?: WorkMemorySnapshot | null }>(`/work/projects/${encodeURIComponent(projectId)}/memory-pages`, { method: 'POST', body: JSON.stringify(input) }),
+  workDeleteMemoryPage: (projectId: string, pageId: string, writer: string) => request<{ page: WorkMemoryPage; snapshot?: WorkMemorySnapshot | null }>(`/work/projects/${encodeURIComponent(projectId)}/memory-pages/${encodeURIComponent(pageId)}`, { method: 'DELETE', body: JSON.stringify({ writer }) }),
   workMemoryRecompile: (projectId: string) => request<{ snapshot: WorkMemorySnapshot | null }>(`/work/projects/${encodeURIComponent(projectId)}/memory-recompile`, { method: 'POST' }),
   workDeleteProject: (id: string) => request<{ id: string }>(`/work/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   workRenameProject: (id: string, name: string) => request<{ project: WorkProject }>(`/work/projects/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
@@ -212,6 +241,7 @@ export const api = {
     request<{ profile: WorkBotProfile }>(`/work/agents/${encodeURIComponent(executorId)}/profile`, { method: 'PUT', body: JSON.stringify(input) }),
   // P1-4 第二台电脑：节点清单、配对码、项目远程绑定。
   workNodes: () => request<{ nodes: WorkNode[] }>('/work/nodes'),
+  workEnvironments: () => request<{ defaultEnvironmentId: string; environments: WorkEnvironment[] }>('/work/environments'),
   workNodePair: () => request<WorkPairingCode>('/node/pair', { method: 'POST' }),
   workProjectBindRemote: (id: string, input: { nodeId: string; path: string }) =>
     request<{ project: WorkProject }>(`/work/projects/${encodeURIComponent(id)}/remote`, { method: 'PUT', body: JSON.stringify(input) }),
@@ -347,9 +377,11 @@ export const api = {
   workPostTeamRoomMessage: (id: string, input: { text: string; agent?: string; kind?: string }) => request<{ room: WorkTeamRoom; message: WorkRoomMessage }>(`/work/rooms/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify(input) }),
   workClaimTeamRoomTicket: (id: string, input: { ticketId: string; member: string }) => request<{ room: WorkTeamRoom }>(`/work/rooms/${encodeURIComponent(id)}/claims`, { method: 'POST', body: JSON.stringify(input) }),
   workMcpServers: () => request<{ servers: WorkMcpServer[]; projectConfig: boolean }>('/work/mcp/servers'),
-  addWorkMcpServer: (input: { name: string; command: string; args?: string[]; env?: Record<string, string>; toolsMode?: 'all' | 'list' | 'none'; tools?: string[]; networkAllowlist?: string[]; enabled?: boolean; confirmChange?: boolean }) => request<{ server: WorkMcpServer }>('/work/mcp/servers', { method: 'POST', body: JSON.stringify(input) }),
+  workMcpResources: (server: string) => request<{ resources: WorkMcpResource[] }>(`/work/mcp/resources?server=${encodeURIComponent(server)}`),
+  workReadMcpResource: (server: string, uri: string) => request<{ resource: WorkMcpResourceRead }>(`/work/mcp/resources/read?server=${encodeURIComponent(server)}&uri=${encodeURIComponent(uri)}`),
+  addWorkMcpServer: (input: { name: string; transport?: 'stdio' | 'http'; command?: string; args?: string[]; url?: string; headers?: Record<string, string>; env?: Record<string, string>; toolsMode?: 'all' | 'list' | 'none'; tools?: string[]; approval?: 'never' | 'always'; networkAllowlist?: string[]; enabled?: boolean; confirmChange?: boolean }) => request<{ server: WorkMcpServer }>('/work/mcp/servers', { method: 'POST', body: JSON.stringify(input) }),
   removeWorkMcpServer: (id: string) => request<{ ok: boolean; id: string }>(`/work/mcp/servers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  testWorkMcpServer: (input: { name: string; command: string; args?: string[]; env?: Record<string, string> }) => request<{ ok: boolean; tools?: number; schemas?: string[]; toolNames?: string[]; servers?: { id: string; ok: boolean; error?: string; tools?: number }[]; message?: string; error?: string }>('/work/mcp/test', { method: 'POST', body: JSON.stringify(input) }),
+  testWorkMcpServer: (input: { name: string; transport?: 'stdio' | 'http'; command?: string; args?: string[]; url?: string; headers?: Record<string, string>; env?: Record<string, string> }) => request<{ ok: boolean; tools?: number; schemas?: string[]; toolNames?: string[]; servers?: { id: string; ok: boolean; error?: string; tools?: number }[]; message?: string; error?: string }>('/work/mcp/test', { method: 'POST', body: JSON.stringify(input) }),
   workImConfig: () => request<WorkImConfig>('/work/im/config'),
   saveWorkImChannel: (input: { id?: string; name: string; kind: WorkImChannel['kind']; webhookUrl?: string; events?: string[]; enabled?: boolean; baseUrl?: string }) => request<{ channel: WorkImChannel }>(input.id ? `/work/im/channels/${encodeURIComponent(input.id)}` : '/work/im/channels', { method: input.id ? 'PATCH' : 'POST', body: JSON.stringify(input) }),
   deleteWorkImChannel: (id: string) => request<{ ok: boolean; id: string }>(`/work/im/channels/${encodeURIComponent(id)}`, { method: 'DELETE' }),

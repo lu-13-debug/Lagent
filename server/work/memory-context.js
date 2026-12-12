@@ -2,7 +2,7 @@
 // 只有存在可注入的经验笔记时才让位；否则继续用旧 digest，避免一开开关就“记忆丢失”。
 export function createProjectMemoryContext({ memory, memoryInjection = null } = {}) {
   return (project, options = {}) => {
-    if (memoryInjection?.ready?.(project.id)) return '';
+    if (memoryInjection?.ready?.(project.id, { agentId: options.executorId || '' })) return '';
     try {
       const digest = memory.digest(project.id, {
         limit: 6,

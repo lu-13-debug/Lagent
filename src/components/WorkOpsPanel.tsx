@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Activity, BookOpen, Bot, GitBranch, MessageSquare, Package, Play, RefreshCw, ShieldCheck, Sparkles, Square, Users } from 'lucide-react';
 import { api } from '../api';
-import type { WorkAgentBundle, WorkEval, WorkImChannel, WorkImConfig, WorkLibraryPreview, WorkLibrarySync, WorkLiveSession, WorkMarketRemote, WorkMcpServer, WorkProject, WorkRoutine, WorkRoutineKind, WorkRoutineSchedule, WorkTeamRoom, WorkWorkflow, WorkWorkflowStep } from '../superagent';
+import type { WorkAgentBundle, WorkEval, WorkImChannel, WorkImConfig, WorkLibraryPreview, WorkLibrarySync, WorkLiveSession, WorkMarketRemote, WorkMcpResource, WorkMcpResourceRead, WorkMcpServer, WorkProject, WorkRoutine, WorkRoutineKind, WorkRoutineSchedule, WorkTeamRoom, WorkWorkflow, WorkWorkflowStep } from '../superagent';
 import { Spinner } from './ui';
 import { AsyncRegion } from './AsyncRegion';
 import { STATUS_LABELS } from '../status';
@@ -367,8 +367,8 @@ function RoutinesPanel({ projectId, projects, executors, notify }: { projectId: 
 }
 
 // 测试结果只对当时那套连接配置有效；tools、enabled、confirmChange 不参与签名。
-function mcpSignatureOf(config: { name: string; command: string; args: string[]; env: Record<string, string> }) {
-  return JSON.stringify([config.name, config.command, config.args, Object.entries(config.env).sort(([left], [right]) => left.localeCompare(right))]);
+function mcpSignatureOf(config: { name: string; transport?: string; command?: string; args?: string[]; url?: string; headers?: Record<string, string>; env: Record<string, string> }) {
+  return JSON.stringify([config.name, config.transport || 'stdio', config.command || '', config.args || [], config.url || '', Object.entries(config.headers || {}).sort(([left], [right]) => left.localeCompare(right)), Object.entries(config.env).sort(([left], [right]) => left.localeCompare(right))]);
 }
 
 function McpPanel({ notify }: { notify: Notify }) {
@@ -376,13 +376,16 @@ function McpPanel({ notify }: { notify: Notify }) {
   const [busy, setBusy] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [draft, setDraft] = useState({ name: '', command: 'npx', args: '', env: '', networkAllowlist: '', toolsMode: 'all' as 'all' | 'list' | 'none', tools: [] as string[], confirmChange: false });
+  const [draft, setDraft] = useState({ name: '', transport: 'stdio' as 'stdio' | 'http', command: 'npx', args: '', url: '', headers: '', env: '', networkAllowlist: '', toolsMode: 'all' as 'all' | 'list' | 'none', approval: 'never' as 'never' | 'always', tools: [] as string[], confirmChange: false });
   // 测试连接总是发现全部工具；白名单只是其中的一个子集，编辑时可增删。
   const [availableTools, setAvailableTools] = useState<string[]>([]);
   const [testResult, setTestResult] = useState('');
   const [testedSignature, setTestedSignature] = useState('');
   const [testResultSignature, setTestResultSignature] = useState('');
   const [testOk, setTestOk] = useState(false);
+  const [resourcePanel, setResourcePanel] = useState<{ serverId: string; serverName: string; loading: boolean; error: string; items: WorkMcpResource[] } | null>(null);
+  const [resourceRead, setResourceRead] = useState<WorkMcpResourceRead | null>(null);
+  const [resourceReadBusy, setResourceReadBusy] = useState('');
   const sourceLabel = (server: WorkMcpServer) => server.source === 'plugin'
     ? `插件 ${server.pluginName || server.pluginId || ''}`.trim()
     : '手动添加';
@@ -400,19 +403,59 @@ function McpPanel({ notify }: { notify: Notify }) {
     finally { setLoading(false); }
   };
   useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+  // 资源列表按需连接服务器读取，避免每次打开面板都为所有服务器建立连接。
+  const openResources = async (server: WorkMcpServer) => {
+    setResourceRead(null);
+    setResourcePanel({ serverId: server.id, serverName: server.name, loading: true, error: '', items: [] });
+    try {
+      const result = await api.workMcpResources(server.id);
+      setResourcePanel(previous => previous && previous.serverId === server.id ? { ...previous, loading: false, items: result.resources } : previous);
+    } catch (cause) {
+      setResourcePanel(previous => previous && previous.serverId === server.id ? { ...previous, loading: false, error: (cause as Error).message || '读取资源失败' } : previous);
+    }
+  };
+  const readResource = async (uri: string) => {
+    if (!resourcePanel || resourceReadBusy) return;
+    setResourceReadBusy(uri);
+    try { setResourceRead((await api.workReadMcpResource(resourcePanel.serverId, uri)).resource); }
+    catch (cause) { notify((cause as Error).message, true); }
+    finally { setResourceReadBusy(''); }
+  };
   const input = () => ({
     name: draft.name.trim(),
-    command: draft.command.trim(),
-    args: draft.args.split(/\s+/).filter(Boolean),
-    env: Object.fromEntries(draft.env.split(/\s+/).filter(Boolean).map(item => { const index = item.indexOf('='); return index > 0 ? [item.slice(0, index), item.slice(index + 1)] : ['', '']; }).filter(([key]) => key)),
+    transport: draft.transport,
+    ...(draft.transport === 'http'
+      ? {
+          url: draft.url.trim(),
+          // 请求头一行一个，`Key: Value` 或 `KEY=VALUE`；值只留在本地配置里，不回显。
+          headers: draft.headers.trim()
+            ? Object.fromEntries(draft.headers.split(/\n/).map(line => {
+                const text = line.trim();
+                const index = text.indexOf(':') > 0 ? text.indexOf(':') : text.indexOf('=');
+                return index > 0 ? [text.slice(0, index).trim(), text.slice(index + 1).trim()] : ['', ''];
+              }).filter(([key, value]) => key && value))
+            // 编辑时留空表示沿用已保存的请求头，避免只改地址就把认证信息清掉。
+            : (editing?.transport === 'http' ? undefined : {}),
+          env: {} as Record<string, string>,
+          command: '',
+          args: [] as string[],
+        }
+      : {
+          command: draft.command.trim(),
+          args: draft.args.split(/\s+/).filter(Boolean),
+          url: '',
+          headers: {} as Record<string, string>,
+          env: Object.fromEntries(draft.env.split(/\s+/).filter(Boolean).map(item => { const index = item.indexOf('='); return index > 0 ? [item.slice(0, index), item.slice(index + 1)] : ['', '']; }).filter(([key]) => key)),
+        }),
     // 保存总是写明确的工具范围：all 全部放行、list 只放行勾选、none 完全不暴露。
     toolsMode: draft.toolsMode,
+    approval: draft.approval,
     tools: draft.toolsMode === 'list' ? draft.tools : [],
     // 网络白名单一行一个；只在 LAGENT_MCP_NETWORK_ALLOWLIST=1 时参与运行时拦截。
     networkAllowlist: draft.networkAllowlist.split(/\s|,|\n/).map(item => item.trim()).filter(Boolean),
     ...(editing ? { enabled: editing.enabled } : {})
   });
-  const connectionOf = (config: ReturnType<typeof input>) => ({ name: config.name, command: config.command, args: config.args, env: config.env });
+  const connectionOf = (config: ReturnType<typeof input>) => ({ name: config.name, transport: config.transport, command: config.command, args: config.args, url: config.url, headers: config.headers, env: config.env });
   const currentSignature = mcpSignatureOf(connectionOf(input()));
   const testSatisfied = testOk && testedSignature === currentSignature;
   // 输入的名称命中已保存服务器时，把它的工具范围载入草稿；改名等同于新建，不继承旧白名单。
@@ -420,7 +463,11 @@ function McpPanel({ notify }: { notify: Notify }) {
   useEffect(() => {
     setDraft(previous => ({
       ...previous,
+      transport: editing?.transport === 'http' ? 'http' : 'stdio',
+      url: editing?.transport === 'http' ? (editing.url || '') : '',
+      headers: '',
       toolsMode: editing ? editing.toolsMode : 'all',
+      approval: editing ? (editing.approval || 'never') : 'never',
       tools: editing ? [...editing.tools] : [],
       networkAllowlist: editing ? (editing.networkAllowlist || []).join('\n') : '',
       confirmChange: false
@@ -439,28 +486,45 @@ function McpPanel({ notify }: { notify: Notify }) {
     setDraft(previous => (editing ? { ...previous, ...patch } : { ...previous, ...patch, tools: [] }));
   };
   return <div className="sa-ops-section">
-    <dl className="sa-ops-facts"><div><dt>安全边界</dt><dd>只启动你显式添加的服务器；命令限制为 node/npx/python/uvx 等，cwd 必须在工作区内</dd></div><div><dt>工具命名</dt><dd>模型看到的是 <code>mcp__服务器__工具</code>，只读权限下不会调用</dd></div></dl>
-    <div className="sa-ops-form"><label>名称<input value={draft.name} maxLength={40} placeholder="例如：filesystem" onChange={event => updateConnection({ name: event.target.value })} /></label><label>命令<input value={draft.command} onChange={event => updateConnection({ command: event.target.value })} /></label><label className="sa-ops-wide">参数（空格分隔）<input value={draft.args} placeholder="-y @modelcontextprotocol/server-filesystem D:\shared" onChange={event => updateConnection({ args: event.target.value })} /></label><label className="sa-ops-wide">环境变量（KEY=VAL 空格分隔）<input value={draft.env} placeholder="TOKEN=..." onChange={event => updateConnection({ env: event.target.value })} /></label><label className="sa-ops-wide">网络白名单（每行一个 host 或 .example.com）<textarea value={draft.networkAllowlist} rows={2} placeholder={'api.example.com\n.example.com'} onChange={event => setDraft(previous => ({ ...previous, networkAllowlist: event.target.value }))} /></label><label className="sa-ops-wide">工具范围<select value={draft.toolsMode} onChange={event => { const toolsMode = event.target.value as 'all' | 'list' | 'none'; setDraft(previous => ({ ...previous, toolsMode, tools: toolsMode === 'list' && !previous.tools.length ? availableTools : previous.tools })); }}><option value="all">允许全部工具</option><option value="list">仅白名单</option><option value="none">禁用（不暴露任何工具）</option></select></label></div>
+    <dl className="sa-ops-facts"><div><dt>安全边界</dt><dd>只连接你显式添加的服务器；stdio 命令限制为 node/npx/python/uvx 等，HTTP 只允许 https 或本机 http，cwd 必须在工作区内</dd></div><div><dt>工具命名</dt><dd>模型看到的是 <code>mcp__服务器__工具</code>，只读权限下不会调用</dd></div></dl>
+    <div className="sa-ops-form"><label>名称<input value={draft.name} maxLength={40} placeholder="例如：filesystem" onChange={event => updateConnection({ name: event.target.value })} /></label><label>传输<select value={draft.transport} onChange={event => updateConnection({ transport: event.target.value as 'stdio' | 'http', url: '', headers: '' })}><option value="stdio">stdio（本地进程）</option><option value="http">Streamable HTTP</option></select></label>{draft.transport === 'http' ? <><label className="sa-ops-wide">地址<input value={draft.url} placeholder="https://mcp.example.com/mcp" onChange={event => updateConnection({ url: event.target.value })} /></label><label className="sa-ops-wide">请求头（每行 <code>Key: Value</code>；编辑时留空沿用已保存值）<textarea value={draft.headers} rows={2} placeholder={'Authorization: Bearer …\nX-Api-Key: …'} onChange={event => updateConnection({ headers: event.target.value })} /></label></> : <><label>命令<input value={draft.command} onChange={event => updateConnection({ command: event.target.value })} /></label><label className="sa-ops-wide">参数（空格分隔）<input value={draft.args} placeholder="-y @modelcontextprotocol/server-filesystem D:\shared" onChange={event => updateConnection({ args: event.target.value })} /></label><label className="sa-ops-wide">环境变量（KEY=VAL 空格分隔）<input value={draft.env} placeholder="TOKEN=..." onChange={event => updateConnection({ env: event.target.value })} /></label></>}<label className="sa-ops-wide">网络白名单（每行一个 host 或 .example.com）<textarea value={draft.networkAllowlist} rows={2} placeholder={'api.example.com\n.example.com'} onChange={event => setDraft(previous => ({ ...previous, networkAllowlist: event.target.value }))} /></label><label className="sa-ops-wide">工具范围<select value={draft.toolsMode} onChange={event => { const toolsMode = event.target.value as 'all' | 'list' | 'none'; setDraft(previous => ({ ...previous, toolsMode, tools: toolsMode === 'list' && !previous.tools.length ? availableTools : previous.tools })); }}><option value="all">允许全部工具</option><option value="list">仅白名单</option><option value="none">禁用（不暴露任何工具）</option></select></label><label className="sa-ops-wide">调用确认<select value={draft.approval} onChange={event => setDraft(previous => ({ ...previous, approval: event.target.value as 'never' | 'always' }))}><option value="never">不逐次确认</option><option value="always">每次调用前确认</option></select></label></div>
     <p className="sa-inline-note">{draft.toolsMode === 'all' ? '允许该服务器发现的所有工具，包括以后新增的。' : draft.toolsMode === 'list' ? '只允许勾选的工具；未勾选的工具不会注册。' : '保存后不向模型暴露该服务器的任何工具，服务器仍可保留配置。'}</p>
-    <p className="sa-inline-note">网络白名单只在设置了 LAGENT_MCP_NETWORK_ALLOWLIST=1 时生效，默认关闭；空白名单表示默认拒绝外部主机。它通过代理环境变量与参数里的明文 URL 做尽力检查，子进程仍可能绕过。</p>
+    <p className="sa-inline-note">网络白名单只在设置了 LAGENT_MCP_NETWORK_ALLOWLIST=1 时生效，默认关闭；空白名单表示默认拒绝外部主机。stdio 通过代理环境变量与参数里的明文 URL 做尽力检查，子进程仍可能绕过；HTTP 在连接前校验目标主机。</p>
     {draft.toolsMode === 'list' && <div className="sa-inline-note">
       <p>{availableTools.length ? `测试发现 ${availableTools.length} 个工具，勾选允许模型调用的工具。` : '先测试连接查看可用工具；未出现在列表里的工具不会被放行。'}</p>
       {availableTools.length > 0 && <div className="sa-ops-actions"><button type="button" className="sa-link" onClick={() => setDraft(previous => ({ ...previous, tools: [...availableTools] }))}>全选</button><button type="button" className="sa-link" onClick={() => setDraft(previous => ({ ...previous, tools: [] }))}>清空</button></div>}
       {availableTools.map(name => <label key={name} style={{ display: 'block' }}><input type="checkbox" checked={draft.tools.includes(name)} onChange={event => setDraft(previous => ({ ...previous, tools: event.target.checked ? [...previous.tools, name] : previous.tools.filter(item => item !== name) }))} /> <code>{name}</code></label>)}
     </div>}
-    <div className="sa-ops-actions"><button type="button" className="sa-button" disabled={busy === 'test' || !draft.name.trim()} onClick={() => void attempt(notify, async () => { setBusy('test'); const config = input(); const testConfig = connectionOf(config); const signature = mcpSignatureOf(testConfig); try { const result = await api.testWorkMcpServer(testConfig); const failed = (result.servers || []).find(server => !server.ok); const names = Array.isArray(result.toolNames) ? result.toolNames : []; if (result.ok) { setTestOk(true); setTestedSignature(signature); setAvailableTools(names); setDraft(previous => ({ ...previous, tools: editing ? previous.tools : names })); } else { setTestOk(false); setTestedSignature(''); setAvailableTools([]); } setTestResultSignature(signature); setTestResult(result.ok ? names.length ? `连接成功，发现 ${names.length} 个工具：${names.join('、')}` : '连接成功，但没有发现工具；保存后工具注册表不会显示该服务器的工具。' : failed?.error || result.error || '连接失败'); return result; } catch (cause) { setTestOk(false); setTestedSignature(''); setAvailableTools([]); setTestResultSignature(signature); setTestResult((cause as Error).message || '连接失败'); throw cause; } finally { setBusy(''); } })}>{busy === 'test' ? '测试中…' : '测试连接'}</button><button type="button" className="sa-button sa-primary" disabled={busy === 'save' || !draft.name.trim() || (!editing && !testSatisfied)} onClick={() => void attempt(notify, async () => { setBusy('save'); await api.addWorkMcpServer({ ...input(), ...(draft.confirmChange ? { confirmChange: true } : {}) }); setDraft({ ...draft, name: '', networkAllowlist: '', toolsMode: 'all', tools: [], confirmChange: false }); setAvailableTools([]); setTestResult(''); setTestResultSignature(''); setTestedSignature(''); setTestOk(false); notify('MCP 服务器已保存。'); await load(); }).finally(() => setBusy(''))}>保存服务器</button></div>
+    <div className="sa-ops-actions"><button type="button" className="sa-button" disabled={busy === 'test' || !draft.name.trim()} onClick={() => void attempt(notify, async () => { setBusy('test'); const config = input(); const testConfig = connectionOf(config); const signature = mcpSignatureOf(testConfig); try { const result = await api.testWorkMcpServer(testConfig); const failed = (result.servers || []).find(server => !server.ok); const names = Array.isArray(result.toolNames) ? result.toolNames : []; if (result.ok) { setTestOk(true); setTestedSignature(signature); setAvailableTools(names); setDraft(previous => ({ ...previous, tools: editing ? previous.tools : names })); } else { setTestOk(false); setTestedSignature(''); setAvailableTools([]); } setTestResultSignature(signature); setTestResult(result.ok ? names.length ? `连接成功，发现 ${names.length} 个工具：${names.join('、')}` : '连接成功，但没有发现工具；保存后工具注册表不会显示该服务器的工具。' : failed?.error || result.error || '连接失败'); return result; } catch (cause) { setTestOk(false); setTestedSignature(''); setAvailableTools([]); setTestResultSignature(signature); setTestResult((cause as Error).message || '连接失败'); throw cause; } finally { setBusy(''); } })}>{busy === 'test' ? '测试中…' : '测试连接'}</button><button type="button" className="sa-button sa-primary" disabled={busy === 'save' || !draft.name.trim() || (!editing && !testSatisfied)} onClick={() => void attempt(notify, async () => { setBusy('save'); await api.addWorkMcpServer({ ...input(), ...(draft.confirmChange ? { confirmChange: true } : {}) }); setDraft({ ...draft, name: '', transport: 'stdio', url: '', headers: '', networkAllowlist: '', toolsMode: 'all', tools: [], confirmChange: false }); setAvailableTools([]); setTestResult(''); setTestResultSignature(''); setTestedSignature(''); setTestOk(false); notify('MCP 服务器已保存。'); await load(); }).finally(() => setBusy(''))}>保存服务器</button></div>
     {!editing && !testSatisfied && <p className="sa-inline-note">请先测试连接；修改命令、参数或环境变量后需要重新测试。</p>}
     {editing && <div className="sa-inline-note">
       <p>将更新已保存的服务器（来源：{sourceLabel(editing)}）。</p>
-      <p>原命令：{editing.command} {editing.args.join(' ')}</p>
-      <p>新命令：{draft.command} {draft.args || '（无参数）'}</p>
+      <p>原连接：{editing.transport === 'http' ? `HTTP ${editing.url}` : `${editing.command} ${editing.args.join(' ')}`}</p>
+      <p>新连接：{draft.transport === 'http' ? `HTTP ${draft.url || '（未填写地址）'}` : `${draft.command} ${draft.args || '（无参数）'}`}</p>
       <p>工具范围：{editing.toolsMode === 'all' ? '允许全部' : editing.toolsMode === 'none' ? '禁用' : editing.tools.join('、') || '白名单为空'} → {draft.toolsMode === 'all' ? '允许全部' : draft.toolsMode === 'none' ? '禁用' : draft.tools.join('、') || '白名单为空'}</p>
       <p>网络白名单：{(editing.networkAllowlist || []).join('、') || '未配置'} → {draft.networkAllowlist.split(/\s|,|\n/).map(item => item.trim()).filter(Boolean).join('、') || '未配置'}</p>
-      <label><input type="checkbox" checked={draft.confirmChange} onChange={event => setDraft({ ...draft, confirmChange: event.target.checked })} /> 我确认修改命令、参数、环境变量、网络白名单与工具范围</label>
+      <label><input type="checkbox" checked={draft.confirmChange} onChange={event => setDraft({ ...draft, confirmChange: event.target.checked })} /> 我确认修改连接方式、命令/地址、请求头、环境变量、网络白名单与工具范围</label>
     </div>}
     {testResult && testResultSignature === currentSignature && <p className="sa-inline-note">{testResult}</p>}
+    {resourcePanel && <div className="sa-ops-section" style={{ border: '1px solid var(--sa-line)', borderRadius: 10, padding: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between' }}>
+        <strong>{resourcePanel.serverName} · 资源</strong>
+        <button type="button" className="sa-link" onClick={() => { setResourcePanel(null); setResourceRead(null); }}>关闭</button>
+      </div>
+      {resourcePanel.loading && <p className="sa-inline-note">正在连接并读取资源列表…</p>}
+      {resourcePanel.error && <p className="sa-inline-note">{resourcePanel.error}</p>}
+      {!resourcePanel.loading && !resourcePanel.error && resourcePanel.items.length === 0 && <p className="sa-inline-note">该服务器没有暴露 resources，或未声明 resources 能力。</p>}
+      {resourcePanel.items.length > 0 && <div className="sa-ops-list">{resourcePanel.items.map(item => <div className="sa-ops-row" key={item.uri}>
+        <div><strong>{item.name || item.uri}</strong><span>{item.uri}{item.mimeType ? ` · ${item.mimeType}` : ''}{item.description ? ` · ${item.description}` : ''}</span></div>
+        <button type="button" className="sa-link" disabled={Boolean(resourceReadBusy)} onClick={() => void readResource(item.uri)}>{resourceReadBusy === item.uri ? '读取中…' : '读取'}</button>
+      </div>)}</div>}
+      {resourceRead && <div style={{ marginTop: 8 }}>
+        <p className="sa-inline-note">读取结果：{resourceRead.uri}</p>
+        <pre className="sa-ops-code" style={{ maxHeight: 240, overflow: 'auto', whiteSpace: 'pre-wrap' }}>{resourceRead.contents.map(item => item.text ?? `[二进制内容已省略${item.bytes ? ` · ${item.bytes} 字节` : ''}]`).join('\n\n') || '（空资源）'}</pre>
+      </div>}
+    </div>}
     <AsyncRegion loading={loading} error={loadError} empty={!servers.length} loadingText="正在读取 MCP 服务器…" emptyText="还没有配置 MCP 客户端服务器。" onRetry={() => void load()}>
-      <div className="sa-ops-list">{servers.map(server => <div className="sa-ops-row" key={server.id}><div><strong>{server.name}</strong><span>{server.command} {server.args.join(' ')} · 来源：{sourceLabel(server)} · {server.enabled ? '已启用' : '已停用'} · {modeLabel(server)}{server.networkAllowlist?.length ? ` · 网络白名单：${server.networkAllowlist.join('、')}` : ''}{server.envKeys.length ? ` · 环境变量：${server.envKeys.join('、')}` : ''}</span></div><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.removeWorkMcpServer(server.id); await load(); })}>删除</button></div>)}</div>
+      <div className="sa-ops-list">{servers.map(server => <div className="sa-ops-row" key={server.id}><div><strong>{server.name}</strong><span>{server.transport === 'http' ? `HTTP ${server.url}` : `${server.command} ${server.args.join(' ')}`} · 来源：{sourceLabel(server)} · {server.enabled ? '已启用' : '已停用'} · {modeLabel(server)}{server.approval === 'always' ? ' · 每次调用确认' : ''}{server.networkAllowlist?.length ? ` · 网络白名单：${server.networkAllowlist.join('、')}` : ''}{server.envKeys.length ? ` · 环境变量：${server.envKeys.join('、')}` : ''}{server.headerKeys?.length ? ` · 请求头：${server.headerKeys.join('、')}` : ''}</span></div><div className="sa-ops-actions"><button type="button" className="sa-link" disabled={!server.enabled} onClick={() => void openResources(server)}>资源</button><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.removeWorkMcpServer(server.id); await load(); })}>删除</button></div></div>)}</div>
     </AsyncRegion>
   </div>;
 }

@@ -1088,7 +1088,7 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
     return grantedAccess.get(taskId);
   };
   const ACCESS_TIMEOUT_MS = 5 * 60 * 1000;
-  const MODE_LABELS = { read: '读取', write: '写入', delete: '删除', command: '执行命令' };
+  const MODE_LABELS = { read: '读取', write: '写入', delete: '删除', command: '执行命令', mcp: '调用 MCP 工具' };
 
   function requestAccess(task, request) {
     const id = `acc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -1138,6 +1138,22 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
     if (task.mcpBridge?.owns(name)) {
       // MCP 工具可能写外部系统；只读模式一律不调用，避免“只读”名义下产生副作用。
       if (permission === 'read') throw new Error('当前是「只读」模式，不能调用 MCP 工具；要使用请切换到「工作区修改」或「完全权限」。');
+      // 服务器显式要求按次确认时，每次调用都问一次；完全权限视为用户已一次性授权。
+      if (permission !== 'full' && task.mcpBridge?.requiresApproval?.(name)) {
+        task.status = 'awaiting_approval';
+        task.updatedAt = new Date().toISOString();
+        persist(task);
+        const answer = await requestAccess(task, {
+          path: `MCP · ${name}`,
+          mode: 'mcp',
+          reason: '该 MCP 服务器配置为每次调用前确认'
+        });
+        task.status = 'running';
+        delete task.accessRequest;
+        task.updatedAt = new Date().toISOString();
+        persist(task);
+        if (!answer.allow) throw new Error(`用户拒绝了 MCP 工具调用：${name}${answer.reason ? `（${answer.reason}）` : ''}`);
+      }
       const output = await task.mcpBridge.call(name, args);
       // 外部返回值先记指纹：后面如果模型把这段话原样塞进命令/文件，要求用户确认。
       untrusted.remember(JSON.stringify(output), `MCP · ${name}`);
@@ -1663,7 +1679,7 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
             try {
               const configs = await mcpServers(runWorkspace);
               if (Array.isArray(configs) && configs.length) {
-                bridge = createMcpBridge({ servers: configs, onEvent: event => pushActivity(task, {
+                bridge = createMcpBridge({ servers: configs, imageDir: typeof store?.dbPath === 'string' ? path.join(path.dirname(store.dbPath), 'mcp-images') : null, onEvent: event => pushActivity(task, {
                   kind: 'mcp',
                   text: event.ok ? `MCP ${event.server} 已连接（${event.tools} 个工具）` : `MCP ${event.server} 连接失败`,
                   detail: event.error || ''

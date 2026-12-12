@@ -30,6 +30,8 @@ P0 不包含：自动确认、定时 dreaming、多 Agent 一页一写、Wiki/re
 - `LAGENT_MEMORY_INJECT_MAX_BYTES`，默认 8192。
 - `LAGENT_MEMORY_INJECT_MIN_CONFIDENCE`，默认 0.5；低于阈值的 confirmed 不注入。
 - `LAGENT_MEMORY_DREAM_STALE_LIMIT`，默认 3；连续这么多次找不到来源才转待复核。
+- `LAGENT_MEMORY_DREAM_INTERVAL_MS`，默认 0（关闭）；正数时按该间隔对所有已启用记忆的项目跑一次来源复核。
+- `LAGENT_MEMORY_DREAM_ON_START=1`，默认关闭；调度器启动时先跑一轮，再进入间隔循环。
 - `LAGENT_MEMORY_CAPTURE_V2=1`，默认关闭；候选抽取降噪（只从最终执行阶段取、过滤变更流水与通用标题、只用本次 diff 归因、每会话最多 2 条且 trap 独占名额）。关闭时行为与旧版一致。
 - 行数与字节先到者为准；细节只放前 6 条，其余在索引里保留一行规则摘要。
 
@@ -140,11 +142,45 @@ node scripts/memory-migrate.mjs --down     # 删除三张表（先回退代码�
 
 `dream_runs` 只记录本次核对，不产生新的笔记。批准动作只写 `last_approved_at`，不写 `last_verified_at`；UI 分别显示「批准于」和「最后核对」。
 
+## 定时 dreaming（P1）
+
+`server/work/memory-dream-scheduler.js` 只负责触发已有 `dreamOnce`，不自动确认、不生成新笔记。
+
+- 默认关闭；`LAGENT_MEMORY_DREAM_INTERVAL_MS` 为正数时启动，`LAGENT_MEMORY_DREAM_ON_START=1` 可先跑一轮。
+- 每轮遍历 `engine.listProjects()`，只处理 `memory-setting.enabled=true` 的项目。
+- 单个项目失败只写一条 `work-audit`（`memory/dream-scheduled`），不阻断其它项目，也不把笔记正文写进日志。
+- 调度器随 WorkEngine 关闭一起停止；定时触发只把 `dream_runs.trigger` 写成 `scheduled`。
+
 ## 退役
 
 - `confirmed` / `needs_review` 可由用户手动退役为 `retired`：写 `valid_to`，保留来源与审计，不再注入。
 - `needs_review` 可以重新确认回 `confirmed`，同时清零连续 stale 次数；也可以直接退役。
 - 不自动删除任何笔记；删除只发生在删除整个项目时。
+
+## 作用范围
+
+`memory_notes.scope` 支持四层，`scope_key` 记录绑定对象：
+
+| scope | 可见范围 | scope_key |
+| --- | --- | --- |
+| `project` | 当前项目 | 空 |
+| `user` | 同一 owner 的所有项目 | 空 |
+| `agent` | 当前项目内指定执行器 | 执行器 ID，例如 `codex` |
+| `session` | 当前项目内指定会话 | 会话 ID |
+
+- 注入时始终包含 `project` 与 `user`；只有调用方给出 `agentId` / `sessionId` 时才包含对应 `agent` / `session` 笔记。
+- 项目公共快照不写入 agent / session 笔记；存在匹配的绑定笔记时按当前上下文即时编译，避免别的 Agent 看到。
+- 已确认笔记可在项目记忆页调整范围；`scopeKey` 只允许字母、数字与 `_ : . @ -`。
+- 同一内容在不同范围各自去重，不会因为提升范围被误判为重复。
+
+## 记忆页
+
+- 表 `memory_pages`：标题、正文、双链、关联笔记、writer、version 与内容哈希。
+- 一页一主：首次写入的 `writer` 之后不能换人；不同 writer 覆盖同一标题返回 409 `MEMORY_PAGE_WRITER_MISMATCH`。
+- 并发写：更新时带 `expectedVersion`，版本不一致返回 409 `MEMORY_PAGE_CONFLICT`。
+- 双链：正文里的 `[[标题]]` 解析成 `links`；`GET /memory-pages` 同时返回 `backlinks` 与 `dangling`。
+- 注入：记忆页只进索引与双链，不把整页正文塞进每次 prompt；快照的 `page_ids` 记录本次实际引用的页。
+- 页面变化会强制重编译注入快照；删除只允许该页 writer 执行。
 
 ## 评测
 

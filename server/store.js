@@ -24,6 +24,7 @@ const SCHEMA = `PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
         id TEXT PRIMARY KEY,
         project_id TEXT NOT NULL,
         scope TEXT NOT NULL DEFAULT 'project',
+        scope_key TEXT NOT NULL DEFAULT '',
         kind TEXT NOT NULL,
         title TEXT NOT NULL,
         body TEXT NOT NULL,
@@ -69,10 +70,27 @@ const SCHEMA = `PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
         token_cost INTEGER NOT NULL DEFAULT 0,
         status TEXT NOT NULL,
         diff_path TEXT,
+        report_json TEXT,
         started_at TEXT NOT NULL,
         ended_at TEXT
       );
-      CREATE INDEX IF NOT EXISTS dream_runs_project ON dream_runs(project_id,started_at);`;
+      CREATE INDEX IF NOT EXISTS dream_runs_project ON dream_runs(project_id,started_at);
+      CREATE TABLE IF NOT EXISTS memory_pages (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        owner TEXT NOT NULL DEFAULT 'local',
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        links_json TEXT NOT NULL DEFAULT '[]',
+        note_ids_json TEXT NOT NULL DEFAULT '[]',
+        writer TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        content_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS memory_pages_title ON memory_pages(project_id,owner,title);
+      CREATE INDEX IF NOT EXISTS memory_pages_project ON memory_pages(project_id,updated_at);`;
 
 export function assertId(id) {
   if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) {
@@ -89,7 +107,9 @@ function ensureMemoryColumns(db) {
   add('memory_notes', 'last_approved_at', 'TEXT');
   add('memory_notes', 'stale_checks', 'INTEGER NOT NULL DEFAULT 0');
   add('memory_notes', 'source_trust', "TEXT NOT NULL DEFAULT 'internal'");
+  add('memory_notes', 'scope_key', "TEXT NOT NULL DEFAULT ''");
   add('injected_snapshots', 'pinned', 'INTEGER NOT NULL DEFAULT 0');
+  add('dream_runs', 'report_json', 'TEXT');
 }
 
 export class Store {

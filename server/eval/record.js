@@ -8,6 +8,32 @@ export const EVAL_CATEGORIES = Object.freeze(['docs', 'tables', 'slides', 'code'
 const text = (value, limit = 120) => (typeof value === 'string' ? value.trim().slice(0, limit) : '');
 const nonNegative = value => (Number.isFinite(value) && value > 0 ? value : 0);
 
+// 评测环境快照只记录复现所需的机器与构建信息；不记录路径、凭据或任务正文。
+export function collectEvalEnvironment({ env = process.env } = {}) {
+  return {
+    platform: process.platform,
+    arch: process.arch,
+    node: process.version,
+    commit: text(env.LAGENT_GIT_COMMIT || env.GIT_COMMIT, 80) || null,
+    build: text(env.LAGENT_BUILD_ID || env.LAGENT_BUILD, 120) || null,
+    permission: text(env.LAGENT_EVAL_PERMISSION, 40) || null,
+    mcpServers: text(env.LAGENT_EVAL_MCP_SERVERS, 500) || null,
+    // benchmark 反污染：评测进程关闭记忆层、只带白名单执行器时标记 isolated。
+    isolated: env.LAGENT_EVAL_ISOLATED === '1'
+  };
+}
+
+function trajectorySummary(trajectory) {
+  const rows = Array.isArray(trajectory) ? trajectory : [];
+  const counts = { completed: 0, failed: 0, blocked: 0, cancelled: 0, missing: 0, other: 0 };
+  for (const step of rows) {
+    const status = text(step?.status, 40);
+    if (Object.hasOwn(counts, status)) counts[status] += 1;
+    else counts.other += 1;
+  }
+  return { steps: rows.length, ...counts };
+}
+
 export function normalizeCategory(value) {
   const category = text(value, 40).toLowerCase();
   return EVAL_CATEGORIES.includes(category) ? category : 'code';
@@ -28,10 +54,16 @@ export function createEvalRecord({
   mode = 'deterministic',
   startedAt = null,
   finishedAt = null,
-  cost = null
+  cost = null,
+  environment = null
 } = {}) {
   const id = text(task?.id, 100);
   if (!id) throw new TypeError('评测任务缺少 id');
+  const steps = Array.isArray(trajectory) ? trajectory.map(step => ({
+    step: Number.isSafeInteger(step?.step) ? step.step : 0,
+    executor: text(step?.executor, 60),
+    status: text(step?.status, 40)
+  })) : [];
   return {
     schema: EVAL_SCHEMA,
     id: randomUUID(),
@@ -49,11 +81,11 @@ export function createEvalRecord({
       status: text(acceptance.status, 30) || 'unknown',
       ...(acceptance.command ? { command: text(acceptance.command, 240) } : {})
     } : null,
-    trajectory: Array.isArray(trajectory) ? trajectory.map(step => ({
-      step: Number.isSafeInteger(step?.step) ? step.step : 0,
-      executor: text(step?.executor, 60),
-      status: text(step?.status, 40)
-    })) : [],
+    environment: environment && typeof environment === 'object' && !Array.isArray(environment)
+      ? environment
+      : collectEvalEnvironment(),
+    trajectory: steps,
+    trajectoryStats: trajectorySummary(steps),
     error: error ? text(error, 500) : null,
     cost: {
       tokens: Math.round(nonNegative(cost?.tokens)),
@@ -84,6 +116,15 @@ export function summarizeRecords(records) {
   const passed = rows.filter(row => row.passed).length;
   const tokens = rows.reduce((sum, row) => sum + (Number.isFinite(row?.cost?.tokens) ? row.cost.tokens : 0), 0);
   const usd = rows.reduce((sum, row) => sum + (Number.isFinite(row?.cost?.usd) ? row.cost.usd : 0), 0);
+  const trajectory = rows.reduce((total, row) => {
+    const stats = row?.trajectoryStats || {};
+    total.steps += Number(stats.steps) || 0;
+    total.completed += Number(stats.completed) || 0;
+    total.failed += Number(stats.failed) || 0;
+    total.blocked += Number(stats.blocked) || 0;
+    total.missing += Number(stats.missing) || 0;
+    return total;
+  }, { steps: 0, completed: 0, failed: 0, blocked: 0, missing: 0 });
   return {
     schema: EVAL_SCHEMA,
     total: rows.length,
@@ -91,6 +132,7 @@ export function summarizeRecords(records) {
     failed: rows.length - passed,
     passRate: ratio(passed, rows.length),
     byCategory,
+    trajectory,
     totalTokens: tokens,
     totalCostUsd: Number(usd.toFixed(6))
   };

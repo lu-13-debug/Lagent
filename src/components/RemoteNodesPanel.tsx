@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { KeyRound, Monitor, RefreshCw } from 'lucide-react';
 import { api } from '../api';
-import type { WorkNode, WorkPairingCode, WorkProject } from '../superagent';
+import type { WorkEnvironment, WorkNode, WorkPairingCode, WorkProject } from '../superagent';
 import { AsyncRegion } from './AsyncRegion';
 
 type Notify = (message: string, isError?: boolean) => void;
@@ -12,6 +12,8 @@ const shortId = (value: string) => value.length <= 8 ? value : value.slice(0, 8)
 // 项目可以绑定该节点上的目录，任务派发时自动换成那台电脑的路径。
 export function RemoteNodesPanel({ notify, projects, onChanged }: { notify: Notify; projects: WorkProject[]; onChanged: () => void }) {
   const [nodes, setNodes] = useState<WorkNode[]>([]);
+  const [environments, setEnvironments] = useState<WorkEnvironment[]>([]);
+  const [environmentId, setEnvironmentId] = useState('local');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [pairing, setPairing] = useState<WorkPairingCode | null>(null);
@@ -25,13 +27,19 @@ export function RemoteNodesPanel({ notify, projects, onChanged }: { notify: Noti
 
   const bound = useMemo(() => projects.filter(project => project.nodeId), [projects]);
   const selectedProject = projects.find(project => project.id === projectId);
+  const selectedEnvironment = environments.find(item => item.id === environmentId);
 
   const load = async () => {
     setLoading(true);
     setLoadError('');
     try {
-      const result = await api.workNodes();
+      const [result, environmentResult] = await Promise.all([
+        api.workNodes(),
+        api.workEnvironments().catch(() => ({ defaultEnvironmentId: 'local', environments: [] as WorkEnvironment[] }))
+      ]);
       setNodes(result.nodes);
+      setEnvironments(environmentResult.environments);
+      setEnvironmentId(previous => environmentResult.environments.some(item => item.id === previous) ? previous : environmentResult.defaultEnvironmentId);
       setNodeId(previous => previous || result.nodes[0]?.nodeId || '');
     } catch (error) {
       const message = error instanceof Error ? error.message : '读取第二台电脑失败';
@@ -98,6 +106,20 @@ export function RemoteNodesPanel({ notify, projects, onChanged }: { notify: Noti
       <button type="button" className="sa-button" onClick={() => void load()} disabled={loading}>{loading ? <RefreshCw size={14} className="sa-spin" /> : <RefreshCw size={14} />}刷新节点</button>
       <button type="button" className="sa-button" onClick={() => void createPairing()} disabled={pairingBusy}><KeyRound size={14} />{pairingBusy ? '生成中…' : '生成配对码'}</button>
     </div>
+    {environments.length > 0 && <div className="sa-connector-repos sa-env-picker">
+      <div className="sa-connector-repos-head"><strong>运行环境</strong><em>本机与远程节点共用一份能力状态；任务只会派给在线环境。</em></div>
+      <div className="sa-policy-budgets">
+        <label>环境<select value={environmentId} onChange={event => setEnvironmentId(event.target.value)}>
+          {environments.map(item => <option key={item.id} value={item.id}>{item.name}{item.online ? '' : '（离线）'}</option>)}
+        </select></label>
+      </div>
+      {selectedEnvironment && <p className="sa-inline-note sa-env-status">
+        <span className={`sa-node-dot${selectedEnvironment.online ? ' is-online' : ''}`} aria-hidden="true" />
+        {selectedEnvironment.online ? '在线' : '离线'} · {selectedEnvironment.capabilities.executorsAvailable} 个执行器 · {selectedEnvironment.projects} 个项目
+        {selectedEnvironment.capabilities.workspaces?.length ? ` · ${selectedEnvironment.capabilities.workspaces.length} 个允许目录` : ''}
+        {selectedEnvironment.capabilities.executors.length ? ` · ${selectedEnvironment.capabilities.executors.map(item => item.name).join('、')}` : ''}
+      </p>}
+    </div>}
     {pairing && <div className="sa-connector-repos">
       <div className="sa-connector-repos-head"><strong>配对码 <code>{pairing.code}</code></strong><em>{new Date(pairing.expiresAt).toLocaleString('zh-CN')} 前有效，最多使用 {pairing.maxUses} 次。</em></div>
       <p className="sa-inline-note">在第二台电脑上设置 <code>LAGENT_NODE_PAIRING_CODE={pairing.code}</code>，或写入节点状态目录的 <code>pairing-code.txt</code>；注册成功后会自动删除文件。</p>
