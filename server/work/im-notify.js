@@ -10,6 +10,8 @@ const MAX_CHANNELS = 10;
 const MAX_SENT = 2000;
 const ACTIONS = new Set(['approve', 'reject']);
 const TICKET_EVENTS = new Set(['awaiting_review', 'failed', 'blocked']);
+// 例行任务沿用 ticket 渠道推送，只额外放任务名、状态、时间与签名链接。
+const ROUTINE_EVENTS = new Set(['completed', 'failed', 'waiting_node', 'awaiting_review']);
 
 const text = (value, label, max) => {
   const result = typeof value === 'string' ? value.trim() : '';
@@ -184,6 +186,7 @@ export function createImNotifier({ store, engine, ownerId = 'local', fetchImpl =
     const ticket = event.payload || {};
     const summary = String(ticket.summary || ticket.title || '').slice(0, 600);
     const lines = [`【Lagent】${ticket.title || '工单'} · ${ticket.status || event.type}`];
+    if (event.type === 'routine' && event.at) lines.push(new Date(event.at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }));
     if (summary) lines.push(summary);
     const base = baseUrlOf(config);
     const actions = [];
@@ -223,6 +226,7 @@ export function createImNotifier({ store, engine, ownerId = 'local', fetchImpl =
   function shouldNotify(event, channel) {
     if (!event || typeof event !== 'object' || channel.enabled === false) return false;
     if (event.type === 'usage-alert') return channel.events.includes('usage-alert');
+    if (event.type === 'routine') return channel.events.includes('ticket') && ROUTINE_EVENTS.has(event.payload?.status);
     if (event.type !== 'ticket' || !channel.events.includes('ticket')) return false;
     const ticket = event.payload || {};
     return TICKET_EVENTS.has(ticket.status) || Boolean(ticket.attention?.question);

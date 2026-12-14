@@ -29,6 +29,8 @@ playwright-report/
 
 # 本地临时产物（截图脚本、实验、工具缓存）
 tmp/
+.tmp-tools/
+.lagent/
 data-public/
 .memsearch/
 .playwright-mcp/

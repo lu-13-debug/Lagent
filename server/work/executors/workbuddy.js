@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import net from 'node:net';
 import { promisify } from 'node:util';
 import process from 'node:process';
 import { chromium } from 'playwright';
@@ -53,6 +54,29 @@ async function isWorkbuddyRunning() {
   } catch {
     return false;
   }
+}
+
+function canConnect(port, timeoutMs = 1200) {
+  return new Promise(resolve => {
+    const socket = net.connect({ host: '127.0.0.1', port });
+    const finish = value => { socket.destroy(); resolve(value); };
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => finish(true));
+    socket.once('timeout', () => finish(false));
+    socket.once('error', () => finish(false));
+  });
+}
+
+// 只有调试端口真的可连才算可用：进程活着但没开端口，派过去仍然会卡在等待。
+export async function probeWorkbuddy({ port = DEFAULT_PORT, connect = canConnect, processRunning = isWorkbuddyRunning } = {}) {
+  if (await connect(port)) return { available: true, reason: '' };
+  const running = await processRunning().catch(() => false);
+  return {
+    available: false,
+    reason: running
+      ? `WorkBuddy 正在运行，但没有开启调试端口 ${port}；请退出后重新打开，或先用其它 Agent 完成这一步`
+      : `WorkBuddy 未启动或调试端口 ${port} 不可用；请先打开 WorkBuddy`
+  };
 }
 
 function pageReady(page) {
@@ -324,6 +348,8 @@ export function workbuddyExecutor({
     available: true,
     requiresDataset: false,
     capabilities: ['cli', 'desktop', 'computer-use', 'text-output'],
+    // 派单前由执行器注册表调用；探测失败只影响这一项，不阻塞服务启动。
+    probe: () => probeWorkbuddy({ port }),
     validateInput: input => normalizeWorkbuddyInput(input, { defaultTimeoutMs: timeoutMs }),
     defaultInput: text => normalizeWorkbuddyInput({ prompt: text }, { defaultTimeoutMs: timeoutMs }),
     start,

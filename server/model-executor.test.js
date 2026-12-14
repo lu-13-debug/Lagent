@@ -97,6 +97,14 @@ test('模型 Agent 走工具循环并把过程写进 activity', async () => {
   assert.equal(done.artifacts.cli.stats.steps, 2);
 });
 
+test('search_code 省略 path 时搜索整个工作目录', async t => {
+  const dir = createTempDir('model-search-code-'); t.after(() => removeTempDir(dir)); fs.writeFileSync(path.join(dir, 'hello.js'), 'export const answer = 42;\n');
+  const store = memoryStore(); const hub = fakeModelHub(['{"tool":"search_code","args":{"pattern":"answer"}}','{"final":{"summary":"找到 hello.js","files":[]}}']);
+  const executor = modelExecutor({ store, cwd: dir, context: () => hub.context(), fetchImpl: fakeFetch(hub) }); executor.start({ command: '找 answer 在哪' }, { id: 'assign-search' }, { executorInput: { prompt: '找 answer 在哪', workspace: dir, write: false } });
+  const done = await settle(executor, 'assign-search'); assert.equal(done.status, 'completed', done.error || '');
+  const observation = done.activity.find(item => item.kind === 'observation'); assert.ok(observation, '应记录搜索结果'); assert.match(JSON.stringify(observation), /hello\.js/); assert.doesNotMatch(JSON.stringify(done.activity), /path 不能为空/);
+});
+
 test('同一工具与参数重复调用会被拦截，不会重复执行', async () => {
   const store = memoryStore();
   const same = '{"tool":"list_files","args":{"path":"."}}';

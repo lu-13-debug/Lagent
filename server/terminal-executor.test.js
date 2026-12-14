@@ -34,7 +34,6 @@ test('terminal 只接受受控程序、相对路径和无 shell 元字符', () =
     { program: 'git', args: ['-C', 'a', '-C', 'b', 'log'] },
     { program: 'git', args: ['-C', 'a', 'push'] },
     { program: 'pwd', args: ['x'] },
-    { program: 'npm', args: ['test'] },
   ]) assert.throws(() => validateTerminalInput(input));
 });
 
@@ -65,4 +64,19 @@ test('terminal 超时和停止都不会覆盖最终状态', async t => {
   assert.equal(store.get('task', task.id).status, 'failed');
   assert.equal(store.get('task', task.id).artifacts.terminal.timedOut, true);
   assert.equal(children[0].killed, true);
+});
+
+test('terminal 放行测试/构建脚本，拒绝部署与参数夹带', () => {
+  assert.deepEqual(validateTerminalInput({ program: 'npm', args: ['test'] }), { program: 'npm', args: ['test'], timeoutMs: 900000 });
+  for (const name of ['test', 'lint', 'build', 'typecheck', 'check']) {
+    assert.deepEqual(validateTerminalInput({ program: 'npm', args: ['run', name] }), { program: 'npm', args: ['run', name], timeoutMs: 900000 });
+  }
+  for (const input of [
+    { program: 'npm', args: ['run', 'deploy'] },
+    { program: 'npm', args: ['test', '--script-shell', 'bash'] },
+    { program: 'npm', args: ['run', 'test', 'src/a.test.js'] },
+    { program: 'npm', args: ['test;rm -rf .'] },
+    { program: 'npm', args: ['run', 'test', 'C:\\Windows\\x'] },
+    { program: 'npm', args: ['run', 'test', '..\\x'] }
+  ]) assert.throws(() => validateTerminalInput(input));
 });

@@ -1500,6 +1500,68 @@ html[data-theme="dark"] .sa-newchat kbd {
   font-variant-numeric: tabular-nums;
 }
 
+/* 会话内用量看板：摘要一行，展开后按轮次与任务列出每次消耗。 */
+.sa-conv-usage {
+  border: 1px solid var(--sa-line);
+  border-radius: var(--sa-r-lg);
+  background: var(--sa-surface);
+}
+.sa-conv-usage > summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 9px 12px;
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--sa-fs-xs);
+  color: var(--sa-text-3);
+}
+.sa-conv-usage > summary::-webkit-details-marker { display: none; }
+.sa-conv-usage > summary:focus-visible { outline: 2px solid var(--sa-accent); outline-offset: 1px; }
+.sa-conv-usage[open] > summary { border-bottom: 1px solid var(--sa-line); }
+.sa-conv-usage-title { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--sa-text-2); }
+.sa-conv-usage > summary strong { font-size: var(--sa-fs-sm); color: var(--sa-text); font-variant-numeric: tabular-nums; }
+.sa-conv-usage-chevron { margin-left: auto; transition: transform 0.15s ease; }
+.sa-conv-usage[open] .sa-conv-usage-chevron { transform: rotate(90deg); }
+.sa-conv-usage-body { display: grid; gap: 10px; padding: 10px 12px 12px; }
+.sa-conv-usage-body > .sa-inline-note { margin: 0; }
+.sa-conv-usage-turn { overflow: hidden; border: 1px solid var(--sa-line); border-radius: var(--sa-r-md); background: var(--sa-surface-2); }
+.sa-conv-usage-turn > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--sa-line);
+  font-size: var(--sa-fs-xs);
+  color: var(--sa-text-3);
+}
+.sa-conv-usage-round { font-weight: 600; color: var(--sa-text-2); white-space: nowrap; }
+.sa-conv-usage-turn > header p { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sa-conv-usage-turn > header strong { color: var(--sa-text); font-variant-numeric: tabular-nums; }
+.sa-conv-usage-turn ul { margin: 0; padding: 0; list-style: none; }
+.sa-conv-usage-turn li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--sa-line);
+  font-size: var(--sa-fs-xs);
+  color: var(--sa-text-2);
+}
+.sa-conv-usage-turn li:first-child { border-top: 0; }
+.sa-conv-usage-agent { font-weight: 600; color: var(--sa-text); white-space: nowrap; }
+.sa-conv-usage-role { padding: 0 6px; border-radius: var(--sa-r-full); background: var(--sa-surface-3); color: var(--sa-text-3); white-space: nowrap; }
+.sa-conv-usage-task { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sa-text-3); }
+.sa-conv-usage-num { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--sa-text); white-space: nowrap; }
+.sa-conv-usage-meta { color: var(--sa-text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sa-turn-prompt { display: grid; gap: 6px; }
+.sa-turn-usage { justify-self: end; font-size: var(--sa-fs-xs); color: var(--sa-text-3); font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  .sa-conv-usage-turn li { flex-wrap: wrap; }
+  .sa-conv-usage-task { flex-basis: 100%; }
+}
+
 .sa-bubble-user {
   padding: 12px 15px;
   border: 1px solid var(--sa-line);
@@ -6263,6 +6325,11 @@ label.sa-team-toggle { cursor: pointer; }
   color: var(--sa-danger);
 }
 
+.sa-verify-unverified {
+  background: var(--sa-warning-soft);
+  color: var(--sa-warning);
+}
+
 .sa-verify {
   margin-top: 14px;
   padding: 12px;
@@ -6351,6 +6418,10 @@ label.sa-team-toggle { cursor: pointer; }
 
 .sa-acceptance-failed {
   color: var(--sa-danger);
+}
+
+.sa-acceptance-unverified {
+  color: var(--sa-warning);
 }
 
 /* 运行页：列表 → 单次运行详情（步骤、过程、续跑）。 */
@@ -9786,3 +9857,29 @@ body.sa-sidebar-resizing * {
   .sa-eval-report-head { grid-template-columns: minmax(0, 1fr) auto; }
   .sa-eval-report-meta, .sa-eval-report-time { grid-column: 1 / -1; white-space: normal; }
 }
+
+/* 路由卡：三行以内，依据默认收起；颜色只走语义 token。 */
+.sa-route-preview { display: grid; gap: 4px; margin: 0 0 8px; }
+.sa-route-preview-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: var(--sa-fs-xs); color: var(--sa-5); }
+.sa-route-preview-head button { background: none; border: 0; padding: 0; color: var(--sa-5); cursor: pointer; font-size: var(--sa-fs-xs); }
+.sa-routing-card { border: 1px solid var(--sa-line); border-radius: var(--sa-radius); background: var(--sa-1); padding: 9px 11px; display: grid; gap: 5px; }
+.sa-routing-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.sa-routing-who { font-weight: 600; font-size: var(--sa-fs-sm); }
+.sa-routing-tier { color: var(--sa-5); font-size: var(--sa-fs-xs); }
+.sa-routing-card[data-tier="ask"] .sa-routing-tier { color: var(--sa-warn); }
+.sa-routing-meta, .sa-routing-ask { margin: 0; color: var(--sa-5); font-size: var(--sa-fs-xs); }
+.sa-routing-actions { display: flex; gap: 6px; }
+.sa-routing-actions button, .sa-routing-override button { border: 1px solid var(--sa-line); border-radius: calc(var(--sa-radius) - 2px); background: transparent; color: inherit; font-size: var(--sa-fs-xs); padding: 2px 8px; cursor: pointer; }
+.sa-routing-actions button:hover, .sa-routing-override button:hover { background: var(--sa-2); }
+.sa-routing-override { display: flex; flex-wrap: wrap; gap: 6px; }
+.sa-routing-candidates { list-style: none; margin: 2px 0 0; padding: 6px 0 0; border-top: 1px solid var(--sa-line); display: grid; gap: 4px; }
+.sa-routing-candidates li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; font-size: var(--sa-fs-xs); }
+.sa-routing-score, .sa-routing-health { color: var(--sa-5); font-variant-numeric: tabular-nums; }
+
+/* 自定义 Agent：命令、参数模板与输出解析。 */
+.sa-custom-cli .sa-code-note input,
+.sa-custom-cli .sa-code-note textarea,
+.sa-custom-cli select { width: 100%; padding: 6px 8px; border: 1px solid var(--sa-line); border-radius: var(--sa-r-sm); background: var(--sa-1); color: var(--sa-text); font: inherit; font-size: var(--sa-fs-xs); }
+.sa-custom-cli .sa-code-note textarea { resize: vertical; min-height: 54px; }
+.sa-custom-cli-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.sa-custom-cli-row label { display: flex; flex: 1 1 140px; flex-direction: column; gap: 4px; font-size: var(--sa-fs-xs); color: var(--sa-text-2); }

@@ -1,5 +1,16 @@
 # 更新记录
 
+## 2.6.0 — 2026-12-14
+
+- 多 Agent 组队与 DAG 并行：`mode='multi'` 可按任务域/交付物自动挑 1–3 个角色，计划步骤按写范围自动补依赖，ready set 最多 3 步并行；失败只阻塞下游，无关分支继续。受管回合支持协作方分工、交叉验收与最终汇总，办公任务在 WorkBuddy 不可用时回退到 model 生成 docx/pptx/xlsx。
+- 办公交付物验收：文档步骤只允许写 `deliverables/` 下指定办公格式；生成后重新打开 docx/pptx/xlsx，检查空页、文字溢出、公式错误、损坏文件和 `[object Object]`/`undefined`/`null` 占位符；只认本次执行生成的产物，失败时工单 `blocked` 并写 attention。`write_docx/write_pptx/write_xlsx` 对段落、要点和单元格做严格输入归一化，拒绝对象静默字符串化。
+- 路由与学习：硬约束先过滤，再按域、交付物、成功率、偏好、成本与延迟打分；低置信度提问、高风险需人批；从 `decision_events` 回放项目级成功率与改选理由，项目可记住选择，`LAGENT_ROUTING_LEARN=0` 回退纯规则。
+- 例行任务与事件触发：支持 cron/IANA 时区、misfire、成本与每日上限、连续失败暂停、运行历史与 IM 通知；file/email/calendar 事件去重后只生成建议工单；手机端可查看、暂停/恢复和立即运行。
+- MCP 对外工作流：复用现有作用域令牌，外部客户端可建任务、查状态、读产物、请求审批；MCP 写类任务仍强制人工确认，不支持代签。
+- 执行器与节点：新增自定义 CLI、联网搜索、Coze、可交互浏览器；节点上报工作区画像与执行位置，离线节点任务进入 `waiting_node` 并支持上线补跑。
+- 质量：全量测试 1407 条通过；`npx tsc --noEmit`、`npm run gate:arch` 5 项棘轮、`npm run eval:golden` 30/30 通过。Android 外壳同步升至 2.6.0（versionCode 20600）。
+- 已知限制：WorkBuddy 真实办公链路未在当前环境验证；R0-9 豆包 Ark 与 R1-3 Coze 真实凭据联调待补；服务端仍为单机 SQLite 版本。
+
 ## 2.5.0 — 2026-12-12
 
 - 评审台改成 5 个 tab：改动 / 批注 / 检查点 / 提交 / PR。文件可按项 Stage / Unstage / Revert，撤销必须先确认；提交只写工作区分支；PR 页先预览命令，确认后推送分支并调用 `gh pr create`，未安装 `gh` 时明确报错且保留已推送分支。

@@ -27,7 +27,7 @@ export interface WorkTaskContract {
   report?: { summary?: string; evidence?: string[]; next?: string[] };
 }
 export interface WorkAcceptance {
-  status?: 'passed' | 'failed' | string;
+  status?: 'passed' | 'failed' | 'unverified' | string; passed?: boolean | null; reason?: string;
   command?: string;
   cwd?: string;
   expect?: string;
@@ -76,7 +76,7 @@ export interface WorkTicket {
   planId?: string | null; planStep?: number | null; planTotal?: number | null; projectChatId?: string | null;
   /** 会话归属：一条工单是哪个会话、哪一轮里哪个 Agent 的一次 run。 */
   conversationId?: string | null; turnId?: string | null; agentId?: string | null; role?: 'answer' | 'synthesis' | 'step' | 'coordination' | 'verify' | string | null;
-  preview?: WorkPreview | null; verify?: WorkVerifySpec | null; acceptance?: WorkAcceptance | null; review?: WorkReview | null; contract?: WorkTaskContract | null;
+  preview?: WorkPreview | null; verify?: WorkVerifySpec | null; acceptance?: WorkAcceptance | null; review?: WorkReview | null; contract?: WorkTaskContract | null; officeArtifacts?: string[];
   handoff?: WorkHandoff | null;
   /** 详情接口在长时间无心跳时返回；列表投影不带。 */
   stalled?: boolean;
@@ -227,7 +227,7 @@ export interface WorkPullRequestPreview {
   url?: string;
   created?: boolean;
 }
-export interface WorkAgent { id: string; name: string; kind: 'model' | 'claude-code' | 'codex' | 'browser' | 'terminal' | 'window' | string; status: string; capabilities: string[] }
+export interface WorkAgent { id: string; name: string; kind: 'model' | 'claude-code' | 'codex' | 'browser' | 'terminal' | 'window' | string; status: string; capabilities: string[]; domains?: string[]; deliverables?: string[]; executionLocation?: 'local-node' | 'cloud' | 'either'; dataBoundary?: 'local-only' | 'cloud-ok'; costTier?: number; latencyTier?: number }
 /** Agent 档案：能力、权限、成本、可靠性与最近使用，用于路由解释。 */
 export interface WorkRosterEntry {
   id: string; name: string; kind: string;
@@ -235,11 +235,9 @@ export interface WorkRosterEntry {
   category: 'agent' | 'tool';
   health: 'available' | 'needs_setup' | 'unavailable' | string;
   capabilities: string[];
-  permissions: { allowed: boolean; mode: string };
-  costProfile: { calls: number; avgTokens: number; totalTokens: number; avgDurationMs: number; costEstimate: number };
-  reliability: { finished: number; succeeded: number; failed: number; successRate: number | null; lastStatus: string | null };
-  bestFor: string;
-  lastUsedAt: string | null;
+  domains?: string[]; deliverables?: string[]; executionLocation?: 'local-node' | 'cloud' | 'either'; dataBoundary?: 'local-only' | 'cloud-ok'; costTier?: number; latencyTier?: number;
+  permissions: { allowed: boolean; mode: string }; costProfile: { calls: number; avgTokens: number; totalTokens: number; avgDurationMs: number; costEstimate: number };
+  reliability: { finished: number; succeeded: number; failed: number; successRate: number | null; lastStatus: string | null }; bestFor: string; lastUsedAt: string | null;
 }
 /** 项目/全局团队模板：角色、执行器、权限与默认协作模式。 */
 export interface WorkTeamTemplateRole { role: string; executorId: string; permissions: 'read' | 'workspace' | 'full' }
@@ -305,7 +303,7 @@ export interface WorkAttentionEventPayload extends WorkAttentionRecord {
 export interface WorkAttentionSnapshot { states: WorkAttentionRecord[]; unread: number; settings: WorkAttentionSettings }
 export interface WorkPlanStep { index: number; ticketId: string; executorId: string; title: string; status?: string; dependsOn?: number[]; scope?: string[]; projectChatId?: string | null; preview?: WorkPreview | null; verify?: WorkVerifySpec | null; acceptance?: WorkAcceptance | null; contract?: WorkTaskContract | null }
 export interface WorkPlan {
-  id: string; goal: string; status: 'active' | 'completed' | 'failed' | 'cancelled'; autoRun?: boolean;
+  id: string; goal: string; status: 'active' | 'completed' | 'partial' | 'failed' | 'cancelled'; autoRun?: boolean;
   /** 旧计划被重新规划时的说明，例如「已重规划为 <新计划 id>」。 */
   summary?: string;
   /** 后继计划指向它替换掉的旧计划。 */
@@ -324,10 +322,13 @@ export interface WorkPromptOption {
   focus: string;
   prompt: string;
 }
+export interface WorkRouting { id?: string; chosenExecutor: string | null; candidates: Array<{ executorId: string; score: number }>; confidence: number; reasonCodes: string[]; requiresApproval?: boolean; waitingNode?: boolean; ask?: string | null }
+export interface WorkCustomCli { id: string; name: string; command: string; args: string[]; inputMode: 'arg' | 'stdin'; outputParser: 'text' | 'jsonl'; capabilities: string[]; healthArgs: string[]; timeoutMs: number; maxOutputBytes: number; enabled: boolean }
 export interface WorkTaskAnalysis {
   goal: string;
   category: string;
   categoryLabel: string;
+  domain?: 'code' | 'office' | 'mixed' | string; deliverable?: string; risk?: string; confidence?: number; requiredCapabilities?: string[];
   project: { name?: string; path?: string; gitBranch?: string } | null;
   needs: { id: string; label: string; reason: string }[];
   understanding: string[];
@@ -429,6 +430,8 @@ export interface WorkProject {
   chatCount: number; chats: WorkProjectChat[]; lastActivity?: string; createdAt: string; updatedAt: string;
   /** worktree：任务在独立工作区里执行，主工作区不动；缺省为直接执行。 */
   isolation?: 'worktree';
+  /** 工作区画像：office 挂办公工具白名单与 deliverables 校验；auto 保持通用。 */ workspaceProfile?: 'code' | 'office' | 'personal' | 'auto';
+  /** 用户点「记住这个选择」写入；同类任务优先命中。 */ routingPreferences?: Array<{ domain: string; deliverable: string; executorId: string; at?: string }>;
   /** 工作区共享目录：不复制，在工作区里链接回项目目录（需在 .gitignore 中）。 */
   worktreeShared?: string[];
   /** P1-4：项目属于第二台电脑时记录节点与该电脑上的路径；远程导入的项目 path 也等于 nodePath。 */
@@ -632,6 +635,8 @@ export interface WorkRun {
   goal: string;
   projectId: string | null;
   chatId: string | null;
+  /** 这次运行属于哪条会话；由服务端按步骤工单反查，没有会话时缺省。 */
+  conversationId?: string | null;
   templateId: string | null;
   templateLabel: string | null;
   /** 用户在对话里手选的模板 id；null 表示按目标关键词自动识别。 */
@@ -652,17 +657,13 @@ export interface WorkRun {
 }
 // 会话：用户可见的唯一对话容器。每个被选中的 Agent 只是会话里的一次 run。
 export interface WorkConversationRun { ticketId: string; agentId: string; role: 'answer' | 'synthesis' | 'step' | 'coordination' | 'verify' | string }
-export interface WorkConversationTurn {
-  id: string; index: number; prompt: string; mode: 'auto' | 'review' | 'plan' | 'multi' | string;
-  agentIds: string[]; runs: WorkConversationRun[];
-  synthesisTicketId?: string; synthesisAgentId?: string; createdAt: string;
-}
-export interface WorkConversationSummary {
-  id: string; title: string; goal: string; host: string; projectId: string | null;
-  participants: string[]; ticketIds: string[]; turnCount: number;
-  lastPrompt: string; lastMode: string; status: string; createdAt: string; updatedAt: string;
-}
+export interface WorkConversationTurn { id: string; index: number; prompt: string; mode: 'auto' | 'review' | 'plan' | 'multi' | string; agentIds: string[]; runs: WorkConversationRun[]; synthesisTicketId?: string; synthesisAgentId?: string; notice?: string; createdAt: string }
+export interface WorkConversationSummary { id: string; title: string; goal: string; host: string; projectId: string | null; participants: string[]; ticketIds: string[]; turnCount: number; lastPrompt: string; lastMode: string; status: string; createdAt: string; updatedAt: string }
 export interface WorkConversation extends WorkConversationSummary { turns: WorkConversationTurn[] }
+/** 会话内用量：按轮次与任务（工单）聚合。 */
+export interface WorkConversationUsageTask extends WorkUsageRow { ticketId: string; agentId: string; role: string; title: string; status: string; executor: string; model: string; startedAt: string; endedAt: string; usageAt: string }
+export interface WorkConversationUsageTurn { id: string; index: number; prompt: string; mode: string; createdAt: string; total: WorkUsageRow; tasks: WorkConversationUsageTask[] }
+export interface WorkConversationUsage { conversationId: string; total: WorkUsageRow; turns: WorkConversationUsageTurn[]; byAgent: Array<WorkUsageRow & { agentId: string }>; byModel: Array<WorkUsageRow & { model: string }>; note: string }
 export interface WorkBootstrap {
   capabilities: { work: boolean; /** 服务端开启 LAGENT_PLAN_REPLAN=1 时才显示重新规划入口。 */ planReplan?: boolean };
   /** 服务级外部执行器总开关（LAGENT_ALLOW_EXTERNAL_EXECUTORS）；false 时策略里的 CLI 勾选不生效。 */
@@ -810,11 +811,12 @@ export interface WorkLibraryPreview { projectId: string; stamp: string; targets:
 export interface WorkLibrarySyncFile { target: string; path: string; changed: boolean; existed: boolean; backup?: string }
 export interface WorkLibrarySync { id: string; projectId: string; createdAt: string; changed: number; changedFiles: string[]; files: WorkLibrarySyncFile[]; rolledBackAt?: string; rolledBackFiles?: string[] }
 export type WorkRoutineKind = 'task' | 'daily-brief' | 'stall-followup';
-export type WorkRoutineSchedule = { kind: 'interval'; intervalMs: number } | { kind: 'daily'; at: string } | { kind: 'manual' } | { kind: 'webhook' } | { kind: 'git' } | { kind: 'file'; path: string; debounceMs?: number };
+export type WorkRoutineMisfire = { mode: 'skip' | 'once' | 'catchup-n'; count?: number };
+export type WorkRoutineSchedule = { kind: 'interval'; intervalMs: number; misfire?: WorkRoutineMisfire } | { kind: 'daily'; at: string; tz?: string; misfire?: WorkRoutineMisfire } | { kind: 'cron'; expression: string; tz?: string; misfire?: WorkRoutineMisfire } | { kind: 'manual' } | { kind: 'webhook' } | { kind: 'git' } | { kind: 'file'; path: string; debounceMs?: number };
 export interface WorkRoutine {
   id: string; name: string; enabled: boolean; kind: WorkRoutineKind; projectId: string; projectChatId: string;
   executorId: string; schedule: WorkRoutineSchedule; promptTemplate: string; question: string;
-  mode: 'suggest' | 'auto'; stallMs: number; nextAt: string | null; lastRunAt: string | null;
+  mode: 'suggest' | 'auto'; stallMs: number; nextAt: string | null; lastRunAt: string | null; budget?: { maxRunsPerDay?: number; maxCostUsdPerRun?: number; maxCostUsdPerDay?: number }; failures?: number;
   lastTicketId: string | null; lastError: string; webhookConfigured: boolean; createdAt: string; updatedAt: string;
 }
 export interface WorkRoomStep { index: number; ticketId: string; executorId: string; title: string; status: string; dependsOn: number[]; attention: string; claimedBy: string }

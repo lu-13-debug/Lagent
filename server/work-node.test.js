@@ -232,6 +232,24 @@ test('节点接口：注册发令牌，令牌可用，未注册的节点被要�
   } finally { await close(); }
 });
 
+test('节点按工作区、能力与执行位置选择，办公任务只给声明支持的节点', () => {
+  const { hub } = harness();
+  hub.registerNode({
+    nodeId: 'node-code-1', userId: 'u1', workspaces: ['D:/work/a'],
+    agents: [{ id: 'claude-code', name: 'Claude Code', capabilities: ['patch'], executionLocation: 'local-node', workspaceProfiles: ['code', 'auto'] }]
+  });
+  hub.registerNode({
+    nodeId: 'node-office-1', userId: 'u1', workspaces: ['D:/work/b'],
+    agents: [{ id: 'codex', name: 'Codex', capabilities: ['docx'], executionLocation: 'local-node', workspaceProfiles: ['code', 'office', 'auto'] }]
+  });
+  assert.deepEqual(hub.nodeForTask({ workspace: 'D:/work/b/docs', capabilities: ['docx'], workspaceProfile: 'office' }), { nodeId: 'node-office-1' });
+  assert.equal(hub.nodeForTask({ workspace: 'D:/work/b/docs', capabilities: ['docx'], executionLocation: 'cloud' }), null);
+  assert.equal(hub.nodeForTask({ workspace: 'D:/work/a', capabilities: ['docx'] }), null);
+  assert.equal(hub.nodeForTask({ workspace: 'D:/work/a', capabilities: ['patch'], workspaceProfile: 'office' }), null, '未声明 office 的节点不能接办公任务');
+  assert.deepEqual(hub.nodeForTask({ workspace: 'D:/work/a', capabilities: ['patch'] }), { nodeId: 'node-code-1' });
+  hub.close();
+});
+
 test('节点文件回传：工作区映射、describe/preview、原始文件上传与离线清理', async t => {
   const root = await mkdtemp(join(tmpdir(), 'node-files-'));
   await writeFile(join(root, 'report.md'), '# 本机报告（来自桌面节点）');

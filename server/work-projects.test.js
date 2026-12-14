@@ -876,3 +876,30 @@ test('项目改动列表忽略 .lagent 运行存档，工具结果落盘不算�
   assert.equal(isRuntimeProjectPath('.lagentx/file'), false);
   assert.equal(isRuntimeProjectPath('docs/.lagent.md'), false);
 });
+
+test('项目对话上限只统计可见入口，隐藏执行对话不占名额', t => {
+  const root = createTempDir('lagent-project-chat-limit-');
+  const store = new Store(root);
+  const projectDir = makeProject(root);
+  const service = projectService(store, { home: makeHome(root) });
+  t.after(() => { store.close(); removeTempDir(root); });
+
+  const { project } = service.importProject({ path: projectDir });
+  for (let index = 0; index < 50; index += 1) service.createChat(project.id, { executorId: 'model', title: `可见对话 ${index}` });
+  assert.equal(service.listChats(project.id).length, 50);
+  assert.throws(() => service.createChat(project.id, { executorId: 'model', title: '第 51 条' }), { status: 400, message: '每个项目最多手动新建 50 个对话' });
+
+  // 50 条可见对话已满时，隐藏执行对话仍然可以创建，不把会话一起挡掉。
+  const hidden = service.createChat(project.id, { executorId: 'model', title: '隐藏执行', hidden: true, conversationId: 'conv-limit' });
+  assert.equal(hidden.hidden, true);
+  // 已有隐藏执行对话时，文件夹入口可以复用它，无需再占一个可见名额。
+  const host = service.ensureConversationChat({ id: 'conv-limit', projectId: project.id, title: '会话入口', participants: ['model'] });
+  assert.equal(host.id, hidden.id);
+  assert.equal(host.hidden, undefined);
+  assert.equal(host.role, 'host');
+  // 系统补的入口可以超过手动上限，项目列表必须完整列出，不能静默截到 50 条。
+  const listed = service.getProject(project.id);
+  assert.equal(listed.chatCount, 51);
+  assert.equal(listed.chats.length, 51);
+  assert.ok(listed.chats.some(chat => chat.id === hidden.id));
+});

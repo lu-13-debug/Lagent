@@ -64,6 +64,21 @@ export function createMcpHandler({ engine, windowBridge, actor = 'mcp' } = {}) {
       properties: { text: { type: 'string' }, executorId: { type: 'string' }, projectId: { type: 'string' }, executorInput: { type: 'object' }, clientRequestId: { type: 'string' }, verify: { type: 'object' } },
       required: ['text'], additionalProperties: false
     }, async input => textResult({ ticket: engine.command({ ...input, origin: actor }) })),
+    tool('work_request_approval', '为等待审批的工单提交一次人工审批请求；只通知人，不能代替人批准或拒绝', {
+      type: 'object', properties: { id: { type: 'string' }, note: { type: 'string' } }, required: ['id'], additionalProperties: false
+    }, async input => {
+      const detail = engine.detail(requiredString(input, 'id'));
+      const ticket = detail.ticket || {};
+      if (!['awaiting_review', 'queued'].includes(ticket.status)) throw workError('只有等待审批的工单可以请求审批', 409);
+      const note = typeof input.note === 'string' ? input.note.trim().slice(0, 500) : '';
+      return textResult({
+        requested: true,
+        ticket: { id: ticket.id, status: ticket.status, title: ticket.title || '' },
+        approval: ticket.approvalSnapshot || null,
+        note,
+        message: '审批请求已提交给界面；必须由人在 Lagent 中确认，MCP 不能代签。'
+      });
+    }),
     tool('work_ticket_action', '对工单执行 approve/reject/stop/retry/resume', {
       type: 'object',
       properties: { id: { type: 'string' }, action: { type: 'string' }, input: { type: 'object' } },

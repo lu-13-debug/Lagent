@@ -12,6 +12,7 @@ export const STATUS_LABELS: Record<string, string> = {
   awaiting_review: '需要你',
   blocked: '需要你',
   completed: '已完成',
+  partial: '部分完成',
   cancelled: '已停止',
   interrupted: '已停止',
   failed: '失败'

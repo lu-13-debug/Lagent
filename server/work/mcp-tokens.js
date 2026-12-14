@@ -14,6 +14,7 @@ const MAX_LINKS = 5000;
 export const MCP_WRITE_TOOLS = Object.freeze([
   'work_send_command',
   'work_ticket_action',
+  'work_request_approval',
   'work_ticket_handoff',
   'work_verify_ticket',
   'work_create_plan',

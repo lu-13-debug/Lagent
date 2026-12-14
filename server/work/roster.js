@@ -71,6 +71,13 @@ export function buildRoster({ agents = [], tickets = [], usage = [], policy = nu
       category: executorCategory(agent.kind),
       health: healthOf(agent),
       capabilities: Array.isArray(agent.capabilities) ? [...agent.capabilities] : [],
+      ...(Array.isArray(agent.domains) ? { domains: [...agent.domains] } : {}),
+      ...(Array.isArray(agent.deliverables) ? { deliverables: [...agent.deliverables] } : {}),
+      ...(agent.executionLocation ? { executionLocation: agent.executionLocation } : {}),
+      ...(agent.dataBoundary ? { dataBoundary: agent.dataBoundary } : {}),
+      ...(typeof agent.unavailableReason === 'string' && agent.unavailableReason.trim() ? { unavailableReason: agent.unavailableReason.trim().slice(0, 300) } : {}),
+      ...(Number.isFinite(agent.costTier) ? { costTier: agent.costTier } : {}),
+      ...(Number.isFinite(agent.latencyTier) ? { latencyTier: agent.latencyTier } : {}),
       permissions: {
         allowed: allowed.size === 0 ? true : allowed.has(agent.id),
         mode: policy?.permission || 'workspace'

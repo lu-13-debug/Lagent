@@ -18,6 +18,7 @@ import { mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { createNodeAgentExecutors } from './node-agents.mjs';
+import { loadCustomClis } from '../server/work/custom-cli.js';
 import { createProviderRegistry } from '../server/work/providers.js';
 import { createProjectFiles } from '../server/work/project-files.js';
 
@@ -86,10 +87,11 @@ const store = {
 
 // Claude Code / Codex 有专门的结构化解析；其余（opencode、dsh、gemini 等）用通用适配器。
 // WorkBuddy 也一并注册：不注册的话，用户电脑上装了也无法从手机或云端派活。
-const executors = createNodeAgentExecutors({ store, cwd: workspace });
+const customCliFile = process.env.LAGENT_CUSTOM_CLI_FILE || path.join(stateDir, 'custom-cli.json');
+const executors = createNodeAgentExecutors({ store, cwd: workspace, customClis: loadCustomClis(customCliFile) });
 const agents = executors
   .filter(executor => executor.available)
-  .map(executor => ({ id: executor.id, name: executor.name, kind: executor.kind, capabilities: executor.capabilities || [] }));
+  .map(executor => ({ id: executor.id, name: executor.name, kind: executor.kind, capabilities: executor.capabilities || [], executionLocation: 'local-node', workspaceProfiles: ['code', 'personal', 'auto'] }));
 
 if (!agents.length) {
   log('本机没有检测到可用的 CLI Agent（claude / codex），节点退出。');

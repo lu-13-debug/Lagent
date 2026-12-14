@@ -68,6 +68,23 @@ test('工单待确认时推送带签名审批链接，同一状态不重复推�
   assert.equal(f.requests.length, 1);
 });
 
+test('例行任务通知只放任务名、状态、时间与链接，同一事件不重复推送', async t => {
+  const f = fixture(t);
+  channel(f.im);
+  const event = {
+    id: 'routine:r1:2026-12-13T01:00:00.000Z:waiting_node', type: 'routine', ticketId: 'routine:r1', at: '2026-12-13T01:00:00.000Z',
+    payload: { id: 'routine:r1', title: '每日日报', status: 'waiting_node', summary: '目标电脑离线，任务会等它上线后继续。' }
+  };
+  assert.equal((await f.im.onEvent(event)).length, 1);
+  const text = f.requests[0].body.text;
+  assert.match(text, /每日日报/);
+  assert.match(text, /waiting_node/);
+  assert.match(text, /2026/);
+  assert.doesNotMatch(text, /提示词|密钥|成本|D:\\|\.env/i);
+  await f.im.onEvent(event);
+  assert.equal(f.requests.length, 1);
+});
+
 test('签名审批链接拒绝篡改、过期与重放', t => {
   const f = fixture(t);
   channel(f.im);

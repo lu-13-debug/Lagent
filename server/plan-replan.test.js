@@ -89,7 +89,7 @@ test('失败计划重规划为后继计划，旧计划取消并保留审计链',
   const plan = threeStepPlan(f.engine);
   await completeWork(f, plan.steps[0].ticketId);
   await failWork(f, plan.steps[1].ticketId, 'b.txt 写入失败');
-  assert.equal(f.engine.getPlan(plan.id).status, 'failed');
+  assert.equal(f.engine.getPlan(plan.id).status, 'partial');
 
   const result = await f.engine.replanPlan(plan.id, { reason: '换一种拆分方式' });
   const next = result.plan;
@@ -126,7 +126,7 @@ test('活跃计划不能重规划', async t => {
   const plan = threeStepPlan(f.engine);
   await assert.rejects(
     () => f.engine.replanPlan(plan.id),
-    error => error.status === 409 && /只有失败或已取消/.test(error.message),
+    error => error.status === 409 && /只有失败、部分完成或已取消/.test(error.message),
   );
   assert.equal(inputs.length, 0, '被拒绝时不应调用规划器');
 });

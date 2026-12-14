@@ -469,8 +469,8 @@ test('E1 执行器注册表校验 ID、可用性与真实 bootstrap 投影', t =
   };
   const registry = createExecutorRegistry([terminal, offline]);
   assert.deepEqual(registry.list(), [
-    { id: 'terminal', name: '受控终端', kind: 'terminal', available: true, nodeBacked: false, capabilities: ['command', 'report'] },
-    { id: 'offline', name: '离线执行器', kind: 'tool', available: false, nodeBacked: false, capabilities: ['tool'] }
+    { id: 'terminal', name: '受控终端', kind: 'terminal', available: true, nodeBacked: false, capabilities: ['command', 'report'], domains: ['code'], deliverables: ['patch'], executionLocation: 'local-node', dataBoundary: 'local-only', costTier: 0, latencyTier: 1 },
+    { id: 'offline', name: '离线执行器', kind: 'tool', available: false, nodeBacked: false, capabilities: ['tool'], domains: ['code'], deliverables: ['patch'], executionLocation: 'local-node', dataBoundary: 'local-only', costTier: 2, latencyTier: 2 }
   ]);
   assert.throws(() => registry.requireAvailable('missing'), { status: 400 });
   assert.throws(() => registry.requireAvailable('offline'), /不可用/);
@@ -490,7 +490,7 @@ test('E1 执行器注册表校验 ID、可用性与真实 bootstrap 投影', t =
     { id: 'terminal', status: 'available' },
     { id: 'offline', status: 'unavailable' }
   ]);
-  assert.deepEqual(Object.keys(agents[0]).sort(), ['capabilities', 'id', 'kind', 'name', 'status']);
+  assert.deepEqual(Object.keys(agents[0]).sort(), ['capabilities', 'costTier', 'dataBoundary', 'deliverables', 'domains', 'executionLocation', 'id', 'kind', 'latencyTier', 'name', 'status']);
   assert.equal(records.length, 0);
 });
 
@@ -1069,7 +1069,7 @@ test('P1 多 Agent DAG 支持并行分支与独立分支继续', async t => {
   assert.equal(afterFailure.steps[2].status, 'awaiting_review');
   await completeWork(f, branch.steps[2].ticketId);
   const ended = f.engine.getPlan(branch.id);
-  assert.equal(ended.status, 'failed');
+  assert.equal(ended.status, 'partial', '有完成的独立分支时不能显示为全部失败');
   assert.equal(ended.steps[1].status, 'blocked');
 });
 

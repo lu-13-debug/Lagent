@@ -1,6 +1,6 @@
 {
   "name": "lagent",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "private": true,
   "type": "module",
   "main": "desktop/main.cjs",
@@ -36,7 +36,8 @@
     "test:e2e": "playwright test",
     "mobile:build": "node scripts/build-mobile.mjs",
     "market:publish": "node scripts/market-publish.mjs",
-    "eval:miniswe": "node scripts/eval-miniswe.mjs"
+    "eval:miniswe": "node scripts/eval-miniswe.mjs",
+    "eval:workflow": "node scripts/eval.mjs --suite workflow"
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.0",

@@ -3,7 +3,7 @@
 
 export const LAGENT_EXECUTOR_ID = 'model';
 export const MAX_COLLABORATORS = 3;
-export const CONVERSATION_ROLES = Object.freeze(['answer', 'synthesis', 'step', 'coordination', 'verify']);
+export const CONVERSATION_ROLES = Object.freeze(['answer', 'synthesis', 'step', 'coordination', 'verify', 'implement', 'document']);
 
 const AGENT_ID = /^[A-Za-z0-9._:-]{1,60}$/;
 

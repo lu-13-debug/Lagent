@@ -78,6 +78,11 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
   // 隔离执行：项目开关 + 工作区列表。服务端 LAGENT_WORKTREE=0 时列表为空。
   const [worktrees, setWorktrees] = useState<WorkWorktree[]>([]);
   const [isolationBusy, setIsolationBusy] = useState(false);
+  const [profileBusy, setProfileBusy] = useState(false);
+  // 可交互浏览器：默认关闭，按项目开启；域名白名单为空时仍只允许公网地址。
+  const [browser, setBrowser] = useState<{ enabled: boolean; domains: string[]; available: boolean } | null>(null);
+  const [interactiveBrowserBusy, setInteractiveBrowserBusy] = useState(false);
+  const [browserDomainsDraft, setBrowserDomainsDraft] = useState('');
   // 工作区详情：行级评审 + 提交/合并/清理。
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [workspaceBusy, setWorkspaceBusy] = useState('');
@@ -91,6 +96,16 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
   const project = useMemo(() => projects.find(item => item.id === activeProjectId) || null, [projects, activeProjectId]);
   const sharedKey = (project?.worktreeShared || []).join('\n');
   useEffect(() => { setSharedDraft(sharedKey); }, [project?.id, sharedKey]);
+  useEffect(() => {
+    if (!project?.id) { setBrowser(null); return; }
+    let alive = true;
+    void api.workInteractiveBrowser(project.id).then(result => {
+      if (!alive) return;
+      setBrowser(result.interactiveBrowser);
+      setBrowserDomainsDraft(result.interactiveBrowser.domains.join(', '));
+    }).catch(() => { if (alive) setBrowser(null); });
+    return () => { alive = false; };
+  }, [project?.id]);
   const chat = useMemo(() => project?.chats.find(item => item.id === activeChatId) || null, [project, activeChatId]);
   // 产物不看工单，只看项目变更档案：同一路径可能被多次改动，合并成一行。
   const artifactRows = useMemo(() => {
@@ -151,6 +166,29 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
       notify(next === 'worktree' ? '已开启隔离执行：之后的写任务在独立工作区里运行。' : '已关闭隔离执行，任务直接在当前项目目录运行。');
     } catch (cause) { notify((cause as Error).message, true); }
     finally { setIsolationBusy(false); }
+  };
+
+  const saveWorkspaceProfile = async (workspaceProfile: string) => {
+    if (!project || profileBusy) return;
+    setProfileBusy(true);
+    try {
+      const result = await api.workSetWorkspaceProfile(project.id, workspaceProfile);
+      setProjects(previous => previous.map(item => item.id === result.project.id ? { ...item, ...result.project } : item));
+      notify(workspaceProfile === 'office' ? '已切换到办公模式：只开放文档工具，交付物写入 deliverables/。' : '工作区画像已更新。');
+    } catch (cause) { notify((cause as Error).message, true); }
+    finally { setProfileBusy(false); }
+  };
+
+  const saveBrowser = async (input: { enabled?: boolean; domains?: string[] }) => {
+    if (!project || interactiveBrowserBusy) return;
+    setInteractiveBrowserBusy(true);
+    try {
+      const result = await api.workSetInteractiveBrowser(project.id, input);
+      setBrowser(result.interactiveBrowser);
+      setBrowserDomainsDraft(result.interactiveBrowser.domains.join(', '));
+      notify(input.enabled === false ? '已关闭可交互浏览器。' : input.enabled === true ? '已开启可交互浏览器：每次提交仍需人工批准。' : '域名白名单已更新。');
+    } catch (cause) { notify((cause as Error).message, true); }
+    finally { setInteractiveBrowserBusy(false); }
   };
 
   const reloadWorktrees = async (projectId: string) => {
@@ -584,6 +622,37 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
                     </li>)}</ul>
                   : <p>还没有进行中的工作区，下一次写任务开始时自动创建。</p>}
               </>}
+            </section>
+
+            <section className="pj-overview-block">
+              <h3>任务类型</h3>
+              <p>办公模式只开放文档读写与 Word / PPT / Excel 生成，交付物固定进 deliverables/；代码模式不限制。自动保持通用规则。</p>
+              <label className="pj-workspace-shared">
+                <span>工作区画像</span>
+                <select value={project?.workspaceProfile || 'auto'} disabled={profileBusy} onChange={event => void saveWorkspaceProfile(event.target.value)}>
+                  <option value="auto">自动（保持通用）</option>
+                  <option value="code">代码</option>
+                  <option value="office">办公</option>
+                  <option value="personal">个人</option>
+                </select>
+              </label>
+            </section>
+
+            <section className="pj-overview-block">
+              <h3>可交互浏览器</h3>
+              <p>默认关闭。开启后只执行脚本化步骤，每次提交前都要人工批准；遇到验证码、支付或二次验证立即停止。</p>
+              {browser?.available === false ? <p className="pj-inline-note">服务端未启用：需要 LAGENT_INTERACTIVE_BROWSER=1 且安装 Playwright。</p> : null}
+              <label className="pj-workspace-shared">
+                <span>允许这个项目使用</span>
+                <input type="checkbox" checked={browser?.enabled === true} disabled={interactiveBrowserBusy || !browser?.available} onChange={event => void saveBrowser({ enabled: event.target.checked })} />
+              </label>
+              <label className="pj-workspace-shared">
+                <span>域名白名单</span>
+                <input value={browserDomainsDraft} disabled={interactiveBrowserBusy || browser?.enabled !== true} placeholder="example.com, docs.example.com（留空只允许公网）" onChange={event => setBrowserDomainsDraft(event.target.value)} onBlur={() => {
+                  const domains = browserDomainsDraft.split(',').map(item => item.trim()).filter(Boolean);
+                  if (domains.join('\n') !== (browser?.domains || []).join('\n')) void saveBrowser({ domains });
+                }} />
+              </label>
             </section>
 
             <section className="pj-overview-block">

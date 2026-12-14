@@ -8,6 +8,7 @@ import { MobileCapabilities } from './MobileCapabilities';
 import { MobileNavDrawer } from './MobileNavDrawer';
 import { MobilePushSettings } from './MobilePushSettings';
 import { TicketDetail, MobileRuns } from './MobileTickets';
+import { MobileRoutines } from './MobileRoutines';
 import { groupConversationsByWorkspace } from './mobile-chat-model';
 import { statusNames, time } from './display';
 import type { MobileBootstrap, MobileDevice, MobileDetail, MobileEvent, MobileNotification, MobileTicket } from './types';
@@ -535,7 +536,7 @@ function MobileHome({ device, onSignOut, onExpired }: { device: MobileDevice; on
         : <SettingsView device={device} theme={theme} onTheme={toggle} onSignOut={onSignOut} token={device.deviceToken} onToast={setNotice} />;
 
   const v2Content = v2Tab === 'home' ? chat
-    : v2Tab === 'runs' ? <MobileRuns tickets={tickets} plans={bootstrap?.plans || []} loading={loading} onOpen={openTicket} onGoHome={() => openTab('home')} />
+    : v2Tab === 'runs' ? <><MobileRoutines token={device.deviceToken} onToast={message => setNotice(message)} /><MobileRuns tickets={tickets} plans={bootstrap?.plans || []} loading={loading} onOpen={openTicket} onGoHome={() => openTab('home')} /></>
       : v2Tab === 'agents' ? <MobileAgents agents={agents} allowed={allowed} tickets={tickets} onOpenTicket={openTicket} onStart={id => { setPresetAgent(id); openTab('home'); }} />
         : <MeView device={device} mode={mode} onMode={setMode} onSignOut={onSignOut} token={device.deviceToken} onToast={setNotice} page={mePage} onOpenPage={openMePage} onBack={closeMePage} />;
 

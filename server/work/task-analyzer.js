@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const CATEGORIES = [
+  { id: 'office', label: '办公文档与演示', match: ['周报', '汇报', 'ppt', '幻灯片', '演示文稿', '表格', 'excel', '会议纪要', '邮件', '备忘', '调研报告', 'word', 'docx', 'xlsx', 'pptx'] },
   { id: 'game', label: '游戏功能开发', match: ['游戏', '关卡', '角色', '像素', '射击', '塔防', 'roguelike', '肉鸽', 'phaser', 'unity', '玩法', '画面'] },
   { id: 'web', label: '前端 / 接口开发', match: ['网站', '页面', '前端', 'react', 'vue', '界面', '样式', '接口', 'api', '组件', '按钮'] },
   { id: 'data', label: '数据分析', match: ['数据', '报表', '指标', '图表', '分析', 'excel', 'csv', '漏斗', '留存', '付费'] },
@@ -22,6 +23,32 @@ const VERIFY_HINTS = ['测试', '单测', '用例', '验证', '检查', '跑通'
 
 const lower = value => String(value || '').toLowerCase();
 const hit = (text, words) => words.filter(word => text.includes(word.toLowerCase()));
+
+// 任务域与办公交付物：代码类与文档类同时出现时标 mixed，避免路由只会二选一。
+const CODE_HINTS = ['代码', '实现', '开发', '新增', '函数', '接口', 'api', '组件', '页面', '前端', '后端', 'bug', '修复', '重构', '单测', '测试', '脚本', '数据库', '部署', '编译'];
+const OFFICE_HINTS = ['周报', '汇报', 'ppt', '幻灯片', '演示文稿', '表格', 'excel', '会议纪要', '邮件', '调研报告', '文档', 'readme', '说明书', '说明', '手册', '备忘'];
+const OFFICE_EXT = { pptx: ['ppt', '幻灯片', '演示文稿', '汇报'], docx: ['周报', 'word', 'docx', '文档', '说明书', 'readme', '会议纪要'], xlsx: ['表格', 'excel', 'xlsx', '汇总表'], pdf: ['pdf'], web: ['网页', '网站', '页面'], message: ['邮件', '消息', '通知'], patch: ['代码', '修复', '重构', '接口', '函数', '组件', '脚本'] };
+const DELIVERABLES = new Set(['patch', 'docx', 'pptx', 'xlsx', 'pdf', 'web', 'message', 'plan']);
+const RISKS = new Set(['read-only', 'write-local', 'external-send', 'destructive']);
+
+function deliverableOf(text, domain) {
+  if (text.includes('ppt') || text.includes('幻灯片') || text.includes('演示文稿')) return 'pptx';
+  if (text.includes('表格') || text.includes('excel') || text.includes('xlsx') || text.includes('汇总表')) return 'xlsx';
+  if (text.includes('pdf')) return 'pdf';
+  if (text.includes('邮件') || text.includes('消息') || text.includes('通知')) return 'message';
+  if (text.includes('网页') || text.includes('网站')) return 'web';
+  if (/(周报|文档|说明书|readme|会议纪要|word|docx)/.test(text)) return 'docx';
+  if (domain === 'code') return 'patch';
+  return domain === 'office' || domain === 'mixed' ? 'docx' : 'plan';
+}
+
+function riskOf(text) {
+  if (/(删除|清空|格式化|rm -rf|销毁)/.test(text)) return 'destructive';
+  if (/(发布说明|发布文档|操作手册|使用说明)/.test(text)) return 'write-local';
+  if (/(发送|发给|发布|上传|付款|支付|提交到远程|push)/.test(text)) return 'external-send';
+  if (/(写|改|修复|实现|开发|重构|优化|新增|调整|生成|整理|制作|做|起草|撰写|准备|创建|补|更新|排查)/.test(text)) return 'write-local';
+  return 'read-only';
+}
 
 // 看一眼项目目录长什么样，拆任务时才知道「要改的东西」在哪个文件夹里。
 // 只读一层 + 一层子目录的文件名，不递归扫全仓（几十万文件的项目也秒回）。
@@ -115,6 +142,21 @@ export function analyzeTask(input) {
   const has = id => executors.includes(id);
 
   const category = pickCategory(text);
+  const codeHints = hit(text, CODE_HINTS);
+  const officeHints = hit(text, OFFICE_HINTS);
+  const domain = codeHints.length && officeHints.length ? 'mixed' : officeHints.length ? 'office' : 'code';
+  const deliverable = codeHints.length || officeHints.length ? deliverableOf(text, domain) : 'plan';
+  const risk = riskOf(text);
+  const requiredCapabilities = [...new Set([
+    'reads',
+    ...(risk === 'write-local' || risk === 'destructive' || domain === 'code' ? ['writes'] : []),
+    ...(/(测试|验证|跑|构建|编译|单测)/.test(text) ? ['commands'] : []),
+    ...(/(调研|网页|官网|搜索|资料)/.test(text) ? (has('web-search') ? ['web'] : ['browser']) : []),
+    ...(domain !== 'code' ? ['office'] : [])
+  ])];
+  const clarity = codeHints.length + officeHints.length;
+  const confidence = Math.max(0.25, Math.min(0.95, 0.35 + Math.min(0.24, clarity * 0.08) + (deliverable !== 'plan' ? 0.1 : 0) + (category.id !== 'general' ? 0.15 : 0)));
+  const ask = confidence < 0.55 ? `这个任务要交付什么？（代码改动 / 文档 / 表格 / 演示文稿）确认后我再选执行器。` : null;
   const research = hit(text, RESEARCH_HINTS);
   const browsing = hit(text, BROWSER_HINTS);
   const writing = hit(text, WRITE_HINTS);
@@ -125,7 +167,9 @@ export function analyzeTask(input) {
   if (research.length && has('github')) {
     needs.push({ id: 'github', label: 'GitHub 只读检索', reason: `任务里提到「${research.slice(0, 2).join('、')}」，先查同类开源项目再动手` });
   }
-  if (browsing.length && has('browser')) {
+  if (browsing.length && has('web-search')) {
+    needs.push({ id: 'web-search', label: '联网搜索', reason: `需要查最新资料（${browsing.slice(0, 2).join('、')}），直接取搜索结果` });
+  } else if (browsing.length && has('browser')) {
     needs.push({ id: 'browser', label: '受控浏览器', reason: `需要读取网页内容（${browsing.slice(0, 2).join('、')}）` });
   }
   if (writing.length || ['game', 'web', 'automation'].includes(category.id)) {
@@ -147,7 +191,16 @@ export function analyzeTask(input) {
       readOnly: true
     });
   }
-  if (browsing.length && has('browser')) {
+  if (browsing.length && has('web-search')) {
+    steps.push({
+      title: '联网搜索并汇总资料',
+      executorId: 'web-search',
+      scope: [],
+      output: '带来源的结果摘要',
+      kind: 'research',
+      readOnly: true
+    });
+  } else if (browsing.length && has('browser')) {
     steps.push({
       title: '读取指定网页并提取要点',
       executorId: 'browser',
@@ -278,6 +331,12 @@ export function analyzeTask(input) {
     goal,
     category: category.id,
     categoryLabel: category.label,
+    domain,
+    deliverable: DELIVERABLES.has(deliverable) ? deliverable : 'plan',
+    risk: RISKS.has(risk) ? risk : 'read-only',
+    requiredCapabilities,
+    confidence: Math.round(confidence * 100) / 100,
+    ask,
     project: input?.project || null,
     needs,
     understanding,

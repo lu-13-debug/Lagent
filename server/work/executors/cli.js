@@ -231,7 +231,9 @@ export function createCliExecutor({
   streamActivity,
   // 只吐纯文本的 CLI（例如 dsh --profile headless）没有结构化事件，
   // 关掉这个开关时它们的过程流会是空的；打开后把 stdout 当作「它正在说什么」逐段记下来。
-  streamText = false
+  streamText = false,
+  // stdin 输入模式：提示词从标准输入写入，参数模板里不再放 {prompt}。
+  stdinPrompt = false
 }) {
   if (typeof id !== 'string' || !id || typeof name !== 'string' || !name) throw new TypeError('CLI 执行器需要 id 和 name');
   if (!store || typeof cwd !== 'string' || !cwd) throw new TypeError(`${id} 执行器需要 store 和 cwd`);
@@ -401,14 +403,17 @@ export function createCliExecutor({
       return finalize(task, emptyController(), { error });
     }
     let child;
+    // 打包后的 process.execPath 是 electron.exe；用 node 垫片启动时必须显式以 Node 模式运行。
+    const childEnv = cliEnvironment(environment);
+    if (binaryInfo.executable === process.execPath && environment?.ELECTRON_RUN_AS_NODE === '1') childEnv.ELECTRON_RUN_AS_NODE = '1';
     try {
       child = spawnImpl(binaryInfo.executable, [...prefixArgs, ...args], {
         cwd: runWorkspace,
-        env: cliEnvironment(environment),
+        env: childEnv,
         shell: false,
         windowsHide: true,
         detached: process.platform !== 'win32',
-        stdio: ['ignore', 'pipe', 'pipe']
+        stdio: [stdinPrompt ? 'pipe' : 'ignore', 'pipe', 'pipe']
       });
     } catch (error) {
       return finalize(task, emptyController(), { error });
@@ -433,6 +438,10 @@ export function createCliExecutor({
       persist(task);
     }, 500);
     if (typeof controller.flusher.unref === 'function') controller.flusher.unref();
+    if (stdinPrompt) {
+      child.stdin?.on('error', () => { /* 子进程提前退出时写入会 EPIPE，交给 close 统一结算。 */ });
+      child.stdin?.end(withChineseOutput(input.prompt));
+    }
     child.stdout?.on('data', chunk => {
       addOutput(controller, controller.stdout, chunk, 'stdout');
       trackStream(task, controller, chunk);
@@ -546,3 +555,5 @@ export function createCliExecutor({
     }
   };
 }
+
+export const cliBinaryStatus = binary => executableStatus(binary);

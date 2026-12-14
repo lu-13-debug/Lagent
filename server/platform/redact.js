@@ -2,7 +2,7 @@
 
 const SECRET_PATTERNS = [
   /(?:api[_-]?key|token|secret|password|passwd|authorization|bearer)\s*[:=]\s*[^\s,;]+/gi,
-  /\b(?:sk|pk|ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_\-]{8,}\b/g,
+  /\b(?:sk|pk|ghp|gho|ghu|ghs|github_pat)[-_][A-Za-z0-9_\-]{8,}\b/g,
   /\bBearer\s+[A-Za-z0-9._\-]{8,}\b/gi
 ];
 const META = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;

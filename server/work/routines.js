@@ -3,17 +3,23 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { workError } from './domain.js';
+import { nextScheduleAt, normalizeMisfire, normalizeTimeZone, parseCron, DEFAULT_ROUTINE_TZ } from './routine-schedule.js';
 
-// 例行任务：按间隔/每日时间/手动/Webhook 触发，默认只创建「建议工单」，
+// 例行任务：按间隔/每日时间/cron/手动/Webhook 触发，默认只创建「建议工单」，
 // 进入全局收件箱等待人工批准；只有显式开启 auto 且策略允许时才自动执行。
 export const ROUTINE_KINDS = Object.freeze(['task', 'daily-brief', 'stall-followup']);
 export const ROUTINE_KIND = 'work-routine';
+export const ROUTINE_RUN = 'routine-run';
 const MIN_INTERVAL_MS = 5 * 60 * 1000;
 const MAX_INTERVAL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_ROUTINES = 50;
 const NAME_MAX = 80;
 const PROMPT_MAX = 4000;
 const DEFAULT_STALL_MS = 30 * 60 * 1000;
+const RUN_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MISFIRE_GRACE_MS = 60 * 1000;
+const NODE_WAIT_TTL_MS = 2 * 60 * 60 * 1000;
 
 const hashToken = token => createHash('sha256').update(token).digest('hex');
 const nowIso = now => new Date(now()).toISOString();
@@ -23,18 +29,23 @@ const text = (value, label, max) => {
   return result;
 };
 
-function normalizeSchedule(value = {}) {
+export function normalizeSchedule(value = {}) {
   const kind = typeof value.kind === 'string' ? value.kind.trim() : 'manual';
-  if (!['interval', 'daily', 'manual', 'webhook', 'git', 'file'].includes(kind)) throw workError('routine.schedule.kind 仅支持 interval/daily/manual/webhook/git/file', 400);
+  if (!['interval', 'daily', 'cron', 'manual', 'webhook', 'git', 'file'].includes(kind)) throw workError('routine.schedule.kind 仅支持 interval/daily/cron/manual/webhook/git/file', 400);
   if (kind === 'interval') {
     const intervalMs = Number(value.intervalMs);
     if (!Number.isFinite(intervalMs) || intervalMs < MIN_INTERVAL_MS || intervalMs > MAX_INTERVAL_MS) throw workError('间隔必须在 5 分钟到 30 天之间', 400);
-    return { kind, intervalMs: Math.round(intervalMs) };
+    return { kind, intervalMs: Math.round(intervalMs), misfire: normalizeMisfire(value.misfire) };
   }
   if (kind === 'daily') {
     const at = typeof value.at === 'string' ? value.at.trim() : '';
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(at)) throw workError('每日时间格式应为 HH:MM', 400);
-    return { kind, at };
+    return { kind, at, tz: normalizeTimeZone(value.tz), misfire: normalizeMisfire(value.misfire) };
+  }
+  if (kind === 'cron') {
+    const expression = typeof value.expression === 'string' ? value.expression.trim().replace(/\s+/g, ' ') : '';
+    parseCron(expression);
+    return { kind, expression, tz: normalizeTimeZone(value.tz), misfire: normalizeMisfire(value.misfire) };
   }
   if (kind === 'file') {
     const relative = typeof value.path === 'string' ? value.path.trim().replaceAll('\\', '/') : '';
@@ -47,12 +58,19 @@ function normalizeSchedule(value = {}) {
   return { kind };
 }
 
-function nextDaily(at, from) {
-  const [hour, minute] = at.split(':').map(Number);
-  const date = new Date(from);
-  const target = new Date(date.getFullYear(), date.getMonth(), date.getDate(), hour, minute, 0, 0);
-  if (target.getTime() <= from) target.setDate(target.getDate() + 1);
-  return target.getTime();
+export function normalizeBudget(value = {}) {
+  const budget = value && typeof value === 'object' ? value : {};
+  const number = (raw, label, max) => {
+    const parsed = raw === undefined || raw === null || raw === '' ? 0 : Number(raw);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > max) throw workError(`${label}必须在 0-${max} 之间`, 400);
+    return parsed;
+  };
+  const maxRunsPerDay = Math.floor(number(budget.maxRunsPerDay, '每日运行上限', 288));
+  return {
+    maxRunsPerDay,
+    maxCostUsdPerRun: number(budget.maxCostUsdPerRun, '单次预算', 10000),
+    maxCostUsdPerDay: number(budget.maxCostUsdPerDay, '每日预算', 100000),
+  };
 }
 
 // 事件触发只看「是否变了」，不读取文件内容；Git 触发只看 HEAD，不扫描工作区。
@@ -88,10 +106,16 @@ function watchSignature(projectPath, schedule) {
   return '';
 }
 
-export function createRoutineService({ store, engine, now = Date.now, tickMs = 30000, env = process.env } = {}) {
+export function createRoutineService({ store, engine, now = Date.now, tickMs = 30000, env = process.env, notify = null, nodes = () => [] } = {}) {
   if (!store || !engine) throw new TypeError('Routine 服务需要 store 与 engine');
   let timer = null;
   let ticking = false;
+  // 同一 routine 串行：定时 tick 与手动运行共用这把内存锁。
+  const runningRoutines = new Set();
+  const emitNotify = event => {
+    if (typeof notify !== 'function') return;
+    Promise.resolve().then(() => notify(event)).catch(() => {});
+  };
 
   const rows = () => store.list(ROUTINE_KIND).sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt)));
   const find = id => {
@@ -111,6 +135,8 @@ export function createRoutineService({ store, engine, now = Date.now, tickMs = 3
       projectChatId: row.projectChatId,
       executorId: row.executorId,
       schedule: { ...row.schedule },
+      budget: { ...(row.budget && typeof row.budget === 'object' ? row.budget : {}) },
+      failures: Number(row.failures) || 0,
       promptTemplate: row.promptTemplate || '',
       question: row.question || '',
       mode: row.mode,
@@ -126,9 +152,7 @@ export function createRoutineService({ store, engine, now = Date.now, tickMs = 3
   }
 
   function nextAtFor(schedule, from) {
-    if (schedule.kind === 'interval') return from + schedule.intervalMs;
-    if (schedule.kind === 'daily') return nextDaily(schedule.at, from);
-    return null;
+    return nextScheduleAt(schedule, from);
   }
 
   function ensureChat(projectId, executorId, name) {
@@ -152,6 +176,7 @@ export function createRoutineService({ store, engine, now = Date.now, tickMs = 3
     if (!projectId) throw workError('请选择项目', 400);
     const executorId = text(input.executorId ?? current?.executorId ?? '', '执行器', 60) || 'model';
     const schedule = normalizeSchedule(input.schedule ?? current?.schedule ?? { kind: 'manual' });
+    const budget = normalizeBudget(input.budget ?? current?.budget ?? {});
     const promptTemplate = text(input.promptTemplate ?? current?.promptTemplate, '任务说明', PROMPT_MAX);
     if (kind === 'task' && !promptTemplate) throw workError('普通例行任务需要填写任务说明', 400);
     const question = text(input.question ?? current?.question, '确认问题', 300);
@@ -182,6 +207,7 @@ export function createRoutineService({ store, engine, now = Date.now, tickMs = 3
       projectChatId: chat.id,
       executorId,
       schedule,
+      budget,
       promptTemplate,
       question,
       mode,
@@ -189,6 +215,7 @@ export function createRoutineService({ store, engine, now = Date.now, tickMs = 3
       enabled,
       webhookHash,
       nextAt: enabled && !eventDriven ? nextAtFor(schedule, stamp) : null,
+      failures: Number(current?.failures) || 0,
       ...(eventDriven ? { watchHash: watchSignature(project.path, schedule), watchPendingSince: null } : {}),
       lastRunAt: current?.lastRunAt || null,
       lastSlot: current?.lastSlot || null,
@@ -204,7 +231,183 @@ export function createRoutineService({ store, engine, now = Date.now, tickMs = 3
   function remove(id) {
     const row = find(id);
     store.delete(ROUTINE_KIND, row.id);
+    for (const run of store.list(ROUTINE_RUN)) if (run.routineId === row.id) store.delete(ROUTINE_RUN, run.id);
     return { ok: true, id: row.id };
+  }
+
+  const publicRun = row => ({
+    id: row.id,
+    routineId: row.routineId,
+    scheduledFor: row.scheduledFor,
+    startedAt: row.startedAt || null,
+    endedAt: row.endedAt || null,
+    status: row.status,
+    idempotencyKey: row.idempotencyKey,
+    executorId: row.executorId || '',
+    nodeId: row.nodeId || '',
+    ticketIds: Array.isArray(row.ticketIds) ? [...row.ticketIds] : [],
+    artifactIds: Array.isArray(row.artifactIds) ? [...row.artifactIds] : [],
+    costUsd: Number(row.costUsd) || 0,
+    reason: row.reason || '',
+    error: row.error || '',
+    createdAt: row.createdAt
+  });
+
+  function runsOf(routineId) {
+    return store.list(ROUTINE_RUN)
+      .filter(run => run && run.routineId === routineId)
+      .sort((left, right) => String(right.scheduledFor).localeCompare(String(left.scheduledFor)));
+  }
+
+  function mutateRoutine(id, patch) {
+    const current = store.get(ROUTINE_KIND, id);
+    if (!current) return null;
+    const next = { ...current, ...patch, updatedAt: nowIso(now) };
+    store.put(ROUTINE_KIND, next);
+    return next;
+  }
+
+  function writeSkipped(row, scheduledFor, reason, { createdAt } = {}) {
+    const key = `${row.id}:${scheduledFor}`;
+    const id = hashToken(key);
+    const existing = store.get(ROUTINE_RUN, id);
+    if (existing && existing.status !== 'waiting_node') return existing;
+    const at = nowIso(now);
+    const run = {
+      id, routineId: row.id, scheduledFor, startedAt: null, endedAt: at, status: 'skipped',
+      idempotencyKey: key, executorId: row.executorId, nodeId: existing?.nodeId || '', ticketIds: [], artifactIds: [],
+      costUsd: 0, reason, error: '', createdAt: existing?.createdAt || createdAt || at,
+    };
+    store.put(ROUTINE_RUN, run);
+    mutateRoutine(row.id, { lastSkipReason: reason, lastRunAt: at, lastError: reason });
+    return run;
+  }
+
+  function budgetBlock(row, scheduledFor) {
+    const budget = row.budget || {};
+    const windowStart = Date.parse(scheduledFor) - DAY_MS;
+    const recent = runsOf(row.id).filter(run => run.status !== 'skipped' && Date.parse(run.scheduledFor) >= windowStart);
+    if (budget.maxRunsPerDay && recent.length >= budget.maxRunsPerDay) return `今日运行已达上限 ${budget.maxRunsPerDay} 次，本次跳过`;
+    const dayCost = recent.reduce((sum, run) => sum + (Number(run.costUsd) || 0), 0);
+    if (budget.maxCostUsdPerDay && dayCost >= budget.maxCostUsdPerDay) return `今日预算 $${budget.maxCostUsdPerDay} 已用完，本次跳过`;
+    if (budget.maxCostUsdPerRun) {
+      const costs = recent.filter(run => Number(run.costUsd) > 0).slice(0, 20).map(run => Number(run.costUsd));
+      const average = costs.length ? costs.reduce((sum, cost) => sum + cost, 0) / costs.length : 0;
+      if (average > budget.maxCostUsdPerRun) return `最近单次平均 $${average.toFixed(3)} 超过预算 $${budget.maxCostUsdPerRun}，本次跳过`;
+    }
+    return '';
+  }
+
+  function nodeGate(row) {
+    const project = engine.getProject(row.projectId);
+    if (!project?.nodeId) return null;
+    const list = typeof nodes === 'function' ? nodes() || [] : [];
+    const node = list.find(item => String(item?.nodeId || item?.id || '') === String(project.nodeId));
+    if (!node || node.status === 'offline' || node.online === false) return { waiting: true, nodeId: project.nodeId };
+    if (project.workspaceProfile === 'office' && !(node.agents || []).some(agent => Array.isArray(agent.workspaceProfiles) && agent.workspaceProfiles.includes('office'))) {
+      return { skip: '目标节点未声明支持办公任务，本次跳过' };
+    }
+    if (row.executorId && !(node.agents || []).some(agent => agent.executorId === row.executorId || agent.id === row.executorId)) {
+      return { waiting: true, nodeId: project.nodeId };
+    }
+    return null;
+  }
+
+  function notifyTicket(ticket, status, summary = '', key = '') {
+    if (!ticket?.id) return;
+    emitNotify({
+      type: 'routine',
+      id: `${key || ticket.id}:${status}`,
+      ticketId: ticket.id,
+      at: nowIso(now),
+      payload: { id: ticket.id, title: ticket.title || '例行任务', status, summary },
+    });
+  }
+
+  function recordRun(row, scheduledFor, { manual = false } = {}) {
+    const scheduled = new Date(scheduledFor).toISOString();
+    const key = `${row.id}:${scheduled}`;
+    const id = hashToken(key);
+    if (runningRoutines.has(row.id)) return { busy: true, tickets: [] };
+    const existing = store.get(ROUTINE_RUN, id);
+    if (existing && existing.status !== 'waiting_node') return { run: publicRun(existing), tickets: [], duplicate: true };
+    const gate = nodeGate(row);
+    if (gate?.skip) return { run: publicRun(writeSkipped(row, scheduled, gate.skip, { createdAt: existing?.createdAt })), skipped: gate.skip, tickets: [] };
+    if (gate?.waiting) {
+      const since = Date.parse(existing?.createdAt || nowIso(now));
+      if (now() - since > NODE_WAIT_TTL_MS) {
+        const reason = `等待节点上线超过 2 小时，已跳过（${gate.nodeId || '目标节点'}）`;
+        const run = writeSkipped(row, scheduled, reason, { createdAt: existing?.createdAt });
+        notifyTicket({ id: `routine:${row.id}`, title: `例行任务跳过：${row.name}` }, 'failed', reason, key);
+        return { run: publicRun(run), skipped: reason, waitingNode: true, tickets: [] };
+      }
+      const waiting = {
+        ...(existing || {}),
+        id, routineId: row.id, scheduledFor: scheduled, startedAt: null, endedAt: null, status: 'waiting_node',
+        idempotencyKey: key, executorId: row.executorId, nodeId: gate.nodeId || '', ticketIds: [], artifactIds: [],
+        costUsd: 0, reason: 'waiting-node', error: '', createdAt: existing?.createdAt || nowIso(now),
+      };
+      store.put(ROUTINE_RUN, waiting);
+      mutateRoutine(row.id, { lastError: '等待目标电脑上线后继续', ...(manual ? {} : { nextAt: Date.parse(scheduled) }) });
+      notifyTicket({ id: `routine:${row.id}`, title: `等待目标电脑：${row.name}` }, 'waiting_node', '目标电脑离线，任务会等它上线后继续。', key);
+      return { run: publicRun(waiting), waitingNode: true, tickets: [] };
+    }
+    const block = budgetBlock(row, scheduled);
+    if (block) return { run: publicRun(writeSkipped(row, scheduled, block, { createdAt: existing?.createdAt })), skipped: block, tickets: [] };
+    runningRoutines.add(row.id);
+    const startedAt = nowIso(now);
+    store.put(ROUTINE_RUN, {
+      id, routineId: row.id, scheduledFor: scheduled, startedAt, endedAt: null, status: 'running',
+      idempotencyKey: key, executorId: row.executorId, nodeId: '', ticketIds: [], artifactIds: [],
+      costUsd: 0, reason: manual ? 'manual' : '', error: '', createdAt: existing?.createdAt || startedAt,
+    });
+    try {
+      const result = execute(row, { manual, slot: String(Date.parse(scheduled)) });
+      const tickets = result?.tickets || [];
+      const costUsd = tickets.reduce((sum, ticket) => sum + (Number(ticket.usage?.cost || ticket.costUsd) || 0), 0);
+      const artifactIds = tickets.flatMap(ticket => Array.isArray(ticket.artifacts) ? ticket.artifacts.map(item => item.id || item) : []).filter(Boolean).slice(0, 50);
+      store.put(ROUTINE_RUN, {
+        ...store.get(ROUTINE_RUN, id),
+        endedAt: nowIso(now), status: 'completed', ticketIds: tickets.map(ticket => ticket.id).slice(0, 20),
+        artifactIds, costUsd, error: result?.lastError || '',
+      });
+      const failure = result?.lastError ? (Number(store.get(ROUTINE_KIND, row.id)?.failures) || 0) + 1 : 0;
+      const pause = failure >= 3;
+      mutateRoutine(row.id, {
+        lastRunAt: nowIso(now),
+        lastSlot: String(Date.parse(scheduled)),
+        lastTicketId: tickets[tickets.length - 1]?.id || row.lastTicketId || null,
+        lastError: pause ? `连续失败 3 次，已自动暂停：${result.lastError}` : (result?.lastError || ''),
+        lastSkipReason: '',
+        failures: failure,
+        ...(pause ? { enabled: false, nextAt: null } : {}),
+      });
+      for (const ticket of tickets) {
+        const ticketStatus = ticket.status === 'completed' ? 'completed' : 'awaiting_review';
+        notifyTicket(ticket, result?.lastError ? 'failed' : ticketStatus, result?.lastError || '', key);
+      }
+      return { ...result, run: publicRun(store.get(ROUTINE_RUN, id)) };
+    } catch (error) {
+      const message = String(error?.message || error).slice(0, 200);
+      store.put(ROUTINE_RUN, { ...store.get(ROUTINE_RUN, id), endedAt: nowIso(now), status: 'failed', error: message });
+      const failure = (Number(store.get(ROUTINE_KIND, row.id)?.failures) || 0) + 1;
+      const pause = failure >= 3;
+      mutateRoutine(row.id, {
+        lastRunAt: nowIso(now), lastError: pause ? `连续失败 3 次，已自动暂停：${message}` : message,
+        failures: failure, ...(pause ? { enabled: false, nextAt: null } : {}),
+      });
+      notifyTicket({ id: `routine:${row.id}`, title: `例行任务失败：${row.name}` }, 'failed', message, key);
+      return { error, run: publicRun(store.get(ROUTINE_RUN, id)), tickets: [] };
+    } finally {
+      runningRoutines.delete(row.id);
+    }
+  }
+
+  function pruneRuns() {
+    const cutoff = now() - RUN_RETENTION_MS;
+    for (const run of store.list(ROUTINE_RUN)) {
+      if (Date.parse(run.createdAt || run.scheduledFor || 0) < cutoff) store.delete(ROUTINE_RUN, run.id);
+    }
   }
 
   function promptFor(row, slot) {
@@ -282,40 +485,11 @@ export function createRoutineService({ store, engine, now = Date.now, tickMs = 3
   }
 
   function runNow(id, { manual = true } = {}) {
-    let row = find(id);
-    const slot = String(Math.floor(now() / 1000));
-    try {
-      const result = execute(row, { manual, slot });
-      const tickets = result.tickets || [];
-      row = {
-        ...row,
-        lastRunAt: nowIso(now),
-        lastSlot: slot,
-        lastTicketId: tickets[tickets.length - 1]?.id || row.lastTicketId || null,
-        lastError: result.lastError || '',
-        updatedAt: nowIso(now)
-      };
-      store.put(ROUTINE_KIND, row);
-      return { routine: publicRow(row), ...result };
-    } catch (error) {
-      row = { ...row, lastRunAt: nowIso(now), lastError: String(error?.message || error).slice(0, 200), updatedAt: nowIso(now) };
-      store.put(ROUTINE_KIND, row);
-      throw error;
-    }
-  }
-
-  function recordRun(row, slot) {
-    try {
-      const result = execute(row, { slot });
-      const latest = store.get(ROUTINE_KIND, row.id) || row;
-      const last = store.list('work-ticket').find(ticket => ticket.routineId === row.id);
-      // 自动执行/停滞跟进失败时 execute 会带回原因；只有真正成功才清空 lastError。
-      store.put(ROUTINE_KIND, { ...latest, lastRunAt: nowIso(now), lastTicketId: last?.id || latest.lastTicketId || null, lastError: result.lastError || '', updatedAt: nowIso(now) });
-      return true;
-    } catch (error) {
-      store.put(ROUTINE_KIND, { ...row, lastRunAt: nowIso(now), lastError: String(error?.message || error).slice(0, 200), updatedAt: nowIso(now) });
-      return false;
-    }
+    const row = find(id);
+    const result = recordRun(row, new Date(now()).toISOString(), { manual });
+    if (result.busy) throw workError('例行任务正在执行，请稍后重试', 409);
+    if (result.error) throw result.error;
+    return { routine: publicRow(store.get(ROUTINE_KIND, row.id) || row), tickets: result.tickets || [], ...result };
   }
 
   function tick() {
@@ -323,6 +497,7 @@ export function createRoutineService({ store, engine, now = Date.now, tickMs = 3
     ticking = true;
     let ran = 0;
     try {
+      pruneRuns();
       const stamp = now();
       for (const row of rows()) {
         if (!row.enabled) continue;
@@ -344,14 +519,32 @@ export function createRoutineService({ store, engine, now = Date.now, tickMs = 3
             }
             const advanced = { ...row, watchHash: signature, watchPendingSince: null, watchPendingHash: '', updatedAt: nowIso(now) };
             store.put(ROUTINE_KIND, advanced);
-            if (recordRun(advanced, String(Math.floor(stamp / 1000)))) ran++;
+            const eventRun = recordRun(advanced, new Date(stamp).toISOString());
+            if (!eventRun.busy && !eventRun.duplicate) ran++;
             continue;
           }
           if (!row.nextAt || row.nextAt > stamp) continue;
+          const first = row.nextAt;
+          const backlog = [first];
+          let cursor = nextAtFor(row.schedule, first);
+          while (cursor !== null && cursor <= stamp && backlog.length < 21) {
+            backlog.push(cursor);
+            cursor = nextAtFor(row.schedule, cursor);
+          }
           // 先推进 nextAt 再执行：即使执行慢或抛错，也不会在同一时间片重复触发。
-          const advanced = { ...row, nextAt: nextAtFor(row.schedule, stamp), updatedAt: nowIso(now) };
+          const advanced = { ...row, nextAt: cursor, updatedAt: nowIso(now) };
           store.put(ROUTINE_KIND, advanced);
-          if (recordRun(advanced, String(Math.floor(stamp / 1000)))) ran++;
+          const policy = row.schedule?.misfire || { mode: 'once', count: 1 };
+          if (policy.mode === 'skip' && (stamp - first > MISFIRE_GRACE_MS || backlog.length > 1)) {
+            writeSkipped(advanced, new Date(first).toISOString(), 'misfire-skip');
+            ran++;
+            continue;
+          }
+          const slots = policy.mode === 'catchup-n' ? backlog.slice(0, policy.count) : [first];
+          for (const slot of slots) {
+            const result = recordRun(advanced, new Date(slot).toISOString());
+            if (!result.busy && !result.duplicate) ran++;
+          }
         } catch (error) {
           try { store.put(ROUTINE_KIND, { ...row, lastError: String(error?.message || error).slice(0, 200), updatedAt: nowIso(now) }); } catch { /* 记录失败也要继续下一行。 */ }
         }
@@ -396,17 +589,22 @@ export function createRoutineService({ store, engine, now = Date.now, tickMs = 3
       // 触发内容只作为建议工单的补充说明，不执行外部传入的任意指令字段。
       target = { ...row, promptTemplate: `${row.promptTemplate || ''}${row.promptTemplate ? '\n\n' : ''}触发内容：${note}`.slice(0, PROMPT_MAX) };
     }
-    const slot = String(Math.floor(now() / 1000));
-    const result = execute(target, { manual: false, slot });
-    const tickets = result.tickets || [];
-    const next = { ...row, lastRunAt: nowIso(now), lastSlot: slot, lastTicketId: tickets[tickets.length - 1]?.id || row.lastTicketId || null, updatedAt: nowIso(now) };
-    store.put(ROUTINE_KIND, next);
-    return { routine: publicRow(next), ...result };
+    const result = recordRun(target, new Date(now()).toISOString(), { manual: false });
+    if (result.busy) throw workError('例行任务正在执行，请稍后重试', 409);
+    if (result.error) throw result.error;
+    return { routine: publicRow(find(row.id)), tickets: result.tickets || [], ...result };
+  }
+
+  function history(id, { limit = 50 } = {}) {
+    const row = find(id);
+    const size = Math.max(1, Math.min(Number(limit) || 50, 500));
+    return runsOf(row.id).slice(0, size).map(publicRun);
   }
 
   return {
     list: () => rows().map(publicRow),
     get: id => publicRow(find(id)),
+    history,
     save,
     remove,
     runNow,

@@ -653,3 +653,16 @@ html.mob-keyboard-open .mob-composer-bar { padding-bottom: 8px; }
     animation: none !important; transition: none !important; scroll-behavior: auto !important;
   }
 }
+
+/* 例行任务：手机只做列表、暂停/恢复、立即运行与审批入口。 */
+.mob-ia .mob-routines { margin: 0 0 18px; }
+.mob-ia .mob-routine-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.mob-ia .mob-routine-head h2 { margin: 2px 0 0; font-size: 16px; color: var(--sa-ink); }
+.mob-ia .mob-routine-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.mob-ia .mob-routine { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--sa-line); border-radius: 12px; background: var(--sa-surface); }
+.mob-ia .mob-routine-main { display: grid; gap: 3px; min-width: 0; }
+.mob-ia .mob-routine-main strong { color: var(--sa-ink); font-size: 14px; }
+.mob-ia .mob-routine-main small { color: var(--sa-muted); font-size: 12px; overflow-wrap: anywhere; }
+.mob-ia .mob-routine-main .mob-routine-error { color: var(--sa-danger); }
+.mob-ia .mob-routine-actions { display: flex; align-items: center; gap: 10px; }
+.mob-ia .mob-routine-actions .mob-secondary { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; }

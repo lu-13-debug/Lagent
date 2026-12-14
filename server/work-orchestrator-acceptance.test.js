@@ -27,13 +27,13 @@ function fixture({ verifyStatus = 'passed', withProject = true, enabled = true }
     action() {},
     verifyTicket() {
       return {
-        acceptance: { status: verifyStatus, command: 'npm test', exitCode: verifyStatus === 'passed' ? 0 : 1, output: '' },
+        acceptance: { status: verifyStatus, command: 'npm test', exitCode: verifyStatus === 'passed' ? 0 : 1, output: '', outputDigest: 'digest-1', at: '2026-12-13T00:00:00.000Z' },
         review: { verdict: verifyStatus === 'passed' ? 'pass' : 'reject' }
       };
     },
     runAcceptance() {
       return {
-        acceptance: { status: verifyStatus, command: 'npm test', exitCode: verifyStatus === 'passed' ? 0 : 1, output: '' },
+        acceptance: { status: verifyStatus, command: 'npm test', exitCode: verifyStatus === 'passed' ? 0 : 1, output: '', outputDigest: 'digest-1', at: '2026-12-13T00:00:00.000Z' },
         review: { verdict: verifyStatus === 'passed' ? 'pass' : 'reject' }
       };
     }
@@ -65,8 +65,22 @@ test('开启后，验证步骤带推断出的验收命令', () => {
     const verify = steps.find(step => step.kind === 'verify');
     assert.equal(verify.acceptance.kind, 'command');
     assert.equal(verify.acceptance.command, 'npm test');
+    assert.equal(verify.acceptance.timeoutMs, 600000);
     assert.equal(steps.find(step => step.kind === 'research').acceptance, null);
-    assert.equal(steps.find(step => step.kind === 'implement').acceptance, null);
+    assert.equal(steps.find(step => step.kind === 'implement').acceptance, null, '实现步骤不重复挂测试命令');
+  } finally { f.cleanup(); }
+});
+
+test('实现步骤没有可执行验收时标 unverified，而不是假装完成', async () => {
+  const f = fixture({ withProject: false });
+  try {
+    const { steps } = f.orchestrator._internal.planStepsFor(f.run);
+    f.run.steps = steps;
+    const implement = steps.find(step => step.kind === 'implement');
+    const result = await f.orchestrator._internal.dispatch(f.run, implement);
+    assert.equal(result.status, 'unverified');
+    assert.match(implement.summary, /未被真实运行验证/);
+    assert.equal(implement.status, 'unverified');
   } finally { f.cleanup(); }
 });
 
@@ -91,6 +105,10 @@ test('派单把验收命令传给工单，并标记延迟自动验收', async ()
     assert.equal(f.engine.calls[0].verify.command, 'npm test');
     assert.equal(f.engine.calls[0].verifyDeferred, true);
     assert.equal(implement.acceptance.status, 'passed');
+    assert.equal(implement.acceptance.command, 'npm test');
+    assert.equal(implement.acceptance.exitCode, 0);
+    assert.equal(implement.acceptance.outputDigest, 'digest-1');
+    assert.ok(implement.acceptance.at);
   } finally { f.cleanup(); }
 });
 
@@ -120,6 +138,21 @@ test('验收失败时，即使工单 completed，步骤也判失败', async () =
   } finally { f.cleanup(); }
 });
 
+test('验收命令被权限拒绝时标 unverified，并说明转人工审批', async () => {
+  const f = fixture();
+  try {
+    const { steps } = f.orchestrator._internal.planStepsFor(f.run);
+    f.run.steps = steps;
+    const implement = steps.find(step => step.kind === 'implement');
+    implement.acceptance = { kind: 'command', command: 'npm test', expect: 'exit=0' };
+    f.engine.verifyTicket = () => { throw new Error('权限被拒绝：没有执行 npm 的授权'); };
+    const result = await f.orchestrator._internal.dispatch(f.run, implement);
+    assert.equal(result.status, 'unverified');
+    assert.match(implement.summary, /权限拒绝/);
+    assert.match(implement.summary, /人工审批/);
+  } finally { f.cleanup(); }
+});
+
 test('verify 步骤走确定性验收，不派模型；失败则整次运行失败', async () => {
   const f = fixture({ verifyStatus: 'failed' });
   try {
@@ -140,6 +173,12 @@ test('verify 步骤通过时不派模型，运行继续', async () => {
     await f.orchestrator._internal.verifyRun(f.run);
     assert.notEqual(f.run.status, 'failed');
     assert.equal(f.engine.calls.length, 0);
+    const verify = f.run.steps.find(step => step.kind === 'verify');
+    assert.equal(verify.status, 'done');
+    assert.equal(verify.acceptance.status, 'passed');
+    // 通过结果必须已经落盘：汇总步骤会重新从库里读，不能让它看到 pending。
+    const saved = f.store.get('work-run', 'run-1');
+    assert.equal(saved.steps.find(step => step.kind === 'verify').status, 'done');
   } finally { f.cleanup(); }
 });
 

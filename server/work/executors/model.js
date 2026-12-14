@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { workError } from '../domain.js';
+import { officeToolAllowed } from '../office-profile.js';
+import { writeDocx, writePptx, writeXlsx } from '../office-files.js';
 import { classifyCommand, evaluateCommandPolicy } from '../command-risk.js';
 import { modelRequest, readModelResponse, providerUsage, toolCallsOf, visibleReply } from '../../model-protocol.js';
 import { createMcpBridge } from '../mcp-client.js';
@@ -32,7 +34,7 @@ const ACTIVITY_LIMIT = 60;
 const SKILL_TEXT_LIMIT = Math.max(1000, Number(process.env.LAGENT_SKILL_TEXT_LIMIT) || 5000);
 const SKILL_TOTAL_LIMIT = Math.max(SKILL_TEXT_LIMIT, Number(process.env.LAGENT_SKILL_TOTAL_LIMIT) || 25000);
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.lagent', 'data', '.venv', '__pycache__', 'coverage', '.spec-workflow', '.browser-smoke-profile', '.playwright-mcp']);
-const WRITE_TOOLS = new Set(['write_file', 'replace_in_file', 'move_path', 'delete_path']);
+const WRITE_TOOLS = new Set(['write_file', 'replace_in_file', 'move_path', 'delete_path', 'write_docx', 'write_pptx', 'write_xlsx']);
 // 这些工具成功后会改变工作区状态；重复读同一文件前若发生过它们，就不算重复调用。
 const STATE_CHANGING_TOOLS = new Set([...WRITE_TOOLS, 'run_command']);
 // 工具参数可能是对象；按键排序后再比较，避免同一组参数因为键顺序不同绕过重复检测。
@@ -125,8 +127,16 @@ export function normalizeModelInput(input, { maxPromptBytes = 16 * 1024 } = {}) 
     : [];
   // 权限模式：read 只读、workspace 只在工作区（含额外授权目录）内改、full 完全权限。
   const permission = PERMISSIONS.includes(input.permission) ? input.permission : (input.write === true ? 'workspace' : 'read');
-  // 团队协作里的角色：协调/验收/汇总的产出是「报告」，任务结论即使是失败/有条件通过，也算这份报告写完了。
-  const role = ['coordination', 'verify', 'synthesis'].includes(input.role) ? input.role : '';
+  // 团队协作里的角色：协调/验收/汇总/文档的产出是「报告」或「文档」，其它 Agent 没做完不算这一步失败。
+  const role = ['coordination', 'verify', 'synthesis', 'document'].includes(input.role) ? input.role : '';
+  // 文档步骤的工具层边界：只允许在 deliverables/ 下写指定办公格式，不能靠提示词自觉。
+  const deliverableOnly = input.deliverableOnly === true;
+  const allowedExtensions = (Array.isArray(input.allowedExtensions) ? input.allowedExtensions : [])
+    .map(item => typeof item === 'string' ? item.trim().toLowerCase() : '')
+    .map(item => item && !item.startsWith('.') ? `.${item}` : item)
+    .filter(item => /^\.(docx|pptx|xlsx)$/.test(item))
+    .slice(0, 3);
+  if (deliverableOnly && !allowedExtensions.length) allowedExtensions.push('.docx', '.pptx', '.xlsx');
   // 技能索引由引擎给出：只接受 .claude/skills 下的 SKILL.md，避免客户端借这个字段读任意文件。
   const skillRoots = [
     workspace ? path.join(path.resolve(workspace), '.claude', 'skills') : '',
@@ -161,6 +171,8 @@ export function normalizeModelInput(input, { maxPromptBytes = 16 * 1024 } = {}) 
     ...(roots.length ? { roots } : {}),
     ...(skills.length ? { skills } : {}),
     ...(role ? { role } : {}),
+    ...(deliverableOnly ? { deliverableOnly: true, allowedExtensions } : {}),
+    ...(input.workspaceProfile === 'office' ? { officeMode: true } : {}),
     confirmDanger: input.confirmDanger !== false,
     write: permission !== 'read',
   };
@@ -197,7 +209,7 @@ function pathGuard(workspace, roots) {
     if (isForbiddenPath(absolute)) {
       throw new Error(`拒绝访问受保护路径：${display(absolute)}（系统目录、.git、.ssh、密钥与 .env 一类文件不开放）`);
     }
-    return { absolute, known: known(absolute) };
+    return { absolute, known: known(absolute), base };
   };
   return { base, extras, resolve, display, known };
 }
@@ -621,7 +633,7 @@ export function modelSystemPrompt({ maxSteps, write, permission = write ? 'works
     '· 结束任务：{"final":{"done":true,"summary":"做了什么、结论是什么","files":["改动过的文件"]}}',
     '· 只有确实全部做完才写 done:true；没做完、缺东西、需要人接手，写 done:false 并在 summary 里说清还差什么。',
     '',
-    `${noTools ? '本步骤不能调用任何工具：不要列目录、不要读文件、不要运行命令，直接依据材料输出 final。以下是工具说明，仅供你判断材料来源：' : '可用工具：'}list_files{path?}、read_file{path,offset?,limit?}、read_office{path}、search_code{pattern,path?}${write ? '、write_file{path,content,append?}、replace_in_file{path,find,replace,all?}、move_path{from,to}、delete_path{path,recursive?,dryRun?}' : ''}、run_command{command,shell?}、project_changes{}${skills.length ? '、read_skill{name}' : ''}${mcpTools.length ? `；外部 MCP 工具：${mcpTools.join('、')}` : ''}。`,
+    `${noTools ? '本步骤不能调用任何工具：不要列目录、不要读文件、不要运行命令，直接依据材料输出 final。以下是工具说明，仅供你判断材料来源：' : '可用工具：'}list_files{path?}、read_file{path,offset?,limit?}、read_office{path}、search_code{pattern,path?}${write ? '、write_file{path,content,append?}、replace_in_file{path,find,replace,all?}、move_path{from,to}、delete_path{path,recursive?,dryRun?}、write_docx{path,paragraphs}、write_pptx{path,slides}、write_xlsx{path,sheets}' : ''}、run_command{command,shell?}、project_changes{}${skills.length ? '、read_skill{name}' : ''}${mcpTools.length ? `；外部 MCP 工具：${mcpTools.join('、')}` : ''}。`,
     ...skillLines,
     // 用户描述模糊时先选技能再动手，避免一上来就反问导致「初版迟迟出不来」。
     ...(skills.length ? ['用户描述模糊、只说了「做好看一点」「弄个 PPT」「怎么弄」这类话时：先按任务类型从上面挑 1–2 个最接近的技能 read_skill，再动手；都不匹配就按通用最佳实践先做一版可看的初稿，不要停下来反复追问。'] : []),
@@ -717,7 +729,7 @@ function salvageWrite(raw) {
         .replace(/\\\\/g, '\\');
     }
   }
-  const known = ['write_file', 'read_file', 'list_files', 'search_code', 'replace_in_file', 'move_path', 'delete_path', 'run_command'];
+  const known = ['write_file', 'read_file', 'list_files', 'search_code', 'replace_in_file', 'move_path', 'delete_path', 'run_command', 'write_docx', 'write_pptx', 'write_xlsx'];
   if (!known.includes(tool) || !Object.keys(args).length) return null;
   return { type: 'tool', tool, args, salvaged: true };
 }
@@ -768,6 +780,9 @@ const TOOL_LABELS = {
   read_office: '读文档',
   search_code: '搜代码',
   write_file: '写文件',
+  write_docx: '生成 Word',
+  write_pptx: '生成 PPT',
+  write_xlsx: '生成 Excel',
   replace_in_file: '改文件',
   move_path: '移动',
   delete_path: '删除',
@@ -793,6 +808,9 @@ export const TOOL_SCHEMAS = [
   { type: 'function', function: { name: 'search_code', description: '在项目里按正则搜索文本，返回命中的文件与行。已知文件路径时用 read_file；不要用它整篇浏览文件。', parameters: objectSchema({ pattern: { type: 'string', description: '正则表达式；特殊字符要转义' }, path: { type: 'string', description: '限定搜索目录，省略表示整个工作目录' } }, ['pattern']) } },
   { type: 'function', function: { name: 'write_file', description: '写入文件（覆盖原内容）；append=true 时追加到末尾，适合分多次写长文件。局部修改用 replace_in_file，避免整篇重写。', parameters: objectSchema({ path: { type: 'string', description: '相对工作目录的文件路径' }, content: { type: 'string', description: '要写入的完整文本' }, append: { type: 'boolean', description: 'true 时追加到文件末尾而不是覆盖' } }, ['path', 'content']) } },
   { type: 'function', function: { name: 'replace_in_file', description: '把文件里的一段原文替换成新内容。find 必须能唯一匹配；有多处时先提供更长的 find，或显式 all=true。新建文件用 write_file。', parameters: objectSchema({ path: { type: 'string', description: '相对工作目录的文件路径' }, find: { type: 'string', description: '要替换的原文，尽量包含上下文以保证唯一' }, replace: { type: 'string', description: '替换后的新内容' }, all: { type: 'boolean', description: '有多处匹配时是否全部替换（默认 false，多处会报错）' } }, ['path', 'find', 'replace']) } },
+  { type: 'function', function: { name: 'write_docx', description: '直接生成 Word 交付物（.docx），不依赖终端。办公模式下 Word 文件必须放到 deliverables/。paragraphs 是正文段落数组，每段用字符串；也接受 {"text":"..."} 或 {"content":"..."}。不要传其它对象。', parameters: objectSchema({ path: { type: 'string', description: '交付物路径，如 deliverables/report.docx' }, paragraphs: { type: 'array', items: {}, description: '正文段落，每段一条；字符串或只含 text/content 字符串的对象' } }, ['path', 'paragraphs']) } },
+  { type: 'function', function: { name: 'write_pptx', description: '直接生成 PowerPoint 交付物（.pptx），不依赖终端。slides 每项含 title 与 lines（要点数组）；标题和要点都可用字符串或 {"text":"..."}。', parameters: objectSchema({ path: { type: 'string', description: '交付物路径，如 deliverables/slides.pptx' }, slides: { type: 'array', items: { type: 'object', properties: { title: {}, lines: { type: 'array', items: {} } } }, description: '幻灯片数组' } }, ['path', 'slides']) } },
+  { type: 'function', function: { name: 'write_xlsx', description: '直接生成 Excel 交付物（.xlsx），不依赖终端。sheets 每项含 name 与 rows（二维数组）。', parameters: objectSchema({ path: { type: 'string', description: '交付物路径，如 deliverables/data.xlsx' }, sheets: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, rows: { type: 'array', items: { type: 'array', items: {} } } } }, description: '工作表数组' } }, ['path', 'sheets']) } },
   { type: 'function', function: { name: 'move_path', description: '移动或重命名文件/目录。目标已存在会失败；复制内容请用 read_file + write_file，不要用本工具。', parameters: objectSchema({ from: { type: 'string', description: '源路径' }, to: { type: 'string', description: '目标路径' } }, ['from', 'to']) } },
   { type: 'function', function: { name: 'delete_path', description: '删除文件或目录；dryRun 只预览不删，删目录必须 recursive=true。这是不可逆操作，确认路径后再调用。', parameters: objectSchema({ path: { type: 'string', description: '要删除的路径' }, recursive: { type: 'boolean', description: '删除目录时必须为 true' }, dryRun: { type: 'boolean', description: '只预览将删除什么，不实际删除' } }, ['path']) } },
   { type: 'function', function: { name: 'run_command', description: '执行命令。查看类命令（Get-ChildItem/dir/ls 等）直接跑；其它命令需要用户确认。要跑 PowerShell 脚本就传 shell="powershell"。只读检查优先用专门工具，不要用命令代替 read_file。', parameters: objectSchema({ command: { type: 'string', description: '要执行的命令' }, shell: { type: 'string', enum: ['powershell'], description: '需要 PowerShell 语法时填写' } }, ['command']) } },
@@ -836,7 +854,7 @@ export function describeCall(tool, args = {}) {
   if (tool === 'read_file') return `${label} ${shortPath(args.path)}`;
   if (tool === 'read_office') return `${label} ${shortPath(args.path)}`;
   if (tool === 'search_code') return `${label} ${String(args.pattern || '').slice(0, 60)}`;
-  if (tool === 'write_file') return `${label} ${shortPath(args.path)}`;
+  if (tool === 'write_file' || tool === 'write_docx' || tool === 'write_pptx' || tool === 'write_xlsx') return `${label} ${shortPath(args.path)}`;
   if (tool === 'replace_in_file') return `${label} ${shortPath(args.path)}${args.all === true ? '（全部）' : ''}`;
   if (tool === 'move_path') return `${label} ${shortPath(args.from)} → ${shortPath(args.to)}`;
   if (tool === 'delete_path') return `${label} ${shortPath(args.path)}${args.recursive === true ? '（递归）' : ''}${args.dryRun === true ? '（试运行）' : ''}`;
@@ -923,7 +941,9 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
     const declaredMcp = Array.isArray(mcpSchemas)
       ? mcpSchemas
       : (typeof task.mcpBridge?.schemas === 'function' ? task.mcpBridge.schemas() : []);
-    const baseSchemas = TOOL_SCHEMAS.filter(item => item.function.name !== 'read_skill' || (Array.isArray(task.skills) && task.skills.length > 0));
+    const baseSchemas = TOOL_SCHEMAS
+      .filter(item => item.function.name !== 'read_skill' || (Array.isArray(task.skills) && task.skills.length > 0))
+      .filter(item => !task.officeMode || officeToolAllowed(item.function.name));
     const toolOptions = task.noTools ? {} : { tools: [...baseSchemas, ...declaredMcp] };
     const protocolOf = settings => settings.protocol || (new URL(settings.baseUrl).hostname === 'api.anthropic.com' ? 'anthropic' : 'chat-completions');
     // 一次模型调用：单 Key 直接 fetch；Key 池由 pool.execute 逐 Key 切换并记录路由。
@@ -1117,7 +1137,15 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
 
   // 统一入口：完全权限直接放行；命中已知目录直接放行；工作区模式下越界先问；
   // 危险动作（递归删除、白名单外命令）也按模式决定要不要问。
-  async function guardAccess(task, { absolute, known }, mode, reason, permission = 'workspace') {
+  async function guardAccess(task, { absolute, known, base = '' }, mode, reason, permission = 'workspace') {
+    // 办公模式不靠用户放行来兜底：越界写入直接拒绝，Office 交付物只能落在 deliverables/。
+    if (task.officeMode && (mode === 'write' || mode === 'delete')) {
+      if (!base || !insideRoot(base, absolute)) throw new Error('办公模式的写入只能落在项目目录内，越界路径已拒绝');
+      const ext = path.extname(absolute).toLowerCase();
+      if (['.docx', '.pptx', '.xlsx', '.pdf'].includes(ext) && !insideRoot(path.join(base, 'deliverables'), absolute)) {
+        throw new Error('办公模式的 Word/PPT/Excel/PDF 交付物必须写入 deliverables/ 目录');
+      }
+    }
     if (permission === 'full') return { allow: true };
     if (known) return { allow: true };
     if ([...grantedFor(task.id)].some(root => insideRoot(root, absolute))) return { allow: true };
@@ -1132,8 +1160,16 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
     return answer;
   }
 
-  async function runTool(task, name, args, guard, { write, confirmDanger, permission = 'workspace' }) {
+  async function runTool(task, name, args, guard, { write, confirmDanger, permission = 'workspace', deliverableOnly = false, allowedExtensions = [] }) {
     if (!task.untrustedGuard) Object.defineProperty(task, 'untrustedGuard', { value: createUntrustedGuard(), enumerable: false, writable: true, configurable: true });
+    if (deliverableOnly) {
+      if (name === 'run_command' || task.mcpBridge?.owns(name)) throw new Error('文档步骤只允许生成办公文档，不能执行命令或调用外部工具');
+      if (WRITE_TOOLS.has(name)) for (const target of (name === 'move_path' ? [args?.from, args?.to] : [args?.path])) {
+        const resolved = guard.resolve(target);
+        const ext = path.extname(resolved.absolute).toLowerCase();
+        if (!insideRoot(path.join(guard.base, 'deliverables'), resolved.absolute) || !allowedExtensions.includes(ext)) throw new Error(`文档步骤只能写 deliverables/ 下的 ${allowedExtensions.join('/') || '.docx/.pptx/.xlsx'} 文件；已拒绝：${guard.display(resolved.absolute)}`);
+      }
+    }
     const untrusted = task.untrustedGuard;
     if (task.mcpBridge?.owns(name)) {
       // MCP 工具可能写外部系统；只读模式一律不调用，避免“只读”名义下产生副作用。
@@ -1171,6 +1207,7 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
       if (!answer.allow) throw new Error('用户拒绝了来自外部内容的动作，请不要换一种写法绕过去');
     }
     const writeTools = WRITE_TOOLS;
+    if (task.officeMode && !officeToolAllowed(name)) throw new Error(`办公模式不开放「${name}」；只使用文档生成与读取工具，不改代码、不跑终端。`);
     if (writeTools.has(name) && !write) throw new Error(`当前是「${PERMISSION_LABELS.read}」模式，不能修改文件；要改动请在设置里切换到「${PERMISSION_LABELS.workspace}」。`);
     if (name === 'read_skill') {
       // 只读已登记技能的 SKILL.md；技能里的脚本不执行，路径也不能借机越界。
@@ -1226,8 +1263,19 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
       return readOffice(guard, args?.path);
     }
     if (name === 'search_code') {
-      await guardAccess(task, guard.resolve(args?.path), 'read', undefined, permission);
+      // path 省略表示整个工作目录，和工具说明一致；这里不能拿空 path 去做越界检查。
+      await guardAccess(task, args?.path ? guard.resolve(args.path) : { absolute: guard.base, known: true }, 'read', undefined, permission);
       return searchCode(guard, text(args?.pattern, 200) || '.', args?.path);
+    }
+    if (name === 'write_docx' || name === 'write_pptx' || name === 'write_xlsx') {
+      const resolved = guard.resolve(args?.path);
+      await guardAccess(task, resolved, 'write', undefined, permission);
+      const expected = { write_docx: '.docx', write_pptx: '.pptx', write_xlsx: '.xlsx' }[name];
+      if (path.extname(resolved.absolute).toLowerCase() !== expected) throw new Error(`${name} 只能写入 ${expected} 文件`);
+      const written = name === 'write_docx' ? await writeDocx(resolved.absolute, args)
+        : name === 'write_pptx' ? await writePptx(resolved.absolute, args)
+          : await writeXlsx(resolved.absolute, args);
+      return { ok: true, path: guard.display(resolved.absolute), ...written };
     }
     if (name === 'write_file') {
       await guardAccess(task, guard.resolve(args?.path), 'write', undefined, permission);
@@ -1345,6 +1393,7 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
 
   async function execute(task, input, runWorkspace) {
     const guard = pathGuard(runWorkspace, input.roots);
+    const runOptions = { write: input.write, permission: input.permission, confirmDanger: input.confirmDanger !== false, deliverableOnly: input.deliverableOnly === true, allowedExtensions: input.allowedExtensions || [] };
     // 每次执行重新采集外部内容指纹，避免上一次任务的污染延续到这一次。
     Object.defineProperty(task, 'untrustedGuard', { value: createUntrustedGuard(), enumerable: false, writable: true, configurable: true });
     // 工具多时只声明与当前任务最相关的一批；基础工具不受影响。
@@ -1477,8 +1526,8 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
           }
           pushActivity(task, { kind: 'tool', text: describeCall(call.name, call.args) });
           try {
-            const output = await runTool(task, call.name, call.args, guard, { write: input.write, permission: input.permission, confirmDanger: input.confirmDanger !== false });
-            if (call.name === 'write_file' || call.name === 'replace_in_file') files = [...new Set([...files, output.path])];
+            const output = await runTool(task, call.name, call.args, guard, runOptions);
+            if (call.name === 'write_file' || call.name === 'replace_in_file' || call.name === 'write_docx' || call.name === 'write_pptx' || call.name === 'write_xlsx') files = [...new Set([...files, output.path])];
             if (call.name === 'move_path') files = [...new Set([...files, `${output.from} → ${output.to}`])];
             if (call.name === 'delete_path' && output.removed) files = [...new Set([...files, `${output.path}（已删除）`])];
             noteStateChange(call.name);
@@ -1531,8 +1580,8 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
       pushActivity(task, { kind: 'tool', text: describeCall(parsed.tool, parsed.args) });
       let output;
       try {
-        output = await runTool(task, parsed.tool, parsed.args, guard, { write: input.write, permission: input.permission, confirmDanger: input.confirmDanger !== false });
-        if (parsed.tool === 'write_file' || parsed.tool === 'replace_in_file') files = [...new Set([...files, output.path])];
+        output = await runTool(task, parsed.tool, parsed.args, guard, runOptions);
+        if (parsed.tool === 'write_file' || parsed.tool === 'replace_in_file' || parsed.tool === 'write_docx' || parsed.tool === 'write_pptx' || parsed.tool === 'write_xlsx') files = [...new Set([...files, output.path])];
         if (parsed.tool === 'move_path') files = [...new Set([...files, `${output.from} → ${output.to}`])];
         if (parsed.tool === 'delete_path' && output.removed) files = [...new Set([...files, `${output.path}（已删除）`])];
         noteStateChange(parsed.tool);
@@ -1658,6 +1707,7 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
         updatedAt: stamp,
         workspace: runWorkspace,
         ...(normalized.noTools ? { noTools: true } : {}),
+        ...(normalized.officeMode ? { officeMode: true } : {}),
         activity: [],
         artifacts: {},
         ...(normalized.profileId ? { profileId: normalized.profileId } : {}),

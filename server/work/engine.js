@@ -22,7 +22,7 @@ import { coordinatorPrompt, crossTestPrompt, synthesisPrompt } from './managed-p
 import { normalizeVerify, runVerify } from './verify.js';
 import { critiqueResult } from '../critic.js';
 import { contractBrief, missingDeliverables, normalizeContract } from './contract.js';
-import { buildRoster } from './roster.js';
+import { buildRoster } from './roster.js'; import { buildTeam } from './team-builder.js'; import { watchOfficeDelivery } from './office-review.js'; import { learnedRoutingFor, routingLearningEnabled, settleRoutingOutcome } from './routing-learn.js';
 import { teamTemplateService } from './team-templates.js';
 import { createWorkProfiles } from './profiles.js';
 import { createAgentMarket } from './agent-market.js';
@@ -46,12 +46,13 @@ import { buildSheetMarkdown } from './sheet.js';
 import { isExternalSource, wrapUntrusted } from './untrusted.js';
 import { compensationPlan, listCompensations, markCompensation, normalizeCompensation, recordCheckpoint, rememberCompensations } from './transaction.js';
 import { attachPlanChanges, capturePlanCheckpoint } from './plan-checkpoints.js';
-import { analyzeTask } from './task-analyzer.js';
+import { analyzeTask } from './task-analyzer.js'; import { routeTask } from './router.js'; import { inferAcceptance } from './orchestrator/acceptance.js'; import { createDecisionLog } from './decision-log.js'; import { applyScopeConflicts } from './orchestrator/dag.js'; import { inspectDeliverables, normalizeWorkspaceProfile } from './office-profile.js'; import { officeWorkOf, officeArtifactsOf, inspectOfficeAcceptance, unexpectedOfficeFiles } from './office-acceptance.js'; import { buildSuggestedManagedSteps } from './managed-suggested-steps.js';
+import { failureNoteOf } from './plan-failures.js';
 import { buildLibraryContext, forAgent } from './agent-context.js';
 import { recordTicketUsage, summarizeUsage, checkTokenBudget, ticketTokensUsed } from './usage.js';
+import { conversationUsage } from './conversation-usage.js'; import { backfillConversationEntries } from './conversation-backfill.js';
 import { createPlanLifecycle } from './plan-replan.js';
 import * as teamwork from './teamwork.js';
-
 const now = () => new Date().toISOString();
 // 汇总提示词可能超过执行器上限；按字符截断，保留尾部说明。
 const sliceText = (value, max) => {
@@ -85,9 +86,8 @@ const normalizeCommandSettings = value => {
   };
   return Object.keys(settings).length ? settings : null;
 };
-
 export function createWorkEngine(store, executor, publish = () => {}, options = {}) {
-  const db = workStore(store, publish, { runEvents: options.runEvents || null });
+  const db = workStore(store, publish, { runEvents: options.runEvents || null }); const decisionLog = createDecisionLog({ store });
   // 检查点：执行前给项目工作区拍一张可回滚的存档，未注入时整段跳过。
   const checkpoints = options.checkpoints || null;
   // 隔离工作树：项目显式开启 worktree 模式时，任务在独立工作树里跑，主工作区不动。
@@ -108,7 +108,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     try { executors.setConcurrency?.(policy.budgets.maxConcurrent); } catch { /* 执行器拒绝时保持自身限制。 */ }
   };
   applyExecutorConcurrency();
-  const env = options.env || process.env;
+  const env = options.env || process.env; const routingLearnOff = !routingLearningEnabled(env); // R1-4：LAGENT_ROUTING_LEARN=0 回到纯规则路由。
   const outboxEnabled = options.outboxEnabled === true;
   // 心跳阈值：执行器还在写 task/activity 时更新 assignment.heartbeatAt；超过阈值没更新视为 stalled。
   const heartbeatStaleMs = Number.isSafeInteger(options.heartbeatStaleMs) && options.heartbeatStaleMs > 0
@@ -536,6 +536,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       // 文件不在本机时，模型没有可核对的东西；关掉工具，只根据材料写结论，避免耗到超时。
       ...(coordinatorOnly ? { noTools: true } : {}),
       write,
+      ...(isModel && project.workspaceProfile === 'office' ? { workspaceProfile: 'office' } : {}),
       // CLI 执行器按档位决定确认策略：full 才完全放行，read/workspace 保持各自限制。
       ...(['cli', 'model'].includes(executor.kind) ? { permission } : {}),
       // 模型 Agent 的会话级模型与思考强度：只在模型执行器上透传，其它 CLI 不认识这些键。
@@ -980,7 +981,6 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     const chat = db.get('project-chat', ticket.projectChatId);
     return chat?.writable === true;
   }
-
   function sync(ticket, assignment, task) {
     if(!task)return;
     announceActivity(ticket, task);
@@ -1029,9 +1029,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     // 这条检查只对声明了 deliverables 的任务生效，旧工单行为不变。
     const missing = status === 'completed' ? missingDeliverables(ticket.contract, projectPathForTicket(ticket)) : [];
     if (missing.length) status = 'failed';
-    const terminal=activeId==='terminal';
-    const cli=['cli','model'].includes(active.kind);
-    const tool=['tool','window'].includes(active.kind);
+    const terminal=activeId==='terminal', cli=['cli','model'].includes(active.kind), tool=['tool','window'].includes(active.kind);
     const label=terminal?'终端命令':cli?(activeId==='model'?'Lagent':activeId==='workbuddy'?'WorkBuddy':cliWritable(ticket)?'CLI':'只读 CLI'):tool?(activeId==='browser'?'浏览器':activeId==='github'?'GitHub':active.name):'分析';
     const toolInfo=tool?(task.artifacts?.[activeId]||{}):null;
     const toolSummary=activeId==='github'
@@ -1213,7 +1211,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       scheduleAutoContinue(next, summary);
     }
     if (finished) {
-      const projectId = next.projectChatId ? db.get('project-chat', next.projectChatId)?.projectId : '';
+      const projectId = next.projectChatId ? db.get('project-chat', next.projectChatId)?.projectId : ''; try { settleRoutingOutcome(decisionLog, projectId, activeId, status); } catch { /* 学习信号失败不影响工单。 */ }
       try {
         recordTicketUsage(store, { ticket: next, assignment: run, task, executorId: activeId, projectId: projectId || '', now: new Date().toISOString() });
         // 单工单用量达到 80% 时发一条预算告警：桌面端走事件流，移动端落通知列表。
@@ -1231,7 +1229,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
           }
         }
       } catch { /* 用量记录失败不影响工单状态。 */ }
-      if (status === 'completed') scheduleAutoVerify(next);
+      if (status === 'completed') scheduleAutoVerify(next, task, assignment);
     }
   }
   // 验收命令在 Lagent 侧执行，项目目录优先取工单绑定的工作文件夹。
@@ -1250,31 +1248,23 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       { task: ticket, verification: acceptance }
     );
   }
-  function scheduleAutoVerify(ticket) {
-    if (!autoVerify || !ticket?.verify || ticket.verifyDeferred || verifyingTickets.has(ticket.id) || ticket.acceptance) return;
+  function markUnverified(ticket, reason) { const stored = db.get('ticket', ticket.id); if (!stored || stored.status !== 'completed' || stored.acceptance) return; const current = { ...stored, ...store.get('work-control', ticket.id) }; const acceptance = { status: 'unverified', passed: null, command: ticket.verify?.command || '', exitCode: null, outputDigest: null, at: now(), reason };
+    const summary = `未被真实运行验证：${acceptance.command || '验收步骤没有命令回执'}`; write({ ...current, acceptance, stage: 'verify', summary, updatedAt: now() }); audit(ticket.id, 'verify:auto', ticket.executor, 'unverified', acceptance.command || reason); }
+  function commitAcceptance(ticket, acceptance, { unexpected = [] } = {}) { const stored = db.get('ticket', ticket.id); if (!stored || stored.status !== 'completed') return; const current = { ...stored, ...store.get('work-control', ticket.id) }; const evidence = reviewAcceptance(current, acceptance); const failed = acceptance.status !== 'passed' || evidence.verdict === 'reject'; const extra = unexpected.length ? `；deliverables 下发现非办公文件：${unexpected.slice(0, 8).join('、')}` : ''; const summary = (acceptance.status !== 'passed' ? `验收未通过：${acceptance.command}` : evidence.verdict === 'reject' ? `评审未通过：${evidence.issues[0]?.message || acceptance.command}` : `验收通过：${acceptance.command}`) + extra;
+    const next = { ...current, acceptance, review: evidence, stage: 'verify', summary, updatedAt: now(), ...(failed ? { status: 'blocked' } : {}), ...(failed || unexpected.length ? { attention: review(summary) } : { attention: undefined }) }; const assignment = latest(ticket.id); const report = assignment ? [['report', makeReport(next, assignment, failed ? 'failed' : 'ready', summary, { acceptance, review: evidence })]] : []; write(next, ...report);
+    audit(ticket.id, 'verify:auto', ticket.executor, failed ? 'failed' : 'passed', acceptance.command); if (failed && next.planId && Number.isSafeInteger(next.planStep)) advancePlan(next.planId); }
+  function scheduleAutoVerify(ticket, task, assignment) { try { watchOfficeDelivery({ ticket, project: projectContext(ticket.projectChatId)?.project, readTicket: id => db.get('ticket', id), readControl: id => store.get('work-control', id), writeTicket: value => write(value), review, now }); } catch { /* 复核入口失败不影响验收。 */ }
+    if (!autoVerify || ticket.verifyDeferred || verifyingTickets.has(ticket.id) || ticket.acceptance) return;
+    if (ticket.officeArtifacts?.length) {
+      const root = projectPathForTicket(ticket); const producer = ticket.role === 'document';
+      const check = producer ? Promise.all([inspectOfficeAcceptance({ root, extensions: ticket.officeArtifacts, since: assignment?.startedAt, files: reportedFiles(task) }), unexpectedOfficeFiles({ root })]).then(([acceptance, unexpected]) => ({ acceptance, unexpected })) : inspectOfficeAcceptance({ root, extensions: ticket.officeArtifacts }).then(acceptance => ({ acceptance, unexpected: [] }));
+      verifyingTickets.add(ticket.id); void check.then(({ acceptance, unexpected }) => commitAcceptance(ticket, acceptance, { unexpected })).catch(() => markUnverified(ticket, 'artifact_check_failed')).finally(() => verifyingTickets.delete(ticket.id)); return;
+    }
+    if (ticket.role === 'verify' && !ticket.verify) { markUnverified(ticket, 'no_command'); return; } if (!ticket?.verify) return;
     verifyingTickets.add(ticket.id);
     void runVerify({ verify: ticket.verify, projectPath: projectPathForTicket(ticket) })
-      .then(acceptance => {
-        const stored = db.get('ticket', ticket.id);
-        // 验收跑完时工单可能已被停止、删除或重试，只处理仍然 completed 的那一条。
-        if (!stored || stored.status !== 'completed') return;
-        // db.get 是脱敏投影；必须并回 control 再写，否则自动验收会清空冻结输入等控制字段。
-        const current = { ...stored, ...store.get('work-control', ticket.id) };
-        const evidence = reviewAcceptance(current, acceptance);
-        const failed = acceptance.status !== 'passed' || evidence.verdict === 'reject';
-        const summary = acceptance.status !== 'passed'
-          ? `验收未通过：${acceptance.command}`
-          : evidence.verdict === 'reject'
-            ? `评审未通过：${evidence.issues[0]?.message || acceptance.command}`
-            : `验收通过：${acceptance.command}`;
-        const next = { ...current, acceptance, review: evidence, stage: 'verify', summary, updatedAt: now(), ...(failed ? { status: 'blocked', attention: review(summary) } : { attention: undefined }) };
-        const assignment = latest(ticket.id);
-        const report = assignment ? [['report', makeReport(next, assignment, failed ? 'failed' : 'ready', summary, { acceptance, review: evidence })]] : [];
-        write(next, ...report);
-        audit(ticket.id, 'verify:auto', ticket.executor, failed ? 'failed' : 'passed', acceptance.command);
-        if (failed && next.planId && Number.isSafeInteger(next.planStep)) advancePlan(next.planId);
-      })
-      .catch(() => { /* 自动验收失败不改变工单状态，用户仍可手动验收。 */ })
+      .then(acceptance => commitAcceptance(ticket, acceptance))
+      .catch(() => { if (ticket.role === 'verify') markUnverified(ticket, 'run_failed'); })
       .finally(() => verifyingTickets.delete(ticket.id));
   }
   // 可续跑的失败：回合/步数用尽、超时、服务重启、交付文件缺失。
@@ -1347,9 +1337,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       audit(ticket.id,'enqueue',activeId,'queued');
       return get(ticket.id);
     }
-    const terminal=activeId==='terminal';
-    const cli=['cli','model'].includes(active.kind);
-    const tool=['tool','window'].includes(active.kind);
+    const terminal=activeId==='terminal', cli=['cli','model'].includes(active.kind), tool=['tool','window'].includes(active.kind);
     const toolLabel=activeId==='browser'?'浏览器':activeId==='github'?'GitHub':active.name;
     const working={...ticket,executor:activeId,status:'working',stage:terminal?'terminal':cli?'cli':tool?'tool':'terminal',attention:undefined,summary:terminal?'终端命令执行中':activeId==='workbuddy'?'WorkBuddy 执行中':activeId==='model'?'Lagent 执行中':cli?'只读 CLI 执行中':tool?`${toolLabel}执行中`:'执行中',updatedAt:now()};
     write(working,['assignment',assignment]);
@@ -1445,17 +1433,20 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       if (!Array.isArray(dependsOn) || dependsOn.length > 3) throw workError(`第 ${index + 1} 步依赖必须是最多 3 项的数组`);
       if (new Set(dependsOn).size !== dependsOn.length || dependsOn.some(item => !Number.isInteger(item) || item < 0 || item >= index)) throw workError(`第 ${index + 1} 步依赖必须引用更早步骤`);
       const scope = Array.isArray(step.scope) ? step.scope.filter(item => typeof item === 'string' && item.trim() && item.length <= 120).slice(0, 6) : [];
-      const verify = normalizeVerify(step.verify);
       const contract = normalizeContract(step.contract);
       // 补偿动作随步骤声明：失败或人工回滚时按逆序执行，不猜用户想回滚什么。
       const compensate = normalizeCompensation(step.compensate);
       // 受管回合用 role 标出「分工/协作/汇总」，会话投影据此决定展示位置。
       const role = typeof step.role === 'string' && CONVERSATION_ROLES.includes(step.role) ? step.role : '';
+      const officeArtifacts = Array.isArray(step.officeArtifacts) ? [...new Set(step.officeArtifacts.map(item => typeof item === 'string' ? item.toLowerCase() : '').filter(item => ['docx', 'pptx', 'xlsx'].includes(item)))].slice(0, 3) : [];
+      const inferredVerify = role === 'verify' && !step.verify && !officeArtifacts.length && projectRecord?.path && projectRecord.remote !== true ? inferAcceptance({ root: projectRecord.path, goal, stepKind: 'verify' }) : null;
+      const verify = normalizeVerify(step.verify || (inferredVerify?.kind === 'command' ? { command: inferredVerify.command, ...(inferredVerify.timeoutMs ? { timeoutMs: inferredVerify.timeoutMs } : {}) } : null));
       // 契约以前只存不用：执行器根本看不到验收标准和交付清单。
       // 现在把它拼进步骤正文，内置模型、Claude Code、Codex 都能直接读到。
       const brief = contractBrief(contract);
-      return { targetId, target, text: brief ? `${text}\n\n${brief}` : text, rawInput: step.executorInput, dependsOn: [...dependsOn], chat, scope, verify, contract, compensate, role };
+      return { targetId, target, text: brief ? `${text}\n\n${brief}` : text, rawInput: step.executorInput, kind: typeof step.kind === 'string' ? step.kind.trim().slice(0, 20) : '', dependsOn: [...dependsOn], chat, scope, verify, officeArtifacts, contract, compensate, role };
     });
+    applyScopeConflicts(prepared);
     for (const step of prepared) {
       if (projectRecord && !step.chat && PROJECT_CHAT_EXECUTORS.includes(step.targetId)
         && !(projectRecord.remote === true && step.target.nodeId !== projectRecord.nodeId)) {
@@ -1503,6 +1494,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         executorInput: step.executorInput,
         preview: step.preview,
         ...(step.verify ? { verify: step.verify } : {}),
+        ...(step.officeArtifacts?.length ? { officeArtifacts: step.officeArtifacts } : {}),
         ...(step.contract ? { contract: step.contract } : {}),
         ...(step.chat ? { projectChatId: step.chat.id } : {}),
         ...(step.role ? { role: step.role } : {}),
@@ -1611,7 +1603,10 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         // 「哪些步骤没完成、原因是什么」跑一次，用户至少能拿到有效结论与失败交代。
         // 全部失败、或还有步骤在跑时，仍按原来的等待/阻塞处理。
         const depsTerminal = deps.length > 0 && deps.every(dep => dep && ['completed', 'failed', 'blocked', 'cancelled'].includes(dep.status));
-        const partialSynthesis = step.role === 'synthesis' && depsTerminal && deps.some(dep => dep.status === 'completed');
+        // 审批没完成、凭据/授权缺失属于硬停：这种时候不该让汇总假装已经收尾。
+        const hardStop = deps.some(dep => dep && (dep.status === 'cancelled' || (dep.status === 'blocked'
+          && (dep.attention || dep.approvalId || /审批|授权|凭据|credential|token|登录|密钥|连接器|未就绪/i.test(String(dep.summary || ''))))));
+        const partialSynthesis = step.role === 'synthesis' && depsTerminal && !hardStop;
         const failedDep = deps.findIndex(dep => dep && ['failed', 'blocked', 'cancelled'].includes(dep.status));
         if (failedDep >= 0 && !partialSynthesis) {
           const summary = `依赖步骤 ${(step.dependsOn[failedDep] ?? 0) + 1} 未完成`;
@@ -1651,9 +1646,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         if (controlPrompt) {
           // 有步骤没完成时，把失败清单放进汇总的任务书，否则模型只能从缺失的材料里猜。
           const failedNote = partialSynthesis
-            ? `【未完成步骤】${deps.map((dep, index) => (dep && dep.status !== 'completed')
-              ? `第 ${step.dependsOn[index] + 1} 步「${stored.steps[step.dependsOn[index]]?.title || ''}」：${dep.summary || dep.status}`
-              : '').filter(Boolean).join('；')}。请明确写出哪些部分没有做成、原因是什么，不要把未完成的步骤算作已完成。\n\n`
+            ? failureNoteOf({ steps: stored.steps, tickets, dependsOn: step.dependsOn })
             : '';
           const prefix = [
             controlPrompt.includes('【前序步骤材料') ? '' : context,
@@ -1690,13 +1683,16 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         const hasFailed = tickets.some(ticket => ticket?.status === 'failed');
         const blockedSteps = stored.steps.filter(step => tickets[step.index]?.status === 'blocked');
         const blockedByCancelled = blockedSteps.every(step => (step.dependsOn || []).length > 0 && (step.dependsOn || []).some(index => tickets[index]?.status === 'cancelled'));
-        status = anyCancelled && !hasFailed && blockedByCancelled ? 'cancelled' : 'failed';
+        // 有步骤完成、也有步骤失败时是「部分完成」，不能显示成全部失败，更不能显示成全部通过。
+        const anyCompleted = tickets.some(ticket => ticket?.status === 'completed');
+        status = anyCancelled && !hasFailed && blockedByCancelled ? 'cancelled' : anyCompleted ? 'partial' : 'failed';
       }
       const activeIndex = tickets.findIndex(ticket => activeStatuses.includes(ticket?.status));
       const currentStep = activeIndex >= 0 ? activeIndex : Math.max(0, stored.steps.length - 1);
       if (changed || status !== stored.status || currentStep !== stored.currentStep) {
         transaction.put('plan', { ...stored, status, currentStep, updatedAt: now() });
         if (status === 'completed') audit(planId, 'plan/complete', 'plan', 'completed');
+        else if (status === 'partial') audit(planId, 'plan/partial', 'plan', 'partial');
         else if (status === 'failed') audit(planId, 'plan/fail', 'plan', 'failed');
       }
       // 计划终止时把已完成步骤的补偿动作按逆序记下来，等人确认后再执行。
@@ -1790,7 +1786,6 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
   const teamworkRecords=projectId=>db.list('teamwork')
     .filter(record=>!projectId||record.projectId===projectId)
     .sort((left,right)=>String(right.createdAt).localeCompare(String(left.createdAt)));
-
   const COMMANDER_STATUS={awaiting_review:'待确认',working:'执行中',queued:'排队中',waiting:'等待依赖',completed:'已完成',failed:'失败',blocked:'受阻',cancelled:'已停止',missing:'缺失'};
   // 一次编排结束后的交接单：谁做了什么、验收过没过、改了哪些文件、下一步是什么。
   // 只聚合已有数据（计划/工单/验收/变更/用量/简报），不新增存储。
@@ -1832,7 +1827,6 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     }
     return {plan:publicPlan(plan),rows,brief,markdown:buildSheetMarkdown({plan,rows,brief})};
   }
-
   function commanderReport(planId){
     const plan=db.get('plan',planId);
     if(!plan)throw workError('计划不存在',404);
@@ -1866,7 +1860,6 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     }
     return {plan:{id:plan.id,goal:plan.goal,status:plan.status},rows,completed,total:rows.length,markdown:lines.join('\n')};
   }
-
   let closed=false;
   const unsubscribe=store.subscribe(()=>queueMicrotask(()=>{if(!closed)reconcile();}));
   if(outboxEnabled){
@@ -1877,7 +1870,6 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
   // ── 会话投影 ────────────────────────────────────────────────
   // 会话列表只需要状态与最后一句，不把每轮完整 runs 都塞进 bootstrap。
   const conversationStatusMap = () => new Map(db.list('ticket').map(ticket => [ticket.id, ticket.status]));
-
   function conversationSummary(row, statusMap = conversationStatusMap()) {
     const ticketIds = conversations.ticketIdsOf(row);
     const statuses = ticketIds.map(id => statusMap.get(id)).filter(Boolean);
@@ -1899,7 +1891,6 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       updatedAt: row.updatedAt
     };
   }
-
   function listConversationSummaries(limit = 60) {
     const statusMap = conversationStatusMap();
     return db.list('conversation')
@@ -1907,7 +1898,6 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       .slice(0, Math.max(1, Math.min(200, Number(limit) || 60)))
       .map(row => conversationSummary(row, statusMap));
   }
-
   function conversationTickets(row) {
     const result = [];
     for (const id of conversations.ticketIdsOf(row)) {
@@ -1915,7 +1905,6 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     }
     return result;
   }
-
   function conversationRunReport(ticketId) {
     try {
       const detail = api.detail(ticketId);
@@ -1928,7 +1917,6 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       return String(reports[0]?.summary || detail.ticket.summary || '').trim();
     } catch { return ''; }
   }
-
   // 会话内部的执行对话：每个 Agent 仍需要自己的项目对话来保存会话、权限与作用域，
   // 但它被标成 hidden，侧栏与项目页只显示 Lagent 会话本身。
   function conversationChat(conversation, agentId, permission) {
@@ -1940,7 +1928,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     const chats = projects.listChats(project.id);
     const existing = chats.find(chat => chat.conversationId === conversation.id && chat.executorId === agentId);
     if (existing) {
-      if (PERMISSIONS.includes(permission) && !existing.permission) {
+      if (PERMISSIONS.includes(permission) && existing.permission !== permission) {
         const next = { ...existing, permission, updatedAt: now() };
         db.put('project-chat', next);
         return next;
@@ -1955,7 +1943,6 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       ...(PERMISSIONS.includes(permission) ? { permission } : {})
     });
   }
-
   function dispatchConversationRun(conversation, agentId, text, { turnId, settings = null, role = 'answer', clientRequestId, executorInput, commandRisk = '' } = {}) {
     const shared = {
       ...(clientRequestId ? { clientRequestId } : {}),
@@ -1974,7 +1961,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         executorId: agentId,
         projectChatId: chat.id,
         ...shared,
-        ...(settings ? { settings } : {}),
+        ...(settings ? { settings: conversation.projectId ? { ...settings, permission: undefined } : settings } : {}),
         ...(settings?.profileId ? { profileId: settings.profileId } : {}),
         ...(settings?.model ? { model: settings.model } : {}),
         ...(settings?.effort ? { effort: settings.effort } : {}),
@@ -1991,7 +1978,6 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       ...shared
     });
   }
-
   function linkConversationTicket(ticket, conversationId, turnId, agentId, role) {
     // 调用方有时传工单对象，有时传 turn.run（只有 ticketId）；两种都接受。
     const ticketId = ticket?.id || ticket?.ticketId;
@@ -2000,12 +1986,11 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     if (!stored) return;
     db.put('ticket', conversations.linkTicket(stored, { conversationId, turnId, agentId, role }));
   }
-
   // 目标里明确要求只读时，团队分工不能安排写文件或造交付物；这条判断优先于项目模板。
   const readOnlyGoal = text => /(只读|不要修改|不许修改|不得修改|不要改动|禁止修改|不要写文件|不要创建文件|不运行构建|不要运行构建|不跑构建|不要跑构建|不执行构建|不要执行构建|不跑测试|不要运行测试|不要跑测试)/.test(String(text || ''));
   // 把模型/权限设置翻译成单个步骤的 executorInput；不同执行器只认识自己的字段。
   // efforts 是按 Agent 的强度映射：没有映射时沿用全局 effort，保持桌面旧行为。
-  function managedExecutorInput(executorId, { settings, models, efforts, executorInputs, prompt, maxSteps = 6, role = '', noTools = false }) {
+  function managedExecutorInput(executorId, { settings, models, efforts, executorInputs, prompt, maxSteps = 6, role = '', noTools = false, deliverableOnly = false, allowedExtensions = [] }) {
     const base = executorInputs?.[executorId] && typeof executorInputs[executorId] === 'object' && !Array.isArray(executorInputs[executorId])
       ? { ...executorInputs[executorId] }
       : {};
@@ -2020,7 +2005,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         ...(effort ? { effort } : {}),
         ...(settings?.permission ? { permission: settings.permission } : {}),
         ...(prompt ? { prompt } : {}),
-        ...(role ? { role } : {}),
+        ...(role || deliverableOnly ? { ...(role ? { role } : {}), ...(deliverableOnly ? { deliverableOnly: true, allowedExtensions } : {}) } : {}),
         ...(noTools ? { noTools: true } : {}),
         maxSteps
       };
@@ -2044,128 +2029,136 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
    * - 有协作 Agent：Lagent 分工 → 协作方并行 → Lagent 汇总；
    * - 计划模式：Lagent 先拆步骤，再把整体收进同一轮会话。
    */
-  function buildManagedSteps({ goal: inputGoal, collaborators, mode, settings, models, efforts, executorInputs, suggestedSteps = [], commandContext = '', offlineProject = false }) {
+  function buildManagedSteps({ goal: inputGoal, collaborators, team = [], projectRoot = '', workspaceProfile = '', analysisDomain = '', analysisDeliverable = '', officeFallback = false, mode, settings, models, efforts, executorInputs, suggestedSteps = [], commandContext = '', offlineProject = false }) {
     // 技能/连接提示作为任务前置上下文进入每一步；会话气泡仍只显示用户原话。
     const goal = commandContext ? `${commandContext}\n\n${inputGoal}` : inputGoal;
+    const officeWork = officeWorkOf({ goal, workspaceProfile, analysisDomain });
     // 多 Agent 模式：Lagent 拆解分发 → 各自执行 → 互相验收 → Lagent 汇总。
     if (mode === 'multi') {
       const others = collaborators.filter(id => id !== LAGENT_EXECUTOR_ID);
-      if (others.length) {
+      if (others.length && !suggestedSteps.length) {
+        const rows = (Array.isArray(team) ? team : []).filter(item => item && item.executorId && item.executorId !== LAGENT_EXECUTOR_ID);
+        const entries = rows.length ? [...rows] : others.map(id => ({ executorId: id, role: 'answer', scope: [], deliverable: '' }));
+        // 办公任务没有可用的办公 Agent（比如 WorkBuddy 未就绪）时，由 Lagent 用模型自带的写文档工具补一步。
+        if (officeWork && !entries.some(item => item.role === 'document')) {
+          entries.push({ executorId: LAGENT_EXECUTOR_ID, role: 'document', scope: [], deliverable: '', officeFallback: true });
+        }
+        // 只有纯办公任务才丢弃降级后的 all；mixed 的代码部分仍要有人做。
+        const codeInOffice = officeWork && (analysisDomain === 'mixed' || analysisDomain === 'code'); const work = entries.filter(item => item.role !== 'verify' && !(officeFallback && item.role === 'all' && !codeInOffice));
+        const verifiers = entries.filter(item => item.role === 'verify');
         const steps = [{
           executorId: LAGENT_EXECUTOR_ID,
-          text: `理解并拆解：${goal}`,
+          text: rows.length ? `理解并拆解：${goal}` : `未获得计划，按协作方均分：${goal}`,
           role: 'coordination',
           executorInput: managedExecutorInput(LAGENT_EXECUTOR_ID, { settings, models, efforts, executorInputs, prompt: coordinatorPrompt(goal, others, { offline: offlineProject }), maxSteps: 8, role: 'coordination', noTools: offlineProject })
         }];
-        const workIndices = [];
-        others.forEach((executorId, index) => {
-          const workIndex = steps.length;
-          workIndices.push(workIndex);
+        const workIndices = []; const workers = [];
+        work.forEach(item => {
+          const fallbackImplement = officeFallback && item.role === 'all' && codeInOffice; const role = fallbackImplement ? 'implement' : ['implement', 'document'].includes(item.role) ? item.role : 'answer';
+          const deliverable = typeof item.deliverable === 'string' ? item.deliverable : '';
+          const artifacts = officeArtifactsOf({ goal, analysisDeliverable, workspaceProfile });
+          const officeDoc = officeWork && role === 'document' && (workspaceProfile === 'office' || artifacts.length > 0);
+          const scope = officeDoc ? ['deliverables/**'] : [...new Set((Array.isArray(item.scope) ? item.scope : []).map(value => typeof value === 'string' ? value.trim() : '').filter(Boolean))];
+          if (role === 'implement' && !scope.includes('src/**')) scope.unshift('src/**');
+          if (!officeDoc && role === 'document' && !scope.length) scope.push('docs/**');
+          const target = scope.join('、') || (role === 'document' ? 'docs/**' : 'src/**');
+          const text = role === 'implement'
+            ? `实现：${goal}\n负责范围：${target}`
+            : role === 'document'
+              ? officeDoc ? `撰写交付物：${goal}\n必须产出 ${artifacts.length ? `${artifacts.join('/')} 文件` : '目标要求的办公文档'}，落盘到 ${target}` : `撰写交付物：${goal}\n必须产出 ${deliverable || analysisDeliverable || '文档'}（目标要求 pptx/xlsx 时一并产出）；落盘到 ${target}`
+              : `执行任务：${goal}`;
+          const workIndex = steps.length; workIndices.push(workIndex); workers.push(item.executorId);
           steps.push({
-            executorId,
-            text: `执行任务第 ${index + 1} 部分`,
-            role: 'answer',
+            executorId: item.executorId,
+            text,
+            role,
             dependsOn: [0],
-            executorInput: managedExecutorInput(executorId, {
+            ...(scope.length ? { scope } : {}),
+            ...(officeDoc && artifacts.length ? { officeArtifacts: artifacts } : {}),
+            executorInput: managedExecutorInput(item.executorId, {
               settings,
               models,
               efforts,
-              executorInputs,
+              executorInputs, ...(officeDoc && artifacts.length ? { role: 'document', deliverableOnly: true, allowedExtensions: artifacts.map(item => `.${item}`) } : {}),
               prompt: [
-                '你是这次协作里的执行者之一，负责其中一部分。',
                 `整个任务：${goal}`,
-                '原始目标里的限制优先于分工：目标要求只读、不要修改文件或不要构建时，绝对不要创建文件，也不要按分工里冲突的文件清单落盘。',
-                '先看前序材料里 Lagent 的分工，只做分给你的部分；分工没有点名你时，按你的能力补位并说明理由。分工把你安排成“验收别人”时，仍然先独立完成自己那份检查，不要只复述对方的结论。',
-                `同时参与的还有：${others.filter(id => id !== executorId).join('、') || '无'}。不要替别人改他要负责的文件。`,
-                '做完后写清：检查或改动了哪些文件、怎么验证的、还有什么没做完。后面会有另一位 Agent 按 Lagent 的验收标准检查你的产出。'
+                `你负责的范围：${target}。只做这一部分，不要改别人负责的文件。`,
+                ...(fallbackImplement || officeDoc ? [fallbackImplement ? '这次你只做代码实现；docx/pptx 由 model 负责，不要生成办公文档。' : `只负责 ${target} 下的 ${artifacts.join('/') || '办公文档'}；代码和测试由其他 Agent 负责，它们没出现不算你这一步失败。用 write_docx/write_pptx/write_xlsx 直接生成文件，不要写 .js/.ts 等代码；文件生成并自检通过后输出 {"final":{"done":true,"summary":"..."}}。`] : []),
+                '原始目标里的限制优先于分工：要求只读或不要构建时，不要创建文件。',
+                '做完写清：改了哪些文件、怎么验证的、还有什么没做完。后面会由另一位 Agent 做交叉验收。'
               ].join('\n\n')
             })
           });
         });
         const testIndices = [];
-        // 只有一个协作方时没有「对方」可测，交给 Lagent 在汇总时验收。
-        if (others.length >= 2) {
-          others.forEach((executorId, index) => {
-            const targetIndex = (index + 1) % others.length;
-            const target = others[targetIndex];
-            const testIndex = steps.length;
-            testIndices.push(testIndex);
+        const verifierPool = [...new Set([...verifiers.map(item => item.executorId), ...others])];
+        workIndices.forEach((workIndex, index) => {
+          const worker = workers[index];
+          const targetArtifacts = officeArtifactsOf({ goal, analysisDeliverable, workspaceProfile }); const targetOffice = officeWork && work[index].role === 'document' && (workspaceProfile === 'office' || targetArtifacts.length > 0); const officeArtifacts = targetOffice ? targetArtifacts : [];
+          const inferred = !targetOffice && projectRoot ? inferAcceptance({ root: projectRoot, goal, stepKind: 'verify' }) : null;
+          const verifierIds = [...new Set([verifiers.find(item => item.executorId !== worker)?.executorId || verifierPool.find(id => id !== worker), ...(officeFallback && targetOffice ? verifierPool : [])])].filter(id => id && id !== worker).slice(0, officeFallback && targetOffice ? 2 : 1);
+          if (officeFallback && !verifierIds.length && worker !== LAGENT_EXECUTOR_ID) verifierIds.push(LAGENT_EXECUTOR_ID); // 办公回退只有单个外部协作方时，代码验收交给 model。
+          verifierIds.forEach(verifierId => {
+            const testIndex = steps.length; testIndices.push(testIndex);
             steps.push({
-              executorId,
-              text: `交叉验收：${target} 的工作`,
+              executorId: verifierId,
+              text: `交叉验收：${worker} 的工作`,
               role: 'verify',
-              dependsOn: [0, workIndices[targetIndex]],
-              executorInput: managedExecutorInput(executorId, {
-                settings,
-                models,
-                efforts,
-                executorInputs,
-                prompt: crossTestPrompt(goal, executorId, target),
-                role: 'verify'
-              })
+              dependsOn: [0, workIndex],
+              ...(!targetOffice && inferred?.kind === 'command' ? { verify: { command: inferred.command, timeoutMs: inferred.timeoutMs } } : {}),
+              ...(officeArtifacts.length ? { officeArtifacts } : {}),
+              executorInput: managedExecutorInput(verifierId, { settings, models, efforts, executorInputs, prompt: crossTestPrompt(goal, verifierId, worker), role: 'verify' })
             });
           });
-        }
+        });
         steps.push({
           executorId: LAGENT_EXECUTOR_ID,
           text: '汇总结果与下一步',
           role: 'synthesis',
           dependsOn: testIndices.length ? testIndices : workIndices,
           executorInput: managedExecutorInput(LAGENT_EXECUTOR_ID, {
-            settings,
-            models,
-            efforts,
-            executorInputs,
+            settings, models, efforts, executorInputs,
             prompt: synthesisPrompt(goal, others, { crossTested: testIndices.length > 0, offline: offlineProject }),
-            maxSteps: 10,
-            role: 'synthesis',
-            noTools: offlineProject
+            maxSteps: 10, role: 'synthesis', noTools: offlineProject
           })
         });
         return steps;
       }
     }
-    if (mode === 'plan' && suggestedSteps.length) {
-      const body = suggestedSteps
-        .filter(step => step && step.executorId && step.executorId !== LAGENT_EXECUTOR_ID)
-        .slice(0, 5);
-      if (body.length) {
-        const steps = [{ executorId: LAGENT_EXECUTOR_ID, text: `理解并拆解：${goal}`, role: 'coordination', executorInput: managedExecutorInput(LAGENT_EXECUTOR_ID, { settings, models, efforts, executorInputs, prompt: coordinatorPrompt(goal, body.map(step => step.executorId), { offline: offlineProject }), maxSteps: 8, role: 'coordination', noTools: offlineProject }) }];
-        body.forEach((step, index) => {
-          const dependsOn = Array.isArray(step.dependsOn) && step.dependsOn.length
-            ? [...new Set([0, ...step.dependsOn.map(item => Number(item) + 1).filter(item => item > 0 && item <= body.length)])]
-            : [0];
-          steps.push({
-            executorId: step.executorId,
-            text: typeof step.text === 'string' ? step.text : `执行任务第 ${index + 1} 部分`,
-            role: 'step',
-            dependsOn,
-            ...(Array.isArray(step.scope) && step.scope.length ? { scope: step.scope } : {}),
-            executorInput: managedExecutorInput(step.executorId, {
-              settings,
-              models,
-              efforts,
-              executorInputs,
-              prompt: [
-                `整个任务：${goal}`,
-                `你负责的部分：${typeof step.text === 'string' ? step.text : '执行任务'}`,
-                '只做你这一部分，不要替别人改他要负责的文件。做完用几句话说清改了哪些文件、怎么验证的、还有什么没做完。'
-              ].join('\n\n')
-            })
-          });
-        });
-        steps.push({
-          executorId: LAGENT_EXECUTOR_ID,
-          text: '汇总结果与下一步',
-          role: 'synthesis',
-          dependsOn: body.map((_, index) => index + 1),
-          executorInput: managedExecutorInput(LAGENT_EXECUTOR_ID, { settings, models, efforts, executorInputs, prompt: synthesisPrompt(goal, body.map(step => step.executorId), { offline: offlineProject }), maxSteps: 10, role: 'synthesis', noTools: offlineProject })
-        });
-        return steps;
-      }
+    if ((mode === 'plan' || mode === 'multi') && suggestedSteps.length) {
+      const steps = buildSuggestedManagedSteps({
+        goal, suggestedSteps, officeWork, workspaceProfile, analysisDeliverable, projectRoot, collaborators, team, offlineProject,
+        availableIds: executors.list().filter(agent => agent.available).map(agent => agent.id),
+        coordinatorInput: ids => managedExecutorInput(LAGENT_EXECUTOR_ID, { settings, models, efforts, executorInputs, prompt: coordinatorPrompt(goal, ids, { offline: offlineProject }), maxSteps: 8, role: 'coordination', noTools: offlineProject }),
+        stepInput: (executorId, prompt) => managedExecutorInput(executorId, { settings, models, efforts, executorInputs, prompt }),
+        synthesisInput: ids => managedExecutorInput(LAGENT_EXECUTOR_ID, { settings, models, efforts, executorInputs, prompt: synthesisPrompt(goal, ids, { offline: offlineProject }), maxSteps: 10, role: 'synthesis', noTools: offlineProject })
+      });
+      if (steps.length) return steps;
     }
     const others = collaborators.filter(id => id !== LAGENT_EXECUTOR_ID);
-    if (!others.length) return [{ executorId: LAGENT_EXECUTOR_ID, text: goal, role: 'answer', executorInput: managedExecutorInput(LAGENT_EXECUTOR_ID, { settings, models, efforts, executorInputs }) }];
+    if (!others.length) {
+      if (!officeWork) return [{ executorId: LAGENT_EXECUTOR_ID, text: goal, role: 'answer', executorInput: managedExecutorInput(LAGENT_EXECUTOR_ID, { settings, models, efforts, executorInputs }) }];
+      // 没有可用办公 Agent：Lagent 自己用 write_docx/write_pptx 完成文档步骤。
+      const artifacts = officeArtifactsOf({ goal, analysisDeliverable, workspaceProfile });
+      const target = artifacts.length || workspaceProfile === 'office' ? 'deliverables/**' : 'docs/**';
+      return [{
+        executorId: LAGENT_EXECUTOR_ID,
+        text: `撰写交付物：${goal}\n必须产出 ${artifacts.length ? `${artifacts.join('/')} 文件` : '办公文档'}，落盘到 ${target}；用 write_docx/write_pptx/write_xlsx 直接生成，不要只交 Markdown。`,
+        role: 'document',
+        scope: [target],
+        ...(artifacts.length ? { officeArtifacts: artifacts } : {}),
+        executorInput: managedExecutorInput(LAGENT_EXECUTOR_ID, {
+          settings, models, efforts, executorInputs,
+          prompt: [`整个任务：${goal}`, `你负责生成 ${target} 下的交付物。`, '用 write_docx/write_pptx/write_xlsx 直接生成文件，不要只交 Markdown。'].join('\n\n'), ...(artifacts.length ? { role: 'document', deliverableOnly: true, allowedExtensions: artifacts.map(item => `.${item}`) } : {})
+        })
+      }, {
+        executorId: LAGENT_EXECUTOR_ID,
+        text: '汇总结果与下一步',
+        role: 'synthesis',
+        dependsOn: [0],
+        executorInput: managedExecutorInput(LAGENT_EXECUTOR_ID, { settings, models, efforts, executorInputs, prompt: synthesisPrompt(goal, [LAGENT_EXECUTOR_ID], { offline: offlineProject }), maxSteps: 10, role: 'synthesis', noTools: offlineProject })
+      }];
+    }
     const steps = [{
       executorId: LAGENT_EXECUTOR_ID,
       text: `理解并拆解：${goal}`,
@@ -2175,7 +2168,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     others.forEach((executorId, index) => {
       steps.push({
         executorId,
-        text: `执行任务第 ${index + 1} 部分`,
+        text: `执行任务第 ${index + 1} 部分（未获得计划，按协作方均分）`,
         role: 'answer',
         dependsOn: [0],
         executorInput: managedExecutorInput(executorId, {
@@ -2202,7 +2195,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     return steps;
   }
 
-  function startManagedTurn(conversation, { text, mode = 'auto', agentIds = [], settings = null, efforts = null, models = {}, executorInputs = {}, clientRequestId = '', autoRun = true, suggestedSteps = [], commandContext = '', commandRisk = '' } = {}) {
+  function startManagedTurn(conversation, { text, mode = 'auto', agentIds = [], settings = null, efforts = null, models = {}, executorInputs = {}, clientRequestId = '', autoRun = true, autoTeam = true, suggestedSteps = [], commandContext = '', commandRisk = '' } = {}) {
     // 轮次级幂等：同一个 clientRequestId 已经落过轮次时直接复用，弱网重试不重复派活。
     const replay = clientRequestId ? conversations.turnByClientRequestId(conversation.id, clientRequestId) : null;
     if (replay) {
@@ -2211,8 +2204,23 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       return { conversation: conversationSummary(row), turn: replay, tickets, replayed: true };
     }
     assertLagentReady();
-    const collaborators = normalizeManagedAgents(agentIds).filter(id => id !== LAGENT_EXECUTOR_ID);
-    const onlyLagent = collaborators.length === 0;
+    // 其他入口（项目对话等）用缓存可用性；异步入口会先刷新，探测失败按不可用处理。
+    void executors.refreshAvailability?.().catch(() => {});
+    let collaborators = normalizeManagedAgents(agentIds).filter(id => id !== LAGENT_EXECUTOR_ID); let teamAgents = []; let teamNotice = '';
+    const managedAnalysis = mode === 'multi' ? analyzeTask({ goal: text, executors: executors.list().map(agent => agent.id) }) : null;
+    const turnProject = conversation.projectId ? db.get('project', conversation.projectId) : null; const officeWork = mode === 'multi' && officeWorkOf({ goal: text, workspaceProfile: turnProject?.workspaceProfile || '', analysisDomain: managedAnalysis?.domain || '' });
+    if (mode === 'multi' && autoTeam !== false && collaborators.length === 0) {
+      // Lagent 自己负责拆解与汇总，不能再被组队器选成「实现/文档」角色：
+      // 那样它的角色会被下面的主控过滤丢掉，真正的工作反而没人接。
+      const team = buildTeam({ goal: text, analysis: managedAnalysis, exclude: [LAGENT_EXECUTOR_ID, 'window'], roster: buildRoster({ agents: executors.list().map(agent => ({ ...agent, status: agent.available ? 'available' : 'unavailable' })), tickets: db.list('ticket'), usage: store.list('work-usage'), policy }) });
+      teamNotice = team.downgraded ? team.message : '';
+      teamAgents = team.agents;
+      collaborators = [...new Set(team.agents.map(item => item.executorId))].filter(id => id !== LAGENT_EXECUTOR_ID).slice(0, 3);
+    }
+    const hasDocumentAgent = teamAgents.some(item => item.role === 'document') || collaborators.some(id => { const agent = executors.list().find(item => item.id === id); return Boolean(agent && ((agent.domains || []).includes('office') || (agent.deliverables || []).includes('docx') || (agent.capabilities || []).includes('office'))); });
+    const officeFallback = officeWork && autoTeam !== false && !hasDocumentAgent;
+    if (officeFallback) { const extra = collaborators.length < 2 ? executors.list().filter(agent => agent.available && executorAllowed(agent.id) && PROJECT_CHAT_EXECUTORS.includes(agent.id) && agent.id !== LAGENT_EXECUTOR_ID && agent.id !== 'window' && !collaborators.includes(agent.id)).map(agent => agent.id).slice(0, 2 - collaborators.length) : []; if (extra.length) { collaborators = [...collaborators, ...extra]; teamAgents = [...teamAgents, ...extra.map(executorId => ({ executorId, role: 'verify', scope: [], deliverable: 'plan' }))]; } const wbReason = executors.list().find(agent => agent.id === 'workbuddy')?.unavailableReason; const codeOwner = managedAnalysis?.domain === 'mixed' ? collaborators.find(id => id !== LAGENT_EXECUTOR_ID) : ''; const fallbackNotice = `WorkBuddy 未就绪${wbReason ? `（${String(wbReason).slice(0, 120)}）` : ''}，已改用 model（Lagent）的 write_docx/write_pptx 完成文档步骤${codeOwner ? `，代码由 ${codeOwner} 负责` : ''}`; teamNotice = collaborators.length ? fallbackNotice : [teamNotice, fallbackNotice].filter(Boolean).join('；'); }
+    const onlyLagent = collaborators.length === 0 && !officeFallback;
     const turnId = randomUUID();
     if (onlyLagent) {
       // Lagent 的强度优先取按 Agent 的映射；没有映射时保留旧的 settings.effort。
@@ -2228,24 +2236,23 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         clientRequestId: clientRequestId ? `${clientRequestId}-model`.slice(0, 120) : undefined
       });
       const runs = [{ ticketId: ticket.id, agentId: LAGENT_EXECUTOR_ID, role: 'answer' }];
-      const { turn } = conversations.addTurn(conversation.id, { id: turnId, prompt: text, mode: 'auto', agentIds: [LAGENT_EXECUTOR_ID], runs, clientRequestId });
+      const { turn } = conversations.addTurn(conversation.id, { id: turnId, prompt: text, mode: 'auto', agentIds: [LAGENT_EXECUTOR_ID], runs, clientRequestId, ...(teamNotice ? { notice: teamNotice } : {}) });
       for (const run of runs) linkConversationTicket(run, conversation.id, turnId, run.agentId, run.role);
       return { conversation: conversationSummary(conversations.getRaw(conversation.id)), turn, tickets: [get(ticket.id)] };
     }
     // 项目文件不在本机（远程项目 / 路径不可达）时，Lagent 的拆解与汇总只写报告：
     // 不再让它拿着服务器工作区去找并不存在的文件，否则会空转十分钟直到超时。
-    const turnProject = conversation.projectId ? db.get('project', conversation.projectId) : null;
     const offlineProject = Boolean(turnProject && (
       turnProject.remote === true
       || (typeof turnProject.path === 'string' && turnProject.path.trim() !== '' && !fs.existsSync(turnProject.path))
     ));
-    const steps = buildManagedSteps({ goal: text, collaborators, mode, settings, models, efforts, executorInputs, suggestedSteps, commandContext, offlineProject });
+    const steps = buildManagedSteps({ goal: text, collaborators, team: teamAgents, projectRoot: turnProject?.path || '', workspaceProfile: turnProject?.workspaceProfile || '', analysisDomain: managedAnalysis?.domain || '', analysisDeliverable: managedAnalysis?.deliverable || '', officeFallback, mode, settings, models, efforts, executorInputs, suggestedSteps, commandContext, offlineProject });
     const plan = startPlan({
       goal: text,
       steps,
       managed: true,
       conversationId: conversation.id,
-      ...(conversation.projectId ? { projectId: conversation.projectId } : {}),
+      ...(conversation.projectId ? { projectId: conversation.projectId } : {}),...(settings?.permission ? { permission: settings.permission } : {}),
       autoRun: autoRun !== false,
       deferLaunch: true,
       ...(clientRequestId ? { clientRequestId: `${clientRequestId}-managed`.slice(0, 120) } : {})
@@ -2256,7 +2263,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       .map(step => ({ ticketId: step.ticketId, agentId: step.executorId || LAGENT_EXECUTOR_ID, role: CONVERSATION_ROLES.includes(step.role) ? step.role : 'step' }));
     if (!runs.length) throw workError('受管回合没有生成可执行的步骤', 500);
     const turnMode = mode === 'plan' ? 'plan' : mode === 'multi' ? 'multi' : 'review';
-    const { turn } = conversations.addTurn(conversation.id, { id: turnId, prompt: text, mode: turnMode, agentIds: [LAGENT_EXECUTOR_ID, ...collaborators], runs, clientRequestId });
+    const { turn } = conversations.addTurn(conversation.id, { id: turnId, prompt: text, mode: turnMode, agentIds: [LAGENT_EXECUTOR_ID, ...collaborators], runs, clientRequestId, ...(teamNotice ? { notice: teamNotice } : {}) });
     for (const run of runs) linkConversationTicket(run, conversation.id, turnId, run.agentId, run.role);
     const synthesis = planSteps.filter(step => step.role === 'synthesis' && step.ticketId).at(-1);
     if (synthesis) conversations.setSynthesis(conversation.id, turnId, { ticketId: synthesis.ticketId, agentId: LAGENT_EXECUTOR_ID });
@@ -2584,7 +2591,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       }
     }
     try { repairMigratedTurns(); } catch (error) { audit(null, 'conversation-repair', '', 'failed', String(error?.message || error)); }
-    try { mergeMigratedConversations(); } catch (error) { audit(null, 'conversation-merge', '', 'failed', String(error?.message || error)); }
+    try { mergeMigratedConversations(); } catch (error) { audit(null, 'conversation-merge', '', 'failed', String(error?.message || error)); } backfillConversationEntries(db, projects, audit, env); // 会话入口：只回填最近 N 条，失败写 audit。
   }
 
   // 把旧的项目对话转成「Lagent 会话 + 执行绑定」：
@@ -2661,7 +2668,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         // 执行器已下线的历史待办（例如旧数据分析）不再进收件箱，避免点了批准才发现无法执行。
         attention:tickets.filter(t=>t.attention&&executors.resolve(t.executor)).map(t=>({ticketId:t.id,title:t.title,...t.attention})),
         projects:projects.listProjects(),
-        agents:executors.list().map(({id,name,kind,available,capabilities})=>({id,name,kind,status:(id==='model'?(available&&modelReady()?'available':'needs_setup'):(available?'available':'unavailable')),capabilities})),
+        agents:executors.list().map(({id,name,kind,available,capabilities,domains,deliverables,executionLocation,dataBoundary,costTier,latencyTier})=>({id,name,kind,status:(id==='model'?(available&&modelReady()?'available':'needs_setup'):(available?'available':'unavailable')),capabilities,domains,deliverables,executionLocation,dataBoundary,costTier,latencyTier})),
         tools:[
           {id:'terminal',name:'受控终端',kind:'terminal',status:'connected',permissions:['git','npm','ls','pwd']},
           ...executors.list().filter(agent=>['browser','github'].includes(agent.id)).map(agent=>({id:agent.id,name:agent.name,kind:agent.kind,status:agent.available?'connected':'needs_setup',permissions:agent.capabilities||[]}))
@@ -2773,7 +2780,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     projectFilePreview(id,file){return projectFileAccess.preview(id,typeof file==='string'?file:'');},
     // 原始文件下载仍要求在本机：节点回传的是临时文件，云端没有可供 sendFile 的路径。
     projectFileSource(id,file){localProjectFiles(id);return projectFileService.file(id,file);},
-    projectBrief(id){return projects.getBrief(id);},
+    projectBrief(id){return projects.getBrief(id);}, inspectDeliverables(id){const project=projects.getProject(id);return inspectDeliverables(project.path);}, setWorkspaceProfile(id,value){return projects.updateProject(id,{workspaceProfile:normalizeWorkspaceProfile(value)});},rememberRoutingChoice(id,input={}){const project=projects.getProject(id);const executorId=typeof input.executorId==='string'?input.executorId.trim():'';const domain=typeof input.domain==='string'?input.domain.trim().slice(0,20):'';if(!executorId)throw workError('请选择要记住的执行器',400);if(!executors.resolve(executorId))throw workError('执行器不存在',400);if(!domain)throw workError('缺少任务类型，无法记住这次选择',400);const deliverable=typeof input.deliverable==='string'&&input.deliverable.trim()?input.deliverable.trim().slice(0,20):'any';const rows=(Array.isArray(project.routingPreferences)?project.routingPreferences:[]).filter(row=>!(row.domain===domain&&row.deliverable===deliverable));return projects.updateProject(id,{routingPreferences:[{domain,deliverable,executorId,at:now()},...rows].slice(0,12)});},forgetRoutingChoice(id,input={}){const project=projects.getProject(id);const domain=typeof input.domain==='string'?input.domain.trim().slice(0,20):'';if(!domain)throw workError('缺少任务类型',400);const deliverable=typeof input.deliverable==='string'&&input.deliverable.trim()?input.deliverable.trim().slice(0,20):'any';return projects.updateProject(id,{routingPreferences:(Array.isArray(project.routingPreferences)?project.routingPreferences:[]).filter(row=>!(row.domain===domain&&row.deliverable===deliverable))});},learnRouting(roster,projectId,risk){const learning=learnedRoutingFor(roster,{decisionLog,projectId,analysis:{risk},enabled:!routingLearnOff});return {roster:learning.roster,askThreshold:learning.askThreshold};},
     saveProjectBrief(id,input,meta){return projects.saveBrief(id,input,meta);},
     async runAcceptance({verify,projectPath}={}){
       const normalized=normalizeVerify(verify);
@@ -3190,11 +3197,12 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       const row=conversations.getRaw(id);
       const summary=conversationSummary(row);
       const full=conversations.get(id);
-      return {conversation:{...summary,turns:full.turns},tickets:conversationTickets(row)};
+      const tickets=conversationTickets(row);
+      return {conversation:{...summary,turns:full.turns},tickets,usage:conversationUsage({conversation:row,tickets,usageRows:db.list('usage')})};
     },
     createConversation(input={}){
       if(typeof input?.projectId==='string'&&input.projectId.trim())projects.getProject(input.projectId.trim());
-      const created=conversations.create(input||{});
+      const created=conversations.create(input||{});try{projects.ensureConversationChat(conversations.getRaw(created.id));}catch{} // 文件夹最多 50 条对话，入口建不出来也不该把会话一起挡掉。
       return {conversation:conversationSummary(conversations.getRaw(created.id))};
     },
     // ── 报告中心：结论与产物的聚合投影，工单页仍负责执行记录与审批 ──
@@ -3209,7 +3217,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     },
     renameConversation(id,input){return {conversation:conversationSummary(conversations.getRaw(conversations.rename(id,input).id))};},
     deleteConversation(id){
-      const result=conversations.remove(id);
+      const result=conversations.remove(id);projects.detachConversation(id);
       // 工单不跟着删：解开会话归属后仍可在工单页查到执行记录与证据。
       for(const ticketId of result.ticketIds){
         const stored=db.get('ticket',ticketId);
@@ -3239,13 +3247,14 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       const executorInputs=input?.executorInputs&&typeof input.executorInputs==='object'&&!Array.isArray(input.executorInputs)?input.executorInputs:{};
       const models=input?.models&&typeof input.models==='object'&&!Array.isArray(input.models)?input.models:{};
       let suggestedSteps=[];
-      if(mode==='plan'&&agentIds.some(id=>id!==LAGENT_EXECUTOR_ID)){
+      if((mode==='plan'||mode==='multi')&&agentIds.some(id=>id!==LAGENT_EXECUTOR_ID)){
         try{
           const suggestion=await api.suggestPlan({goal:text,executors:agentIds,...(row.projectId?{projectId:row.projectId}:{})});
           suggestedSteps=Array.isArray(suggestion?.steps)?suggestion.steps:[];
         }catch{/* 规划器不可用时退回通用分工，不能让主控缺席。 */}
       }
-      return startManagedTurn(row,{text,mode,agentIds,settings,efforts,models,executorInputs,suggestedSteps,
+      await executors.refreshAvailability?.().catch(() => {});
+      return startManagedTurn(row,{text,mode,agentIds,settings,efforts,models,executorInputs,suggestedSteps,autoTeam:input?.autoTeam!==false,
         ...(typeof input?.commandContext==='string'&&input.commandContext.trim()?{commandContext:input.commandContext}:{}),
         ...(input?.commandRisk==='high'?{commandRisk:'high'}:{}),
         clientRequestId:typeof input?.clientRequestId==='string'?input.clientRequestId.trim():'',
@@ -3540,8 +3549,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       // 窗口枚举依赖桌面桥；桥不可用时按「没有可分发窗口」处理，不能让拆解直接 502。
       let windows=[];
       if(windowBridge){try{windows=await windowBridge.listWindows();}catch{/* 忽略窗口桥错误，继续用其余执行器规划。 */}}
-      const analysis=analyzeTask({goal,executors:allowedExecutors,...(projectRow?{project:{name:projectRow.name,path:projectRow.path,gitBranch:projectRow.gitBranch}}:{}),hasWindow:windows.length>0});
-      const result=await options.planner({goal,executors:allowedExecutors,agents:agentDescriptors,windows,analysis,...(input?.context&&typeof input.context==='object'&&!Array.isArray(input.context)?{context:input.context}:{}),...(projectRow?{project:{name:projectRow.name,path:projectRow.path,gitBranch:projectRow.gitBranch,memory:memory.digest(projectRow.id,{limit:5}),chats:projectChats.map(chat=>({executorId:chat.executorId,title:chat.title,window:chat.window?.process||null}))}}:{})});
+      const analysis=analyzeTask({goal,executors:allowedExecutors,...(projectRow?{project:{name:projectRow.name,path:projectRow.path,gitBranch:projectRow.gitBranch}}:{}),hasWindow:windows.length>0}); const baseRoster=buildRoster({agents:executors.list().map(agent=>({...agent,status:agent.id==='model'?(agent.available&&modelReady()?'available':'needs_setup'):(agent.available?'available':'unavailable')})),tickets:db.list('ticket'),usage:store.list('work-usage'),policy}); const learning=learnedRoutingFor(baseRoster,{decisionLog,projectId:projectRow?.id,analysis,enabled:!routingLearnOff}); const roster=learning.roster; const routing=routeTask({goal,analysis,roster,project:projectRow,policy,nodes:nodeHub()?.listNodes?.()||[],askThreshold:learning.askThreshold}); const routingEvent=decisionLog.record({projectId:projectRow?.id,kind:'routing',task:goal,domain:analysis.domain,deliverable:analysis.deliverable,risk:analysis.risk,candidates:routing.candidates.map(item=>item.executorId),chosenExecutor:routing.chosenExecutor,reasonCodes:routing.reasonCodes,confidence:routing.confidence});
+      const result=await options.planner({goal,executors:allowedExecutors,agents:agentDescriptors,windows,analysis,routing,roster,...(input?.context&&typeof input.context==='object'&&!Array.isArray(input.context)?{context:input.context}:{}),...(projectRow?{project:{name:projectRow.name,path:projectRow.path,gitBranch:projectRow.gitBranch,memory:memory.digest(projectRow.id,{limit:5}),chats:projectChats.map(chat=>({executorId:chat.executorId,title:chat.title,window:chat.window?.process||null}))}}:{})});
       const steps=Array.isArray(result?.steps)?result.steps:[];
       if(steps.length<2||steps.length>5)throw workError('规划模型必须返回 2–5 个步骤',502);
       const allowedSet=new Set(allowedExecutors);
@@ -3572,11 +3581,11 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         if(step?.verify!==undefined){try{verify=normalizeVerify(step.verify);}catch(error){throw workError(`规划第 ${index+1} 步的验收命令无效：${error.message}`,502);}}
         let contract;
         if(step?.contract!==undefined){try{contract=normalizeContract(step.contract);}catch(error){throw workError(`规划第 ${index+1} 步的任务契约无效：${error.message}`,502);}}
-        return {executorId:executor,text,...(executorInput?{executorInput}:{}),...(scope.length?{scope}:{}),...(dependsOn.length?{dependsOn:[...dependsOn]}:{}),...(verify?{verify}:{}),...(contract?{contract}:{})};
+        return {executorId:executor,text,...(typeof step?.kind==='string'&&step.kind.trim()?{kind:step.kind.trim().toLowerCase().slice(0,20)}:{}),...(['implement','document','verify'].includes(step?.role)?{role:step.role}:{}),...(executorInput?{executorInput}:{}),...(scope.length?{scope}:{}),...(dependsOn.length?{dependsOn:[...dependsOn]}:{}),...(verify?{verify}:{}),...(contract?{contract}:{})};
       });
       planSuggestionTimes.push(nowMs);
       audit(null,'plan/suggest','planner','suggested',`步骤 ${safeSteps.length}`);
-      return {steps:safeSteps,analysis};
+      return {steps:safeSteps,analysis,routing:{...routing,id:routingEvent.id}};
     },
     async analyze(input){
       const goal=typeof input?.goal==='string'?input.goal.trim():'';
@@ -4034,7 +4043,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       if(ticket.planId){
         const plan=db.get('plan',ticket.planId);
         if(!plan)throw workError('计划不存在',404);
-        if(plan.status!=='active'&&!(['retry','skip'].includes(action)&&plan.status==='failed'))throw workError('计划已结束',409);
+        if(plan.status!=='active'&&!(['retry','skip'].includes(action)&&['failed','partial'].includes(plan.status)))throw workError('计划已结束',409);
         if(ticket.status==='waiting'&&!['resume','skip'].includes(action))throw workError('步骤依赖尚未满足',409);
         if(ticket.status==='waiting'&&action==='resume'){
           const deps=plan.steps[ticket.planStep]?.dependsOn||[];
@@ -4146,21 +4155,14 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     // 工作区回收判定用：有工单真的在跑时不要把整个 workspace 关掉。
     hasActiveWork(){return db.list('ticket').some(ticket=>ticket.status==='working');},
     usageSummary(options){return summarizeUsage(store,{...(options||{}),budgetTokens:policy.budgets?.maxTokensPerTicket});},
-    agentRoster(){
-      return buildRoster({
-        agents:executors.list().map(({id,name,kind,available,capabilities})=>({id,name,kind,status:(id==='model'?(available&&modelReady()?'available':'needs_setup'):(available?'available':'unavailable')),capabilities})),
-        tickets:db.list('ticket'),
-        usage:store.list('work-usage'),
-        policy
-      });
-    },
+    agentRoster(){return buildRoster({agents:executors.list().map(({id,name,kind,available,capabilities,domains,deliverables,executionLocation,dataBoundary,unavailableReason,costTier,latencyTier})=>({id,name,kind,status:(id==='model'?(available&&modelReady()?'available':'needs_setup'):(available?'available':'unavailable')),capabilities,domains,deliverables,executionLocation,dataBoundary,unavailableReason,costTier,latencyTier})),tickets:db.list('ticket'),usage:store.list('work-usage'),policy});},recordRouting(goal,analysis,routing,projectId){const event=decisionLog.record({projectId,kind:'routing',task:goal,domain:analysis.domain,deliverable:analysis.deliverable,risk:analysis.risk,candidates:(routing.candidates||[]).map(item=>item.executorId),chosenExecutor:routing.chosenExecutor,reasonCodes:routing.reasonCodes,confidence:routing.confidence});return event?.id||null;},overrideRouting(id,input){return decisionLog.update(id,{...(typeof input?.executorId==='string'?{overriddenTo:input.executorId.slice(0,60)}:{}),...(typeof input?.reason==='string'?{overrideReason:input.reason.slice(0,80)}:{})});},
     listTeamTemplates(projectId){return teamTemplates.list(projectId);},
     saveTeamTemplate(input){return teamTemplates.save(input);},
     deleteTeamTemplate(id){return teamTemplates.remove(id);},
     usageForTicket(id){return ticketTokensUsed(store,id);},
     recover(){
       // 旧的「一个 Agent 一个对话」数据在启动时归并成会话；失败不阻塞服务启动。
-      try{migrateConversations();}catch(error){audit(null,'conversation-migrate','engine','failed',String(error?.message||error).slice(0,200));}
+      try{migrateConversations();}catch(error){audit(null,'conversation-migrate','engine','failed',String(error?.message||error).slice(0,200));} try{decisionLog.cleanup();}catch(error){audit(null,'decision-cleanup','engine','failed',String(error?.message||error).slice(0,200));}
       if(outboxEnabled){
         for(const effect of recoverRunningEffects(store)){
           if(effect.status==='failed')settleLaunchFailure(effect,{code:'RECOVERY_FAILED'},'failed');

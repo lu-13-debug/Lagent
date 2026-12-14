@@ -68,6 +68,36 @@ export const BUILTIN_BUNDLES = Object.freeze([
     effort: 'low',
     instructions: ['先确认字段与口径', '差异逐项归因', '无法解释的单独列出'],
     skills: []
+  },
+  {
+    id: 'builtin:office-weekly',
+    name: '周报',
+    description: '按项目进展生成 docx 周报，交付物统一落在 deliverables/。',
+    executorId: 'model',
+    permission: 'workspace',
+    effort: 'medium',
+    instructions: ['只写有依据的进展与风险', '交付物写入 deliverables/', '生成后重新打开核对段落数'],
+    skills: []
+  },
+  {
+    id: 'builtin:office-slides',
+    name: '汇报 PPT',
+    description: '把目标与材料整理成 pptx 汇报，先列页纲再生成。',
+    executorId: 'model',
+    permission: 'workspace',
+    effort: 'medium',
+    instructions: ['先给 5–15 页页纲', '每页只表达一个结论', '交付物写入 deliverables/ 并核对幻灯片数'],
+    skills: []
+  },
+  {
+    id: 'builtin:office-minutes',
+    name: '会议纪要',
+    description: '把会议材料整理成纪要：决策、负责人、截止时间分开写。',
+    executorId: 'model',
+    permission: 'workspace',
+    effort: 'low',
+    instructions: ['只记录材料里出现的决定', '负责人和截止时间不确定就标待确认', '交付物写入 deliverables/'],
+    skills: []
   }
 ]);
 

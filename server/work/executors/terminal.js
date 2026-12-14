@@ -11,6 +11,9 @@ const SAFE_GIT_COMMANDS = new Set(['status', 'diff', 'log', 'show', 'rev-parse',
 const UNSAFE_GIT_OPTIONS = /^(?:-C|-c|-O|--git-dir(?:=|$)|--work-tree(?:=|$)|--output(?:=|$)|--no-index(?:=|$)|--ext-diff(?:=|$)|--textconv(?:=|$)|--exec-path(?:=|$)|--open-files-in-pager(?:=|$)|--upload-pack(?:=|$)|--receive-pack(?:=|$))/;
 const SAFE_NPM_COMMANDS = new Set(['--version', '--versions', 'ls', 'list']);
 const SAFE_NPM_FLAGS = new Set(['--json', '--long', '--parseable', '--all', '--prod', '--development', '--omit=dev', '--depth=0', '--depth=1']);
+// 验收步骤只允许跑项目自己的测试/检查脚本，且不接受额外参数：不给参数就没有注入和跑歪脚本的空间。
+const SAFE_NPM_SCRIPTS = new Set(['test', 'lint', 'build', 'typecheck', 'check']);
+const NPM_TEST_TIMEOUT_MS = 900_000;
 
 const statusError = (message, status = 400) => Object.assign(workError(message, status), { status });
 
@@ -47,8 +50,17 @@ function validateGit(args) {
   }
 }
 
+function npmTestScript(args) {
+  if (args[0] === 'test') return args.length === 1;
+  if (args[0] !== 'run') return false;
+  if (args.length !== 2 || !SAFE_NPM_SCRIPTS.has(args[1])) throw statusError('npm run 仅支持 test、lint、build、typecheck、check');
+  return true;
+}
+
 function validateNpm(args) {
+  if (npmTestScript(args)) return;
   const command = args[0];
+  if (command === 'test' || command === 'run') throw statusError('npm 测试命令不接受额外参数');
   if (!command || !SAFE_NPM_COMMANDS.has(command)) throw statusError('npm 子命令不在只读白名单内');
   for (const arg of args.slice(1)) {
     if (arg.startsWith('-')) {
@@ -73,6 +85,8 @@ export function validateTerminalInput(input) {
   if (program === 'git') validateGit(args);
   if (program === 'npm') validateNpm(args);
   const normalized = { program, args: [...args] };
+  // 测试/构建可能跑十几分钟；只读查询仍用执行器的默认短超时，避免拖住终端槽位。
+  if (program === 'npm' && npmTestScript(args)) normalized.timeoutMs = NPM_TEST_TIMEOUT_MS;
   if (Buffer.byteLength(JSON.stringify(normalized)) > 16 * 1024) throw statusError('terminal 输入过大');
   return normalized;
 }
@@ -241,7 +255,7 @@ export function terminalExecutor({
       if (controller.done) return;
       controller.timedOut = true;
       kill(child);
-    }, timeoutMs);
+    }, Number.isInteger(command.timeoutMs) && command.timeoutMs > 0 ? command.timeoutMs : timeoutMs);
     controller.timer.unref?.();
     return task;
   }

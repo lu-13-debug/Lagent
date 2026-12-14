@@ -7,10 +7,12 @@ import { createWorkflow, createStep } from '@mastra/core/workflows';
 import { z } from 'zod';
 import { detectTemplate, buildSteps, repairStep, templateById } from './templates.js';
 import { inferAcceptance } from './acceptance.js';
-import { pickExecutor, capabilitiesOf } from './capabilities.js';
+import { pickExecutor, pickExecutors, capabilitiesOf, reassignIndependentVerify } from './capabilities.js';
 import { boardBrief } from './board-brief.js';
 import { createRunStore, RUN_STATUS, isTerminal } from './runs.js';
 import { artifactGap, describeGap, missingFiles } from '../artifacts.js';
+import { applyArtifactDependencies, artifactDigests, inputDigestOf, producedPaths, resetForResume, staleArtifacts } from './checkpoints.js';
+import { applyScopeConflicts, runDag } from './dag.js';
 
 const TERMINAL_TICKET = new Set(['completed', 'failed', 'blocked', 'cancelled']);
 const DEFAULT_STEP_TIMEOUT_MS = 30 * 60 * 1000;
@@ -81,23 +83,27 @@ export function createOrchestrator({
     const { template, confidence, manual } = templateOf(run);
     const steps = buildSteps(template, run.goal);
     const available = agentsUsable();
-    const preferred = ['claude-code', 'codex', 'model'];
+    const picked = pickExecutors(available, steps);
     // 验收命令只从项目现状推断；没有项目根就不猜，行为与旧版一致。
     const root = acceptanceEnabled ? projectRootOf(run) : '';
     return {
       template,
       confidence,
       manual,
-      steps: steps.map(step => ({
+      steps: reassignIndependentVerify(steps.map((step, index) => ({
         ...step,
         acceptance: root ? inferAcceptance({ root, goal: run.goal, stepKind: step.kind }) : null,
-        executorId: pickExecutor(available, step.need, preferred),
+        // 模板步骤默认依赖上一步；只有显式声明 dependsOn 的步骤才允许并跑。
+        dependsOn: Array.isArray(step.dependsOn) ? [...step.dependsOn] : (index > 0 ? [index - 1] : []),
+        ...(Array.isArray(step.produces) ? { produces: [...step.produces] } : {}),
+        ...(Array.isArray(step.consumes) ? { consumes: [...step.consumes] } : {}),
+        executorId: picked[index]?.executorId || null,
         ticketId: null,
         status: 'pending',
         summary: '',
         startedAt: null,
         endedAt: null
-      }))
+      })), available)
     };
   }
 
@@ -209,7 +215,7 @@ export function createOrchestrator({
       ...(commandAcceptance ? { verify: commandAcceptance, verifyDeferred: true } : {})
     });
     runs.updateStep(run, step.index, { ticketId: ticket.id, status: 'running', startedAt: now() });
-    runs.note(run, 'step', `${step.role} → ${executorId}`);
+    runs.note(run, 'step', `${step.role} → ${executorId}`, { stepIndex: step.index });
     runs.save(run);
     publish({ type: 'run-step', runId: run.id, payload: { index: step.index, status: 'running', executorId, ticketId: ticket.id } });
 
@@ -232,13 +238,14 @@ export function createOrchestrator({
           runs.note(run, 'check', `「${step.role}」${summary}`);
         }
       } catch (error) {
-        stepStatus = 'failed';
-        summary = `验收无法执行：${error?.message || String(error)}`;
+        const denied = /权限|permission|denied|eacces|eperm/i.test(String(error?.message || error));
+        stepStatus = denied ? 'unverified' : 'failed';
+        summary = denied ? '验收命令被权限拒绝，已转人工审批' : `验收无法执行：${error?.message || String(error)}`;
         runs.note(run, 'check', `「${step.role}」${summary}`);
       }
     }
     // 动文件的步骤要自己证明「文件真的在」：退出码 0 不算数。
-    if (stepStatus === 'done' && step.kind === 'implement') {
+    if ((stepStatus === 'done' || stepStatus === 'unverified') && step.kind === 'implement') {
       const root = projectRootOf(run);
       const files = step.acceptance?.kind === 'artifacts' ? step.acceptance.files : null;
       const gap = root ? (files ? missingFiles(root, files) : artifactGap(root, step.prompt)) : [];
@@ -251,19 +258,33 @@ export function createOrchestrator({
         acceptanceReceipt = { status: 'passed', kind: 'artifacts', files, at: now() };
       }
     }
+    // 实现步骤没有服务端命令回执：执行器说完成也不算数，只能标 unverified。
+    if (stepStatus === 'done' && step.kind === 'implement' && !commandAcceptance) {
+      stepStatus = 'unverified';
+      summary = `${summary ? `${summary}；` : ''}未被真实运行验证`;
+      runs.note(run, 'check', `「${step.role}」未被真实运行验证`);
+    }
     if (result.status === 'stalled') runs.note(run, 'check', `「${step.role}」长时间没有输出，已停止`);
 
+    const checkpointRoot = projectRootOf(run);
+    const produced = producedPaths(step, acceptanceReceipt?.files || []);
+    const artifacts = await artifactDigests(checkpointRoot, produced);
+    const usage = store.list('work-usage').filter(row => row.ticketId === ticket.id);
+    const costUsd = Math.round(usage.reduce((sum, row) => sum + (Number(row.costEstimate) || 0), 0) * 10000) / 10000;
+    const startedMs = Date.parse(step.startedAt || ticket.createdAt || '');
+    const checkpoint = { inputDigest: inputDigestOf(step), artifacts, executorId, costUsd, durationMs: Number.isFinite(startedMs) ? Math.max(0, Date.now() - startedMs) : 0, status: stepStatus, at: now() };
     runs.updateStep(run, step.index, {
       status: stepStatus,
       summary: summary.slice(0, 2000),
       endedAt: now(),
+      checkpoint,
       ...(commandAcceptance ? { verify: commandAcceptance } : {}),
       ...(acceptanceReceipt ? { acceptance: acceptanceReceipt } : {})
     });
     if (summary) runs.note(run, 'result', `${step.role}：${summary.slice(0, 400)}`);
     runs.save(run);
     publish({ type: 'run-step', runId: run.id, payload: { index: step.index, status: stepStatus, summary } });
-    return { status: stepStatus === 'done' ? 'completed' : (result.status === 'stalled' ? 'stalled' : 'failed'), summary };
+    return { status: stepStatus === 'done' ? 'completed' : stepStatus === 'unverified' ? 'unverified' : (result.status === 'stalled' ? 'stalled' : 'failed'), summary };
   }
 
   // ---- Mastra 工作流 ----
@@ -343,11 +364,20 @@ export function createOrchestrator({
       const run = runs.get(inputData.runId);
       if (run.cancelledAt) return { runId: run.id };
       runs.setStatus(run, RUN_STATUS.running);
-      for (const step of run.steps.filter(item => item.kind !== 'verify')) {
-        if (run.cancelledAt) break;
-        if (step.status === 'done' || step.status === 'skipped') continue;
-        await dispatch(run, step);
-      }
+      // 续跑时把上次停在 running 的步骤重新排进 ready set；done/skipped 保持不重复派发。
+      const steps = run.steps.filter(item => item.kind !== 'verify');
+      // 恢复只重跑失败/中断步骤及下游；done/skipped 保持不动。
+      resetForResume(steps);
+      applyScopeConflicts(steps);
+      applyArtifactDependencies(steps);
+      await runDag(steps, step => dispatch(run, step), {
+        maxConcurrent: 3,
+        onBlocked: step => {
+          runs.note(run, 'check', `「${step.role}」上游失败，已阻塞`, { stepIndex: step.index });
+          runs.save(run);
+          publish({ type: 'run-step', runId: run.id, payload: { index: step.index, status: 'blocked' } });
+        }
+      });
       return { runId: run.id };
     }
   });
@@ -386,7 +416,7 @@ export function createOrchestrator({
           const fix = {
             ...repairStep(run.goal, `验收未通过：${receipt?.command || verify.command}`.slice(0, 1200)),
             index: run.steps.length,
-            executorId: pickExecutor(agentsUsable(), { reads: true, writes: true }, ['claude-code', 'codex', 'model']),
+            executorId: pickExecutor(agentsUsable(), { reads: true, writes: true }),
             ticketId: null,
             status: 'pending',
             summary: '',
@@ -415,6 +445,8 @@ export function createOrchestrator({
           acceptance: receipt,
           endedAt: now()
         });
+        // updateStep 只改内存；不落盘的话汇总步骤会读到旧的 pending 验证步骤。
+        runs.save(run);
         if (!passed) {
           runs.note(run, 'check', `返工 ${round} 轮仍未通过验收，这次运行标记为失败。`);
           runs.setStatus(run, RUN_STATUS.failed, '验证没有通过');
@@ -440,6 +472,7 @@ export function createOrchestrator({
           acceptance: receipt,
           endedAt: now()
         });
+        runs.save(run);
         if (gap.length) {
           runs.note(run, 'check', `「${step.role}」${describeGap(gap)}`);
           runs.setStatus(run, RUN_STATUS.failed, '产出不完整');
@@ -450,7 +483,7 @@ export function createOrchestrator({
 
       // 没有可执行验收的模板（例如调研）保留模型兜底，但结论仍要说明证据。
       if (!step.executorId) {
-        step.executorId = pickExecutor(agentsUsable(), step.need, ['claude-code', 'codex', 'model']);
+        step.executorId = pickExecutor(agentsUsable(), step.need);
       }
       let result = await dispatch(run, step);
       let round = 0;
@@ -462,7 +495,7 @@ export function createOrchestrator({
         const fix = {
           ...repairStep(run.goal, String(result.summary || '验证步骤失败').slice(0, 1200)),
           index: run.steps.length,
-          executorId: pickExecutor(agentsUsable(), { reads: true, writes: true }, ['claude-code', 'codex', 'model']),
+          executorId: pickExecutor(agentsUsable(), { reads: true, writes: true }),
           ticketId: null,
           status: 'pending',
           summary: '',
@@ -623,7 +656,28 @@ export function createOrchestrator({
     return run;
   }
 
-  async function resume(id) {
+  // 恢复前的 stale 检查：产物变了必须由人确认，确认后只重置受影响步骤与验收步骤。
+  async function prepareResume(current, { confirmStale = false } = {}) {
+    const stale = await staleArtifacts(current.steps || [], projectRootOf(current));
+    if (!stale.affected.length) return stale;
+    if (!confirmStale) {
+      const error = new Error('上游产物在暂停后发生变化，确认后才会重跑受影响步骤');
+      error.status = 409; error.code = 'STALE_ARTIFACTS'; error.stale = stale;
+      throw error;
+    }
+    for (const step of current.steps || []) {
+      if (stale.affected.includes(step.index)) step.status = 'pending';
+      if (step.kind === 'verify' && ['done', 'skipped'].includes(step.status)) step.status = 'pending';
+    }
+    runs.note(current, 'note', `上游产物已变化，确认后重跑第 ${stale.affected.map(index => index + 1).join('、')} 步`);
+    runs.save(current);
+    return stale;
+  }
+
+  async function resume(id, { confirmStale = false } = {}) {
+    const current = runs.find(id);
+    if (!current) { const error = new Error('这次运行不存在'); error.status = 404; throw error; }
+    await prepareResume(current, { confirmStale });
     const run = runs.markResumable(id);
     if (!run) {
       const error = new Error('这次运行不存在');
@@ -654,6 +708,6 @@ export function createOrchestrator({
     markPaused: () => runs.markPaused(),
     runs,
     // 测试用：把编排能力直接暴露出来，避免每个用例都要起一遍工作流。
-    _internal: { planStepsFor, dispatch, waitTicket, verifyRun, capabilitiesOf, templateById }
+    _internal: { planStepsFor, dispatch, waitTicket, verifyRun, capabilitiesOf, templateById, staleArtifacts, prepareResume }
   };
 }

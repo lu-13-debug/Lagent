@@ -550,7 +550,7 @@ test('协作时把项目关键改动同步给外部 Agent', async t => {
   assert.match(prompt, /你改了哪些文件/, '要求给出交付证据');
 });
 
-test('项目内单 Agent 会话：派活建隐藏执行对话，不再因取错返回值崩溃', async t => {
+test('项目内单 Agent 会话：派活复用文件夹入口，不再因取错返回值崩溃', async t => {
   const reply = () => new Response(JSON.stringify({
     choices: [{ message: { content: '{"final":{"done":true,"summary":"已完成"}}' }, finish_reason: 'stop' }]
   }), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -577,8 +577,9 @@ test('项目内单 Agent 会话：派活建隐藏执行对话，不再因取错�
     return ticket && ['completed', 'failed', 'cancelled'].includes(ticket.status);
   }, '单 Agent 工单应在测试结束前跑完');
   const chats = store.list('work-project-chat').filter(chat => chat.conversationId === conversation.id);
-  assert.equal(chats.length, 1, '单 Agent 会话应只有一条隐藏执行对话');
+  assert.equal(chats.length, 1, '单 Agent 会话复用文件夹里的可见入口，不重复建执行对话');
   assert.equal(chats[0].executorId, 'model');
-  assert.equal(chats[0].hidden, true);
+  assert.equal(chats[0].role, 'host');
+  assert.equal(chats[0].hidden, undefined, '入口需要在文件夹里可见');
   assert.ok(chats[0].id, '执行对话必须带 id，派发才能落到 projectChatId');
 });

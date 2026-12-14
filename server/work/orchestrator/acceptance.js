@@ -25,7 +25,8 @@ function command(raw, source) {
   try {
     const normalized = normalizeVerify({ command: raw });
     if (!normalized) return null;
-    return { kind: 'command', command: normalized.command, expect: 'exit=0', source };
+    // 测试/构建可能超过 2 分钟；用 normalizeVerify 允许的上限，避免长测试被误杀。
+    return { kind: 'command', command: normalized.command, expect: 'exit=0', timeoutMs: 600000, source };
   } catch {
     return null;
   }
@@ -55,9 +56,11 @@ function inferCommand(root) {
  */
 export function inferAcceptance({ root, goal = '', stepKind = '' } = {}) {
   if (typeof root !== 'string' || !root.trim()) return null;
-  // 命令只挂在验证步骤：实现步骤也跑一遍测试会让同一次运行重复执行测试。
   if (stepKind === 'verify') return inferCommand(root);
-  if (stepKind !== 'implement') return null;
-  const files = expectedFiles(goal);
-  return files.length ? { kind: 'artifacts', files, source: 'goal' } : null;
+  // 实现步骤不挂测试命令，避免同一次运行把测试跑两遍；只在目标点名产物时检查文件是否存在。
+  if (stepKind === 'implement') {
+    const files = expectedFiles(goal);
+    return files.length ? { kind: 'artifacts', files, source: 'goal' } : null;
+  }
+  return null;
 }

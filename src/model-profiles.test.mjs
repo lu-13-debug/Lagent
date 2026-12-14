@@ -15,3 +15,11 @@ test('diagnostic next actions distinguish safe model failures', () => {
   assert.match(profiles.modelDiagnosis({ code: 'RATE_LIMITED' }).action, /供应商|稍后/);
   assert.match(profiles.modelDiagnosis({ code: 'REASONING_ONLY' }).action, /推理|模型/);
 });
+test('豆包方舟把模型名错误与接入点错误分开提示', () => {
+  const ark = 'https://ark.cn-beijing.volces.com/api/v3';
+  const model = profiles.modelDiagnosis({ code: 'MODEL_UNSUPPORTED', baseUrl: ark, model: 'doubao-seed-1-6-250615' });
+  assert.match(model.title, /模型名称/);
+  const endpoint = profiles.modelDiagnosis({ code: 'MODEL_UNSUPPORTED', baseUrl: ark, model: 'ep-20261213-abc' });
+  assert.match(endpoint.title, /接入点/);
+  assert.match(endpoint.action, /ep-/);
+});

@@ -142,12 +142,13 @@ test('运行：先出计划等批准，批准后逐步执行并汇总', async t 
   assert.equal(run.status, 'awaiting_approval', '没有批准前不应该开跑');
   assert.equal(run.templateId, 'code-change');
   assert.equal(run.steps.length, 3);
-  assert.deepEqual(run.steps.map(step => step.executorId), ['claude-code', 'claude-code', 'claude-code']);
+  assert.deepEqual(run.steps.map(step => step.executorId), ['claude-code', 'claude-code', 'model'], '验证步骤可以让未参与实现的模型执行器接手');
 
   await orchestrator.approve(created.id);
   const done = await settle(orchestrator, created.id);
   assert.equal(done.status, 'completed');
-  assert.equal(done.steps.filter(step => step.status === 'done').length, 3);
+  assert.equal(done.steps.filter(step => step.status === 'done').length, 2);
+  assert.equal(done.steps.filter(step => step.status === 'unverified').length, 1, '没有命令回执的实现步骤不能算完成');
   assert.match(done.digest, /目标：修复首页按钮在窄屏溢出/);
   assert.match(done.digest, /模板：改代码/);
   assert.ok(events.some(event => event.type === 'run-step'), '要发出步骤事件给界面');

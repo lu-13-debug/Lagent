@@ -100,7 +100,7 @@ export function createAgentPlanner({ env = process.env, timeoutMs = 180000 } = {
         ...input.context.remaining.slice(0, 20).map(item => `- 第 ${Number(item.index) + 1} 步「${String(item.title || '').slice(0, 120)}」${Array.isArray(item.scope) && item.scope.length ? `（写 ${item.scope.join('、')}）` : ''}`)
       ] : []),
       ...(typeof input?.context?.reason === 'string' && input.context.reason.trim() ? [`用户对重新规划的说明：${input.context.reason.trim().slice(0, 500)}`] : []),
-      `可用执行器：${agents.map(agent => `${agent.id}（${agent.name}${Array.isArray(agent.capabilities) && agent.capabilities.length ? `：${agent.capabilities.join('、')}` : ''}）`).join('；')}`,
+      `可用执行器：${agents.map(agent => { const roster = Array.isArray(input?.roster) ? input.roster.find(item => item.id === agent.id) : null; const success = roster && Number.isFinite(roster.reliability?.successRate) ? `，近况成功率 ${Math.round(roster.reliability.successRate * 100)}%` : ''; const cost = Number.isFinite(roster?.costTier) ? `，成本档 ${roster.costTier}/3` : ''; return `${agent.id}（${agent.name}${Array.isArray(agent.capabilities) && agent.capabilities.length ? `：${agent.capabilities.join('、')}` : ''}${success}${cost}）`; }).join('；')}`,
       input?.project ? `项目：${input.project.name}（${input.project.path}${input.project.gitBranch ? `，分支 ${input.project.gitBranch}` : ''}）` : '',
       input?.project?.memory ? `项目记忆（之前的会话留下的结论，别重复踩坑）：\n${String(input.project.memory).slice(0, 1600)}` : '',
       ...analysisLines

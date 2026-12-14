@@ -112,7 +112,7 @@ export function SettingsModal({ settings, close, onSaved, notify }: {
       setKey(''); setHasKey(next.sessionHasKey ?? (next.workflowEnabled ? false : next.hasKey)); setSavedBaseUrl(next.baseUrl); onSaved(next);
       if (test) { const result = await api.testSettings(); setTestResult(result.message || '连接成功，可以开始 AI 辅助分析。'); }
       else { notify(cloud ? '模型设置已保存，Key 仅用于当前登录会话。' : '模型设置已保存，Key 仅用于当前服务进程。'); close(); }
-    } catch (e) { setError((e as Error).message); setDiagnostic(modelDiagnosis(e as { code?: string; message?: string })); }
+    } catch (e) { setError((e as Error).message); setDiagnostic(modelDiagnosis({ ...(e as { code?: string; message?: string }), baseUrl: canonical, model })); }
     finally { setBusy(''); }
   }
   async function clear() {

@@ -103,6 +103,7 @@ export function createConversationService(db, { now = () => new Date().toISOStri
         mode: turn.mode,
         agentIds: agentIdsOf(turn.agentIds),
         runs: Array.isArray(turn.runs) ? turn.runs : [],
+        ...(turn.notice ? { notice: turn.notice } : {}),
         ...(turn.synthesisTicketId ? { synthesisTicketId: turn.synthesisTicketId } : {}),
         // 历史汇总可能记的是别的 Agent；投影时统一显示为主控，避免 UI 继续传播旧语义。
         ...(turn.synthesisTicketId ? { synthesisAgentId: LAGENT_EXECUTOR_ID } : {}),
@@ -160,6 +161,7 @@ export function createConversationService(db, { now = () => new Date().toISOStri
       agentIds: agentIdsOf([...(Array.isArray(input.agentIds) ? input.agentIds : []), ...runs.map(run => run.agentId)]),
       runs,
       ...(requestId ? { clientRequestId: requestId } : {}),
+      ...(typeof input.notice === 'string' && input.notice.trim() ? { notice: input.notice.trim().slice(0, 200) } : {}),
       createdAt: now()
     };
     const participants = agentIdsOf([...(Array.isArray(row.participants) ? row.participants : []), ...turn.agentIds]);

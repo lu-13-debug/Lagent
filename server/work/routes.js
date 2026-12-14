@@ -2,6 +2,8 @@ import express from 'express';
 import path from 'node:path';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { createWorkEngine } from './engine.js';
+import { analyzeTask } from './task-analyzer.js';
+import { routeTask } from './router.js';
 import { createBackupService } from './backup.js';
 import { scanHistoricalUsage } from './session-usage.js';
 import { workEvents } from './effects.js';
@@ -37,6 +39,7 @@ import { createWebPush } from './web-push.js';
 import { registerMcpRoutes } from './mcp.js';
 import { createMcpTokenService } from './mcp-tokens.js';
 import { createRoutineService, ROUTINE_KINDS } from './routines.js';
+import { createEventTriggerService, EVENT_SOURCES } from './event-triggers.js';
 import { createMcpBridge, loadMcpServers, normalizeMcpServers } from './mcp-client.js';
 import { createCommandRegistry, readProjectCommands, skillPermissionError } from './command-registry.js';
 import { createAttachmentService } from './attachments.js';
@@ -67,7 +70,7 @@ export function projectStateOf(workspace) {
   }
 }
 
-export function registerWork(app,store,executor,{isSessionValid,onConnect,mobileGateway,mobileOwnerId,onMobileEventConnect,planner,windowBridge,providerRegistry,workspace,brain,ownerId='local',allowFilesystemBrowser=false,mcpTokenIndex=null,webPush:webPushImpl=null,home,marketDir,marketRemoteUrl}={}) {
+export function registerWork(app,store,executor,{isSessionValid,onConnect,mobileGateway,mobileOwnerId,onMobileEventConnect,planner,windowBridge,providerRegistry,workspace,brain,ownerId='local',allowFilesystemBrowser=false,mcpTokenIndex=null,webPush:webPushImpl=null,home,marketDir,marketRemoteUrl,orchestratorFactory,customClis=null}={}) {
   // P0.1：双写 run-event，并让 SSE 带上 id/after_seq。默认开启；LAGENT_RUN_EVENTS=0 退回旧路径。
   const runEventsOn=(process.env.LAGENT_RUN_EVENTS||'').trim()!=='0';
   // 记忆分层 P0 默认关闭；LAGENT_MEMORY_LAYERS=1 时才注册路由与注入。
@@ -250,7 +253,10 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     try{
       if(settled.kind==='run'){
         const started=await orchestrator();
-        await started.approve(settled.runId,settled.decision==='deny'?'reject':'approve');
+        // 批准后整条编排可能跑几分钟；请求不能等到运行结束，否则前端 30 秒就报超时。
+        // 决议已经落库，后续失败再把审批改成 expired，并让运行自己记录错误。
+        void started.approve(settled.runId,settled.decision==='deny'?'reject':'approve')
+          .catch(error=>{try{approvals.expire(id,error?.message||'审批执行失败');}catch{/* 已结束或已过期。 */}});
       } else if(settled.requestId&&settled.ticketId&&settled.kind==='tool'){
         engine.permissionDecision(settled.ticketId,settled.requestId,settled.decision==='deny'?'deny':'allow');
       } else if(settled.ticketId){
@@ -619,8 +625,46 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   });
   app.delete('/api/work/projects/:id/remote',(req,res)=>res.json({project:engine.unbindProjectNode(req.params.id)}));
   app.get('/api/work/projects/:id',(req,res)=>res.json({project:engine.getProject(req.params.id)}));
+  // 工作区画像：code / office / personal / auto；办公模式才会挂办公工具白名单与交付物校验。
+  app.put('/api/work/projects/:id/profile',(req,res)=>res.json({project:engine.setWorkspaceProfile(req.params.id,req.body?.workspaceProfile)}));
+  // 可交互浏览器按项目开启：默认关闭，只有人显式打开后该项目的任务才能使用。
+  app.get('/api/work/projects/:id/interactive-browser',(req,res)=>{
+    engine.getProject(req.params.id);
+    const live=executor.resolve('interactive-browser');
+    const row=store.get('project-browser',req.params.id);
+    res.json({interactiveBrowser:{projectId:req.params.id,enabled:row?.enabled===true,domains:Array.isArray(row?.domains)?row.domains:[],available:Boolean(live?.available)}});
+  });
+  app.put('/api/work/projects/:id/interactive-browser',(req,res)=>{
+    engine.getProject(req.params.id);
+    const enabled=req.body?.enabled===true;
+    const prior=store.get('project-browser',req.params.id)||{};
+    let domains=Array.isArray(prior.domains)?prior.domains:[];
+    if(req.body?.domains!==undefined){
+      if(!Array.isArray(req.body.domains)||req.body.domains.length>20)throw commandError('域名白名单必须是最多 20 项的数组',400,'BROWSER_DOMAINS_INVALID');
+      domains=[...new Set(req.body.domains.map(item=>String(item||'').trim().toLowerCase()).filter(Boolean))];
+      if(domains.some(item=>item.length>253||!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(item)||item.includes('..')))throw commandError('域名白名单格式无效',400,'BROWSER_DOMAINS_INVALID');
+    }
+    store.put('project-browser',{id:req.params.id,enabled,domains,updatedAt:new Date().toISOString()});
+    res.json({interactiveBrowser:{projectId:req.params.id,enabled,domains,available:Boolean(executor.resolve('interactive-browser')?.available)}});
+  });
+  // 自定义 CLI：保存后立即重新注册，未装命令时执行器以 available=false 出现，不参与路由。
+  const reloadCustomCli = id => {
+    if (!customClis) return null;
+    try { executor.unregister(id); } catch { /* 尚未注册过 */ }
+    const created = customClis.executors().find(item => item.id === id);
+    if (created) { try { executor.register(created); } catch { return null; } }
+    return created;
+  };
+  app.get('/api/work/custom-clis',(req,res)=>res.json({items:customClis?customClis.list():[]}));
+  app.post('/api/work/custom-clis',(req,res)=>{const item=customClis.save(req.body||{});reloadCustomCli(item.id);res.json({item});});
+  app.delete('/api/work/custom-clis/:id',(req,res)=>{const id=String(req.params.id||'').trim();customClis.remove(id);try{executor.unregister(id);}catch{/* 已移除 */}res.json({id});});
+  app.post('/api/work/custom-clis/:id/health',async(req,res)=>res.json({health:await customClis.health(String(req.params.id||'').trim())}));
+  // 只在用户点「记住这个选择」时写项目偏好；下一次同类任务由路由读取。
+  app.post('/api/work/projects/:id/routing-preference',(req,res)=>res.json({project:engine.rememberRoutingChoice(req.params.id,req.body||{})}));
+  app.delete('/api/work/projects/:id/routing-preference',(req,res)=>res.json({project:engine.forgetRoutingChoice(req.params.id,req.body||{})}));
   // 项目文件：列表与搜索只读元数据；预览按格式返回文本/表格/幻灯片，原始文件走 file 接口。
   app.get('/api/work/projects/:id/files',async(req,res)=>res.json(await engine.projectFiles(req.params.id,req.query?.path)));
+  app.post('/api/work/projects/:id/deliverables/manifest',async(req,res)=>res.json(await engine.inspectDeliverables(req.params.id)));
   app.get('/api/work/projects/:id/files/search',async(req,res)=>res.json(await engine.searchProjectFiles(req.params.id,req.query?.q)));
   app.get('/api/work/projects/:id/file/preview',async(req,res)=>{
     try{const preview=await engine.projectFilePreview(req.params.id,req.query?.path);telemetry.preview(true);res.json(preview);}
@@ -994,12 +1038,23 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   app.get('/api/work/projects/:id/memory',(req,res)=>res.json(engine.projectMemoryDigest(req.params.id,{query:req.query?.query,scope:req.query?.scope,limit:Number(req.query?.limit)||undefined})));
   app.delete('/api/work/projects/:id/memory/:memoryId',(req,res)=>res.json(engine.deleteProjectMemory(req.params.id,req.params.memoryId)));
   // 例行任务：默认只创建建议工单；Webhook 令牌只在创建/轮换时返回一次，数据库只存哈希。
-  const routines=createRoutineService({store,engine,env:process.env});
+  const routines=createRoutineService({store,engine,env:process.env,notify:event=>imNotifier.onEvent(event),nodes:()=>app.locals.nodeHub?.listNodes?.()||[]});
+  const eventTriggers=createEventTriggerService({store,engine});
   app.get('/api/work/routines',(_req,res)=>res.json({routines:routines.list(),kinds:[...ROUTINE_KINDS]}));
   app.post('/api/work/routines',(req,res)=>res.status(201).json(routines.save(req.body)));
   app.patch('/api/work/routines/:id',(req,res)=>res.json(routines.save({...req.body,id:req.params.id})));
   app.delete('/api/work/routines/:id',(req,res)=>res.json(routines.remove(req.params.id)));
+  app.get('/api/work/routines/:id/runs',(req,res)=>res.json({runs:routines.history(req.params.id,{limit:req.query.limit})}));
+  app.post('/api/work/routines/:id/run-now',(req,res)=>res.json(routines.runNow(req.params.id,{manual:true})));
   app.post('/api/work/routines/:id/run',(req,res)=>res.json(routines.runNow(req.params.id,{manual:true})));
+  app.get('/api/work/event-triggers',(_req,res)=>res.json({sources:eventTriggers.sources(),kinds:[...EVENT_SOURCES]}));
+  app.post('/api/work/events/:source',(req,res)=>{
+    if(!EVENT_SOURCES.includes(req.params.source))throw commandError('事件来源仅支持 file/email/calendar',400,'EVENT_SOURCE_INVALID');
+    const events=req.body?.events??(req.body&&typeof req.body==='object'?[req.body]:[]);
+    res.status(202).json({result:eventTriggers.ingest(req.params.source,events)});
+  });
+  app.get('/api/work/events/:source/history',(req,res)=>res.json({events:eventTriggers.history(req.params.source,{limit:req.query.limit})}));
+  app.post('/api/work/events/:source/pull',async(req,res)=>res.json({result:await eventTriggers.pull(req.params.source,{})}));
   app.post('/api/work/hooks/:token',(req,res)=>res.json(routines.triggerWebhook(req.params.token,req.body)));
   // 实时观察：仅内存保留最近一帧，敏感标题自动暂停；接管后停止截图。
   const live=createLiveService({
@@ -1244,6 +1299,8 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   const orchestratorOn = () => (process.env.LAGENT_ORCHESTRATOR || '').trim().toLowerCase() !== 'legacy';
   let orchestratorPromise = null;
   const orchestrator = async () => {
+    // 测试可注入替身，验证「决议先返回、后台执行」而不必真的跑完一条编排。
+    if (typeof orchestratorFactory === 'function') return orchestratorFactory();
     if (!orchestratorOn()) {
       const error = new Error('编排器未启用：去掉 LAGENT_ORCHESTRATOR=legacy 并重启服务');
       error.status = 503;
@@ -1268,6 +1325,48 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     }
   };
   app.get('/api/work/orchestrator', (_req, res) => res.json({ enabled: orchestratorOn() }));
+  // 运行 → 会话：run 自己不存会话 id，但每一步的工单都属于某条会话的某个回合。
+  // 新工单直接带 conversationId；只有老工单没有该字段时才回退会话索引，且索引只建一次。
+  let conversationTicketIndex = null;
+  const conversationIndex = () => {
+    if (!conversationTicketIndex) {
+      conversationTicketIndex = new Map();
+      for (const summary of engine.listConversations(200).conversations) {
+        for (const ticketId of summary.ticketIds || []) if (!conversationTicketIndex.has(ticketId)) conversationTicketIndex.set(ticketId, summary.id);
+      }
+    }
+    return conversationTicketIndex;
+  };
+  const runsWithConversation = runs => {
+    const direct = new Map();
+    const missing = new Set();
+    for (const run of runs) {
+      for (const step of run.steps || []) {
+        if (typeof step.ticketId !== 'string' || !step.ticketId) continue;
+        let ticket = null;
+        try { ticket = store.get('work-ticket', step.ticketId); } catch { /* 旧数据坏了就退回索引。 */ }
+        const conversationId = typeof ticket?.conversationId === 'string' ? ticket.conversationId : '';
+        if (conversationId) direct.set(step.ticketId, conversationId);
+        else missing.add(step.ticketId);
+      }
+    }
+    if (missing.size) {
+      const index = conversationIndex();
+      for (const ticketId of missing) {
+        const conversationId = index.get(ticketId);
+        if (conversationId) direct.set(ticketId, conversationId);
+      }
+    }
+    return runs.map(run => {
+      const counts = new Map();
+      for (const step of run.steps || []) {
+        const id = direct.get(step.ticketId);
+        if (id) counts.set(id, (counts.get(id) || 0) + 1);
+      }
+      const conversationId = [...counts].sort((left, right) => right[1] - left[1])[0]?.[0];
+      return conversationId ? { ...run, conversationId } : run;
+    });
+  };
   app.get('/api/work/runs', runRoute(async req => {
     const limit = Number(req.query?.limit) || 20;
     const includePlans = req.query?.include === 'plans' || req.query?.include === 'all';
@@ -1281,7 +1380,31 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
       throw error;
     }
     const plans = includePlans ? engine.listPlans(limit) : [];
-    return { runs: mergeRuns(runs, plans, limit) };
+    return { runs: runsWithConversation(mergeRuns(runs, plans, limit)) };
+  }));
+  app.post('/api/work/decisions/:id/override', runRoute(async req => {
+    // 用户改选只更新决策事件，不直接换工单执行器；下一次规划会按新的偏好重新路由。
+    const executorId = typeof req.body?.executorId === 'string' ? req.body.executorId.trim() : '';
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    if (!executorId) { const error = new Error('executorId 不能为空'); error.status = 400; throw error; }
+    if (!engine.agentRoster().some(agent => agent.id === executorId)) { const error = new Error('执行器不存在'); error.status = 400; throw error; }
+    const event = engine.overrideRouting(String(req.params.id || '').trim(), { executorId, reason });
+    if (!event) { const error = new Error('决策记录不存在'); error.status = 404; throw error; }
+    return { event };
+  }));
+  app.post('/api/work/route', runRoute(async req => {
+    // 只读预览：前端和测试都能先看「会选谁、为什么」，不创建工单。
+    const goal = typeof req.body?.goal === 'string' ? req.body.goal.trim() : '';
+    if (!goal || goal.length > 4000) { const error = new Error('goal 须为 1–4000 字'); error.status = 400; throw error; }
+    const projectId = typeof req.body?.projectId === 'string' ? req.body.projectId.trim() : '';
+    const project = projectId ? engine.getProject(projectId) : null;
+    const roster = engine.agentRoster();
+    const analysis = analyzeTask({ goal, executors: roster.map(item => item.id), ...(project ? { project: { name: project.name, path: project.path, gitBranch: project.gitBranch } } : {}) });
+    const learned = engine.learnRouting(roster, project?.id || null, analysis.risk);
+    const routing = routeTask({ goal, analysis, roster: learned.roster, project, policy: engine.policy(), nodes: app.locals.nodeHub?.listNodes?.() || [], askThreshold: learned.askThreshold });
+    // record=true 是前端「路由预览」的显式动作：记一条 routing 决策事件，改选才有 id 可写；不建工单。
+    const id = req.body?.record === true ? engine.recordRouting(goal, analysis, routing, project?.id) : null;
+    return { analysis, routing: id ? { ...routing, id } : routing };
   }));
   app.post('/api/work/runs', runRoute(async req => {
     const started = await orchestrator();
@@ -1298,10 +1421,10 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   app.get('/api/work/runs/:id', runRoute(async req => {
     // 计划 id 直接命中计划投影，不需要拉起编排器（也可能根本没启用）。
     const plan = engine.findPlan(req.params.id);
-    if (plan) return { run: { ...planToRun(plan), usage: runUsage(plan) } };
+    if (plan) return { run: runsWithConversation([{ ...planToRun(plan), usage: runUsage(plan) }])[0] };
     const started = await orchestrator();
     const run = taggedRun(started.get(req.params.id));
-    return { run: { ...run, usage: runUsage(run) } };
+    return { run: runsWithConversation([{ ...run, usage: runUsage(run) }])[0] };
   }));
   app.post('/api/work/runs/:id/approve', runRoute(async req => {
     const body = parseBody(RunApproveBody, req.body, '审批参数');
@@ -1323,7 +1446,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   }));
   app.post('/api/work/runs/:id/resume', runRoute(async req => {
     const started = await orchestrator();
-    return { run: await started.resume(req.params.id) };
+    return { run: await started.resume(req.params.id, { confirmStale: req.body?.confirmStale === true }) };
   }));
   app.post('/api/work/tickets/:id/permissions/:requestId',(req,res)=>{
     const result=engine.permissionDecision(req.params.id,req.params.requestId,req.body?.decision);
@@ -1503,7 +1626,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
       res.json(result);
     });
   }
-  if(mobileGateway)registerMobileWorkRoutes(app,mobileGateway,{engine,executors:executor,ownerId:mobileOwnerId,onConnect:onMobileEventConnect,runEvents:sseV2?runEvents:null,approvals,decideApproval,toolRegistry,attachments,telemetry});
+  if(mobileGateway)registerMobileWorkRoutes(app,mobileGateway,{engine,executors:executor,ownerId:mobileOwnerId,onConnect:onMobileEventConnect,runEvents:sseV2?runEvents:null,approvals,decideApproval,toolRegistry,attachments,telemetry,routines});
   if(mobileGateway)registerMobilePushRoutes(app,mobileGateway,{ownerId:mobileOwnerId,push:webPush});
   if(mobileGateway){
     const mcpTokens=createMcpTokenService({store,engine,onIssue:mcpTokenIndex?.onIssue,onRevoke:mcpTokenIndex?.onRevoke});

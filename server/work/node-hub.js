@@ -102,7 +102,18 @@ function cleanAgents(input) {
       kind: text(raw?.kind, 20).trim() || 'cli',
       capabilities: Array.isArray(raw?.capabilities)
         ? raw.capabilities.filter(item => typeof item === 'string' && item.trim()).slice(0, 8).map(item => item.trim().slice(0, 40))
-        : []
+        : [],
+      // 办公任务只派给明确声明支持 office 的节点；旧节点不上报时按仅代码处理。
+      workspaceProfiles: Array.isArray(raw?.workspaceProfiles)
+        ? [...new Set(raw.workspaceProfiles.filter(item => ['code', 'office', 'personal', 'auto'].includes(item)))]
+        : (['code', 'office', 'personal', 'auto'].includes(raw?.workspaceProfile) ? [raw.workspaceProfile] : []),
+      // 节点上报的任务画像；缺省按「本机执行」处理，云端不会误以为能在自己这里跑。
+      executionLocation: ['local-node', 'cloud', 'either'].includes(raw?.executionLocation) ? raw.executionLocation : 'local-node',
+      dataBoundary: ['local-only', 'cloud-ok'].includes(raw?.dataBoundary) ? raw.dataBoundary : 'local-only',
+      ...(Array.isArray(raw?.domains) ? { domains: raw.domains.filter(item => typeof item === 'string').slice(0, 6) } : {}),
+      ...(Array.isArray(raw?.deliverables) ? { deliverables: raw.deliverables.filter(item => typeof item === 'string').slice(0, 8) } : {}),
+      ...(Number.isFinite(raw?.costTier) ? { costTier: Math.max(0, Math.min(3, Math.round(raw.costTier))) } : {}),
+      ...(Number.isFinite(raw?.latencyTier) ? { latencyTier: Math.max(0, Math.min(3, Math.round(raw.latencyTier))) } : {})
     });
   }
   return agents;
@@ -478,6 +489,33 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
     return found ? { nodeId: found.nodeId } : null;
   }
 
+  // 按工作区 + 能力 + 执行位置选节点：工作区不匹配、能力不足、离线都不会被「就近」顶替。
+  function nodeForTask({ workspace = '', capabilities = [], executionLocation = 'local-node', workspaceProfile = 'auto' } = {}) {
+    const wanted = normalizeWorkspace(workspace);
+    const needed = [...new Set((Array.isArray(capabilities) ? capabilities : [])
+      .filter(item => typeof item === 'string').map(item => item.trim().toLowerCase()).filter(Boolean))];
+    let found = null;
+    for (const node of nodes.values()) {
+      if (node.closed) continue;
+      if (wanted) {
+        const known = workspaceDeclared(node, wanted) || node.workspaces.has(wanted) || (() => {
+          try {
+            return store.list(JOB_KIND).some(job => job?.nodeId === node.nodeId
+              && normalizeWorkspace(job.input?.workspace || job.input?.executorInput?.workspace || job.file?.workspace) === wanted);
+          } catch { return false; }
+        })();
+        if (!known) continue;
+      }
+      if (workspaceProfile === 'office' && !node.agents.some(agent => Array.isArray(agent.workspaceProfiles) && agent.workspaceProfiles.includes('office'))) continue;
+      const eligible = node.agents.filter(agent =>
+        (!executionLocation || agent.executionLocation === executionLocation || agent.executionLocation === 'either')
+        && needed.every(capability => (agent.capabilities || []).some(item => String(item).toLowerCase() === capability)));
+      if (!eligible.length) continue;
+      if (!found || node.lastSeen > found.lastSeen) found = node;
+    }
+    return found ? { nodeId: found.nodeId } : null;
+  }
+
   // 让节点读取项目文件。describe 返回条目，list 列目录，search 搜文件名，preview 返回预览 JSON，
   // read 通过上传接口回传原始字节。
   function requestFile(nodeId, input = {}, timeoutMs = NODE_FILE_TIMEOUT_MS) {
@@ -642,6 +680,7 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
     nextJob,
     updateJob,
     nodeForWorkspace,
+    nodeForTask,
     requestFile,
     deliverFile,
     hasNodes,

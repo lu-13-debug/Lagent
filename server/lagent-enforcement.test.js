@@ -83,7 +83,7 @@ test('多 Agent 模式：Lagent 拆解分发，协作方执行并互相验收，
     autoRun: false
   });
   assert.deepEqual(result.tickets.map(ticket => ticket.role), ['coordination', 'answer', 'answer', 'verify', 'verify', 'synthesis']);
-  assert.deepEqual(result.tickets.map(ticket => ticket.executor), ['model', 'claude-code', 'codex', 'claude-code', 'codex', 'model']);
+  assert.deepEqual(result.tickets.map(ticket => ticket.executor), ['model', 'claude-code', 'codex', 'codex', 'claude-code', 'model']);
   const loaded = engine.getConversation(conversation.id).conversation;
   assert.equal(loaded.turns[0].mode, 'multi');
   assert.equal(loaded.turns[0].synthesisAgentId, 'model');

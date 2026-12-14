@@ -19,6 +19,7 @@ const SCHEMA = `PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
       CREATE INDEX IF NOT EXISTS run_event_seq ON entities(json_extract(body,'$.seq')) WHERE kind='run-event';
       CREATE INDEX IF NOT EXISTS run_event_thread ON entities(json_extract(body,'$.threadId'),json_extract(body,'$.seq')) WHERE kind='run-event';
       CREATE INDEX IF NOT EXISTS run_event_owner ON entities(json_extract(body,'$.ownerId'),json_extract(body,'$.seq')) WHERE kind='run-event';
+      CREATE INDEX IF NOT EXISTS decision_events_scope ON entities(json_extract(body,'$.ownerId'),json_extract(body,'$.projectId'),json_extract(body,'$.kind'),json_extract(body,'$.createdAt')) WHERE kind='decision-event';
       INSERT OR IGNORE INTO event_seq VALUES(1,(SELECT COALESCE(MAX(json_extract(body,'$.seq')),0) FROM entities WHERE kind='run-event'));
       CREATE TABLE IF NOT EXISTS memory_notes (
         id TEXT PRIMARY KEY,

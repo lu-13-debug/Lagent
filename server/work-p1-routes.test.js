@@ -45,7 +45,7 @@ function fixture(t) {
     store.close();
     removeTempDir(dir);
   });
-  return { dir, projectDir, app };
+  return { dir, projectDir, app, store };
 }
 
 test('P1 路由：IM 渠道、团队房间与实时观察', async t => {

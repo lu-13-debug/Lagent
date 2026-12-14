@@ -30,7 +30,7 @@ const invoke = async (app, path, req = {}) => {
   return { status: res.statusCode, ...output };
 };
 
-function fixture(t) {
+function fixture(t, { orchestratorFactory } = {}) {
   const dir = createTempDir('lagent-approvals-routes-');
   const store = new Store(join(dir, 'data'));
   const app = express();
@@ -59,7 +59,7 @@ function fixture(t) {
   };
   // 编排器默认会把工作流状态写到 data/orchestrator.db；测试用内存库，避免污染仓库和 Windows 文件锁。
   process.env.LAGENT_RUN_DB = ':memory:';
-  const close = registerWork(app, store, createExecutorRegistry([executor]), { workspace: dir, mobileGateway: gateway, mobileOwnerId: 'local', ownerId: 'local' });
+  const close = registerWork(app, store, createExecutorRegistry([executor]), { workspace: dir, mobileGateway: gateway, mobileOwnerId: 'local', ownerId: 'local', ...(orchestratorFactory ? { orchestratorFactory } : {}) });
   const engine = app.locals.workEngine;
   engine.updatePolicy({ requireApproval: true, allowedExecutors: ['terminal'] });
   t.after(() => {
@@ -240,4 +240,23 @@ test('旧运行审批入口：先落决议，再交给编排器（运行不存�
   assert.equal(approvals.detail(pending.id).status, 'resolved');
   assert.equal(approvals.detail(pending.id).decision, 'allow_once');
   assert.equal(approvals.detail(pending.id).decidedBy, 'desktop');
+});
+
+test('运行审批异步执行：HTTP 先返回，后台失败才把审批置为 expired', async t => {
+  let started = 0;
+  let fail;
+  const running = new Promise((_, reject) => { fail = reject; });
+  const f = fixture(t, { orchestratorFactory: () => ({ approve: () => { started += 1; return running; } }) });
+  const approvals = f.app.locals.approvals;
+  assert.ok(approvals, '审批服务已注入');
+  const pending = approvals.request({ threadId: 'conv-run-async', runId: 'run-async', kind: 'run', title: '计划待批准', summary: '异步验证' });
+
+  const decided = await invoke(f.app, '/api/work/approvals/:id/decision', { method: 'POST', params: { id: pending.id }, body: { decision: 'allow_once' } });
+  assert.equal(started, 1, '决议后后台已开始执行');
+  assert.equal(decided.approval.status, 'resolved', 'HTTP 先返回已落库的决议');
+  assert.equal(approvals.detail(pending.id).status, 'resolved', '后台未结束时审批不是 expired');
+
+  fail(new Error('编排执行失败'));
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(approvals.detail(pending.id).status, 'expired', '后台失败后审批置为 expired');
 });

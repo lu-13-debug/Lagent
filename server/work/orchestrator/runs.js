@@ -75,8 +75,8 @@ export function createRunStore({ store, clock = () => new Date().toISOString() }
     return store.list(KIND).slice(0, limit);
   }
 
-  function note(run, kind, text) {
-    const entry = { at: clock(), kind, text: String(text || '').slice(0, 800) };
+  function note(run, kind, text, meta = {}) {
+    const entry = { at: clock(), kind, text: String(text || '').slice(0, 800), ...(Number.isInteger(meta.stepIndex) ? { stepIndex: meta.stepIndex } : {}) };
     run.board = [...(run.board || []), entry].slice(-BOARD_LIMIT);
     return entry;
   }

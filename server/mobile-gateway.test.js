@@ -628,6 +628,38 @@ test('项目在本机节点时，移动端文件列表、预览与下载改走�
 });
 
 
+test('手机例行任务：列表不下发提示词，暂停与立即运行走同一服务', async t => {
+  const dir = tempDir('mobile-routines-');
+  const seed = { id: 'r1', name: '每日日报', kind: 'task', projectId: 'p1', schedule: { kind: 'cron', expression: '0 9 * * 1-5' }, nextAt: '2026-12-14T01:00:00.000Z', lastRunAt: null, lastError: '', failures: 0 };
+  const calls = [];
+  const routines = {
+    list: () => [{ ...seed, enabled: true, promptTemplate: '完整提示词 D:\\secret\\project', webhookHash: 'hash' }],
+    history: () => [{ id: 'run-1', routineId: 'r1', scheduledFor: seed.nextAt, status: 'completed' }],
+    save: input => { calls.push(['save', input]); return { routine: { ...seed, enabled: input.enabled } }; },
+    runNow: () => { calls.push(['run']); return { routine: { ...seed, enabled: true }, text: '已创建建议工单', tickets: [{ id: 't1', prompt: '完整提示词' }] }; }
+  };
+  const engine = { policy: () => ({ allowedExecutors: ['model'] }) };
+  const gateway = new MobileGateway({ dataDir: join(dir, 'gateway') });
+  const app = express();
+  app.use(express.json());
+  registerMobileWorkRoutes(app, gateway, { engine, ownerId: 'owner-a', routines });
+  app.use((error, _req, res, _next) => res.status(error.status || 500).json({ error: error.message, code: error.code }));
+  const { server, base } = await serve(app);
+  t.after(async () => { await stop(server, app); gateway.close(); removeTempDir(dir); });
+  const token = issueDevice(gateway).deviceToken;
+  const listResponse = await fetch(`${base}/api/mobile/routines`, { headers: { authorization: `Bearer ${token}` } });
+  const body = await listResponse.json();
+  assert.equal(body.routines.length, 1);
+  assert.doesNotMatch(JSON.stringify(body), /完整提示词|secret|webhookHash/);
+  assert.equal(body.routines[0].schedule.expression, '0 9 * * 1-5');
+  const paused = await (await request(base, '/api/mobile/routines/r1', { method: 'PATCH', token, body: { enabled: false } })).json();
+  assert.equal(paused.routine.enabled, false);
+  const run = await (await request(base, '/api/mobile/routines/r1/run', { method: 'POST', token, body: {} })).json();
+  assert.equal(run.text, '已创建建议工单');
+  assert.equal(run.tickets, undefined, '手机运行结果不下发工单正文');
+  assert.deepEqual(calls.map(item => item[0]), ['save', 'run']);
+});
+
 test('手机附件：设备 token 上传、预览与消息注入，跨项目被拒绝', async t => {
   const dir = tempDir('mobile-attach-');
   const root = join(dir, 'project');

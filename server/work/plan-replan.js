@@ -6,10 +6,10 @@ export function createPlanLifecycle({ db, env, now, audit, startPlan, suggestPla
   const replanEnabled = env.LAGENT_PLAN_REPLAN === '1';
   function revivePlan(planId, stepIndex) {
     const plan = db.get('plan', planId);
-    if (!plan || plan.status !== 'failed') return;
+    if (!plan || !['failed', 'partial'].includes(plan.status)) return;
     db.transaction(transaction => {
       const stored = transaction.get('plan', planId);
-      if (!stored || stored.status !== 'failed') return;
+      if (!stored || !['failed', 'partial'].includes(stored.status)) return;
       for (const step of stored.steps) {
         const ticket = transaction.get('ticket', step.ticketId);
         if (ticket?.status === 'blocked') {
@@ -26,7 +26,7 @@ export function createPlanLifecycle({ db, env, now, audit, startPlan, suggestPla
     if (!replanEnabled) throw workError('计划重规划未启用（LAGENT_PLAN_REPLAN=1）', 404);
     const plan = db.get('plan', planId);
     if (!plan) throw workError('计划不存在', 404);
-    if (plan.status !== 'failed' && plan.status !== 'cancelled') throw workError('只有失败或已取消的计划可以重新规划', 409);
+    if (!['failed', 'partial', 'cancelled'].includes(plan.status)) throw workError('只有失败、部分完成或已取消的计划可以重新规划', 409);
     if (plan.replannedTo) throw Object.assign(workError('这条计划已经重新规划过，不能再次重规划', 409), { code: 'PLAN_ALREADY_REPLANNED' });
     const replanCount = Number.isSafeInteger(plan.replanCount) && plan.replanCount > 0 ? plan.replanCount : 0;
     if (replanCount >= 2) throw Object.assign(workError('这条计划已经重新规划过 2 次，不能再重规划', 409), { code: 'PLAN_REPLAN_LIMIT' });
@@ -61,7 +61,7 @@ export function createPlanLifecycle({ db, env, now, audit, startPlan, suggestPla
         const stored = transaction.get('plan', planId);
         if (!stored) throw workError('计划不存在', 404);
         if (stored.replannedTo) throw Object.assign(workError('这条计划已经重新规划过，不能再次重规划', 409), { code: 'PLAN_ALREADY_REPLANNED' });
-        if (!['failed', 'cancelled'].includes(stored.status)) throw workError('计划状态已变化，请刷新后重试', 409);
+        if (!['failed', 'partial', 'cancelled'].includes(stored.status)) throw workError('计划状态已变化，请刷新后重试', 409);
         for (const step of stored.steps) {
           const ticket = transaction.get('ticket', step.ticketId);
           if (!ticket || ['completed', 'failed', 'cancelled'].includes(ticket.status)) continue;

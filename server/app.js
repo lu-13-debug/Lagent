@@ -11,7 +11,11 @@ import { codexExecutor } from './work/executors/codex.js';
 import { claudeCodeExecutor } from './work/executors/claude-code.js';
 import { localAgentExecutors } from './work/executors/local-agent.js';
 import { browserExecutor } from './work/executors/browser.js';
+import { interactiveBrowserExecutor } from './work/executors/interactive-browser.js';
 import { githubExecutor } from './work/executors/github.js';
+import { webSearchExecutor } from './work/executors/web-search.js';
+import { cozeExecutor } from './work/executors/coze.js';
+import { createCustomCliService } from './work/custom-cli.js';
 import { modelExecutor } from './work/executors/model.js';
 import { workbuddyExecutor } from './work/executors/workbuddy.js';
 import { loadMcpServers } from './work/mcp-client.js';
@@ -152,7 +156,19 @@ export function createApp(options = {}) {
     const claudeCode = claudeCodeExecutor({ store, cwd: workCwd, binary: process.env.LAGENT_CLAUDE_CLI, ...cliTimeout });
     const localAgents = options.cloud ? [] : localAgentExecutors({ store, cwd: workCwd, ...cliTimeout });
     const browser = browserExecutor({ store });
+    const interactiveBrowser = interactiveBrowserExecutor({ store });
     const github = githubExecutor({ store, fetchImpl: options.fetchImpl || fetch });
+    // 联网搜索：Tavily / Brave / SearXNG 三选一；没有配置时注册为不可用，路由会退回 GitHub 或浏览器。
+    const webSearch = webSearchExecutor({ store, fetchImpl: options.fetchImpl || fetch, environment: process.env });
+    // Coze Bot：token 只从环境变量或凭据库读取；未配置时注册为不可用，不参与路由。
+    const cozeCredentialId = typeof process.env.LAGENT_COZE_CREDENTIAL_ID === 'string' ? process.env.LAGENT_COZE_CREDENTIAL_ID.trim() : '';
+    const coze = cozeExecutor({
+      store,
+      environment: process.env,
+      fetchImpl: options.fetchImpl || fetch,
+      getToken: cozeCredentialId ? () => modelHub.decryptCredential(cozeCredentialId) : null,
+      ...(process.env.LAGENT_COZE_BASE_URL ? { baseUrl: process.env.LAGENT_COZE_BASE_URL } : {}),
+    });
     // 模型 Agent：直接使用「规划设置」里选中的默认模型，不依赖本机 CLI。
     const modelAgent = modelExecutor({
       store,
@@ -181,12 +197,16 @@ export function createApp(options = {}) {
     const window = windowBridge ? windowExecutor({ store, bridge: windowBridge, ...(process.env.LAGENT_WINDOW_WAIT_MS ? { maxWaitMs: Number(process.env.LAGENT_WINDOW_WAIT_MS) } : {}) }) : null;
     // WorkBuddy 桌面端：通过 Chromium 调试端口派发任务并读取回复，没有可用的 CLI。
     const workbuddy = options.cloud ? null : workbuddyExecutor({ store });
-    const executors = createExecutorRegistry([terminal, codex, claudeCode, ...localAgents, browser, github, modelAgent, ...(window ? [window] : []), ...(workbuddy ? [workbuddy] : [])]);
+    // 自定义 CLI：配置写在本地 JSON（LAGENT_CUSTOM_CLI_FILE 可指向节点也读得到的路径）。
+    const customClis = createCustomCliService({ file: process.env.LAGENT_CUSTOM_CLI_FILE || path.join(storeDir, 'custom-cli.json'), store, cwd: workCwd, environment: process.env });
+    const executors = createExecutorRegistry([terminal, codex, claudeCode, ...localAgents, browser, github, webSearch, modelAgent, coze, ...customClis.executors(), ...(window ? [window] : []), ...(workbuddy ? [workbuddy] : []), interactiveBrowser]);
+    // 启动时先探测一遍带动态可用性的执行器；探测失败不影响服务启动。
+    void executors.refreshAvailability?.().catch(() => {});
     mobileGateway = options.mobileGateway || new MobileGateway({ dataDir: path.join(storeDir, 'mobile'), now: options.now });
     ownsMobileGateway = !options.mobileGateway;
     // 云端由外层应用统一注册配对接口，子工作区应用不重复注册同一组路由。
     if (!options.cloud) registerMobilePairingRoutes(app, mobileGateway, { desktopOwner: options.mobileDesktopOwner || (() => mobileOwnerId) });
-    closeWork = registerWork(app, store, executors, { isSessionValid: options.isSessionValid, onConnect: options.onTaskEventConnect, mobileGateway, mobileOwnerId, onMobileEventConnect: options.onMobileEventConnect, workspace: workCwd, brain: workBrain, planner: options.workPlanner ?? (async input => { try { return await modelHub.suggestWorkPlan(input); } catch (error) { try { return await agentPlanner(input); } catch (fallbackError) { throw fallbackError?.message ? Object.assign(error, { message: `${error.message}；本机 Agent 也无法拆解：${fallbackError.message}` }) : error; } } }), windowBridge, providerRegistry, ownerId: options.userId || 'local', allowFilesystemBrowser: !options.cloud, mcpTokenIndex: options.mcpTokenIndex, home: workHome, marketDir: pluginMarketDir, marketRemoteUrl: pluginMarketUrl });
+    closeWork = registerWork(app, store, executors, { isSessionValid: options.isSessionValid, onConnect: options.onTaskEventConnect, mobileGateway, mobileOwnerId, onMobileEventConnect: options.onMobileEventConnect, workspace: workCwd, brain: workBrain, planner: options.workPlanner ?? (async input => { try { return await modelHub.suggestWorkPlan(input); } catch (error) { try { return await agentPlanner(input); } catch (fallbackError) { throw fallbackError?.message ? Object.assign(error, { message: `${error.message}；本机 Agent 也无法拆解：${fallbackError.message}` }) : error; } } }), windowBridge, providerRegistry, ownerId: options.userId || 'local', allowFilesystemBrowser: !options.cloud, mcpTokenIndex: options.mcpTokenIndex, home: workHome, marketDir: pluginMarketDir, marketRemoteUrl: pluginMarketUrl, customClis });
     // 本机执行节点：桌面端连上来后，它电脑上的 CLI 会作为执行器出现在这个工作区里。
     const nodeSecret = options.nodeSecret || loadNodeSecret(storeDir, process.env);
     const nodeHub = createNodeHub({

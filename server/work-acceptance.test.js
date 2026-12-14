@@ -20,7 +20,8 @@ test('Node 项目：优先用 test 脚本，命令必须能过白名单', () => 
     assert.equal(got.kind, 'command');
     assert.equal(got.command, 'npm test');
     assert.equal(got.source, 'package.json#scripts.test');
-    assert.ok(normalizeVerify({ command: got.command, expect: got.expect }));
+    assert.equal(got.timeoutMs, 600000);
+    assert.equal(normalizeVerify({ command: got.command, expect: got.expect, timeoutMs: got.timeoutMs }).timeoutMs, 600000);
   } finally { p.done(); }
 });
 

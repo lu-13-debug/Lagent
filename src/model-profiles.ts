@@ -12,7 +12,13 @@ function clean(value: unknown): ModelProfile | null {
 }
 export function readProfiles(storage: Pick<Storage, 'getItem'>, key: string): ModelProfile[] { try { const input = JSON.parse(storage.getItem(key) || '[]'); return Array.isArray(input) ? input.slice(0, 12).map(clean).filter((profile): profile is ModelProfile => Boolean(profile)) : []; } catch { return []; } }
 export function writeProfiles(storage: Pick<Storage, 'setItem'>, key: string, profiles: unknown[]) { try { storage.setItem(key, JSON.stringify(profiles.map(clean).filter(Boolean).slice(0, 12))); } catch { /* 存储不可用时保留内存中的非敏感档案。 */ } }
-export function modelDiagnosis(error: { code?: string; message?: string }) {
+export function modelDiagnosis(error: { code?: string; message?: string; baseUrl?: string; model?: string }) {
+  // 方舟的 404 既可能是模型名写错，也可能是推理接入点 ID 不存在；按用户填的内容分开提示。
+  if (/ark\.cn-[^.]+\.volces\.com/i.test(error.baseUrl || '') && ['MODEL_UNSUPPORTED', 'REQUEST_REJECTED'].includes(error.code || '')) {
+    return /^ep-/.test(String(error.model || '').trim())
+      ? { title: '推理接入点不可用', action: '在火山方舟控制台确认该 ep- 接入点已创建、已发布且 Key 有权限，再重新检测模型。' }
+      : { title: '模型名称或接入点 ID 无效', action: '填入方舟控制台的推理接入点 ID（ep-…），或确认模型名称已开通；不要混用两种写法。' };
+  }
   const cases: Record<string, { title: string; action: string }> = {
     INVALID_KEY: { title: 'Key 无效或已过期', action: '重新填写当前 API 地址对应的 Key，并在供应商控制台核对状态。' },
     NO_PERMISSION: { title: '没有模型访问权限', action: '开通模型权限，或从检测列表选择有权限的模型。' },

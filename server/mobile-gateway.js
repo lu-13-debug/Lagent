@@ -1029,7 +1029,7 @@ export function registerMobilePushRoutes(app, gateway, { ownerId, push } = {}) {
   });
 }
 
-export function registerMobileWorkRoutes(app, gateway, { engine, executors, ownerId, onConnect, runEvents = null, approvals = null, decideApproval = null, toolRegistry = null, attachments = null, telemetry = null } = {}) {
+export function registerMobileWorkRoutes(app, gateway, { engine, executors, ownerId, onConnect, runEvents = null, approvals = null, decideApproval = null, toolRegistry = null, attachments = null, telemetry = null, routines = null } = {}) {
   if (!gateway || !engine) throw new TypeError('移动 Work 路由需要 gateway 与 engine');
   const auth = req => {
     if (req.mobileAuthenticated === true && req.mobileDevice) {
@@ -1122,6 +1122,32 @@ export function registerMobileWorkRoutes(app, gateway, { engine, executors, owne
       })),
       defaultProfileId: state.workflow?.defaultProfileId || null
     });
+  });
+  const mobileRoutine = row => ({
+    id: row.id, name: row.name, enabled: Boolean(row.enabled), kind: row.kind, projectId: row.projectId,
+    schedule: { ...(row.schedule || {}) }, nextAt: row.nextAt || null, lastRunAt: row.lastRunAt || null,
+    lastError: String(row.lastError || '').slice(0, 200), failures: Number(row.failures) || 0
+  });
+  app.get('/api/mobile/routines', (req, res) => {
+    auth(req);
+    res.json({ routines: routines ? routines.list().map(mobileRoutine) : [] });
+  });
+  app.get('/api/mobile/routines/:id/runs', (req, res) => {
+    auth(req);
+    if (!routines) return res.json({ runs: [] });
+    res.json({ runs: routines.history(req.params.id, { limit: req.query.limit }) });
+  });
+  app.patch('/api/mobile/routines/:id', (req, res) => {
+    auth(req);
+    if (!routines) throw mobileError('例行任务功能未启用', 404);
+    if (typeof req.body?.enabled !== 'boolean') throw mobileError('enabled 必须是布尔值', 400);
+    res.json({ routine: mobileRoutine(routines.save({ id: req.params.id, enabled: req.body.enabled }).routine) });
+  });
+  app.post('/api/mobile/routines/:id/run', (req, res) => {
+    auth(req);
+    if (!routines) throw mobileError('例行任务功能未启用', 404);
+    const result = routines.runNow(req.params.id, { manual: true });
+    res.status(201).json({ routine: mobileRoutine(result.routine), text: result.text || '', autoApproved: Boolean(result.autoApproved), waitingNode: Boolean(result.waitingNode), skipped: result.skipped || '' });
   });
   app.get('/api/mobile/conversations', (req, res) => {
     auth(req);

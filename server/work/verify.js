@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { workError } from './domain.js';
 import { redactSecrets } from './risk.js';
@@ -97,15 +97,31 @@ function tail(value) {
 // cmd.exe 按空格重新分词；带空格的参数必须重新加引号，否则会拆成多个参数。
 const quoteWindowsArg = value => (/[\s"]/.test(value) ? `"${value}"` : value);
 
-function run(program, args, options) {
+function npmCli() {
+  // Windows 直接 spawn npm.cmd 会被 EPERM 挡下（受控终端/服务账户常见）；
+  // 优先用当前 node 执行 npm-cli.js，参数边界也更稳。
+  const candidates = [
+    typeof process.env.npm_execpath === 'string' && /npm-cli\.js$/i.test(process.env.npm_execpath) ? process.env.npm_execpath : '',
+    path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    path.join(path.dirname(process.execPath), 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')
+  ].filter(Boolean);
+  return candidates.find(file => { try { return existsSync(file); } catch { return false; } }) || '';
+}
+
+function nodeTestFallback(args, cwd) {
+  if (args[0] !== 'test' && !(args[0] === 'run' && args[1] === 'test')) return null;
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(cwd, 'package.json'), 'utf8'));
+    const script = typeof pkg?.scripts?.test === 'string' ? pkg.scripts.test.trim() : '';
+    // 只对本来就用 node --test 的项目兜底，别的测试框架换成 node --test 结论不可信。
+    return /^node(?:\.exe)?\s+--test(?:\s|$)/i.test(script) ? ['--test'] : null;
+  } catch { return null; }
+}
+
+function execOnce(file, args, options) {
   return new Promise(resolve => {
     const started = Date.now();
-    // Windows 上只有 npm 是 .cmd，需要经 ComSpec；其它都是 exe，直接 execFile 才能
-    // 保留参数边界（经 cmd 重新拼接会把带空格的参数拆开）。
-    const viaCmd = process.platform === 'win32' && program === 'npm';
-    const file = viaCmd ? (process.env.ComSpec || 'cmd.exe') : program;
-    const argv = viaCmd ? ['/d', '/s', '/c', `npm ${args.map(quoteWindowsArg).join(' ')}`.trim()] : args;
-    execFile(file, argv, {
+    execFile(file, args, {
       cwd: options.cwd,
       timeout: options.timeoutMs,
       maxBuffer: 1024 * 1024,
@@ -115,11 +131,35 @@ function run(program, args, options) {
     }, (error, stdout, stderr) => resolve({
       exitCode: Number.isInteger(error?.code) ? error.code : error ? 1 : 0,
       signal: typeof error?.signal === 'string' ? error.signal : null,
+      spawnCode: error && Number.isInteger(error.code) === false ? String(error.code || error.errno || '') : '',
       stdout: tail(stdout),
       stderr: tail(stderr),
       durationMs: Date.now() - started
     }));
   });
+}
+
+async function run(program, args, options) {
+  const windowsNpm = process.platform === 'win32' && program === 'npm';
+  const cli = windowsNpm ? npmCli() : '';
+  let result;
+  if (cli) {
+    result = await execOnce(process.execPath, [cli, ...args], options);
+  } else {
+    // Windows 上 npm 是 .cmd；其它程序直接 execFile 才能保留参数边界。
+    const viaCmd = windowsNpm;
+    const file = viaCmd ? (process.env.ComSpec || 'cmd.exe') : program;
+    const argv = viaCmd ? ['/d', '/s', '/c', `npm ${args.map(quoteWindowsArg).join(' ')}`.trim()] : args;
+    result = await execOnce(file, argv, options);
+  }
+  if (result.spawnCode === 'EPERM') {
+    const fallback = nodeTestFallback(args, options.cwd);
+    if (fallback) {
+      const retried = await execOnce(process.execPath, fallback, options);
+      return { ...retried, stderr: tail(`Windows 拒绝启动 npm，已改用 node --test 兜底\n${retried.stderr || ''}`) };
+    }
+  }
+  return result;
 }
 
 /**
@@ -140,6 +180,7 @@ export async function runVerify({ verify, projectPath, now = () => new Date().to
     : combined.includes(parsed.expect.slice('contains:'.length));
   return {
     status: passed ? 'passed' : 'failed',
+    passed,
     command: parsed.command,
     cwd,
     expect: parsed.expect,

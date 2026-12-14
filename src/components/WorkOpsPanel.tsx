@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Activity, BookOpen, Bot, GitBranch, MessageSquare, Package, Play, RefreshCw, ShieldCheck, Sparkles, Square, Users } from 'lucide-react';
 import { api } from '../api';
-import type { WorkAgentBundle, WorkEval, WorkImChannel, WorkImConfig, WorkLibraryPreview, WorkLibrarySync, WorkLiveSession, WorkMarketRemote, WorkMcpResource, WorkMcpResourceRead, WorkMcpServer, WorkProject, WorkRoutine, WorkRoutineKind, WorkRoutineSchedule, WorkTeamRoom, WorkWorkflow, WorkWorkflowStep } from '../superagent';
-import { Spinner } from './ui';
+import type { WorkAgentBundle, WorkEval, WorkImChannel, WorkImConfig, WorkLibraryPreview, WorkLibrarySync, WorkLiveSession, WorkMarketRemote, WorkMcpResource, WorkMcpResourceRead, WorkMcpServer, WorkProject, WorkRoutine, WorkRoutineKind, WorkRoutineSchedule, WorkRouting, WorkTaskAnalysis, WorkTeamRoom, WorkWorkflow, WorkWorkflowStep } from '../superagent';
+import { RoutingCard } from '../RoutingCard';
+import { Modal, Spinner } from './ui';
 import { AsyncRegion } from './AsyncRegion';
 import { STATUS_LABELS } from '../status';
 
@@ -34,6 +35,7 @@ function projectName(projects: WorkProject[], id: string | null) {
 function scheduleText(schedule: WorkRoutineSchedule) {
   if (schedule.kind === 'interval') return `每 ${Math.round(schedule.intervalMs / 60000)} 分钟`;
   if (schedule.kind === 'daily') return `每天 ${schedule.at}`;
+  if (schedule.kind === 'cron') return `cron ${schedule.expression}`;
   if (schedule.kind === 'webhook') return 'Webhook';
   if (schedule.kind === 'git') return 'Git 提交';
   if (schedule.kind === 'file') return `文件 ${schedule.path}`;
@@ -328,7 +330,10 @@ function RoutinesPanel({ projectId, projects, executors, notify }: { projectId: 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [webhookToken, setWebhookToken] = useState('');
-  const [draft, setDraft] = useState({ name: '', executorId: executors[0] || '', kind: 'task' as WorkRoutineKind, prompt: '', schedule: 'interval' as WorkRoutineSchedule['kind'], intervalMinutes: 60, at: '09:00', filePath: '', debounceMinutes: 1, mode: 'suggest', projectId: '' });
+  const [preview, setPreview] = useState<{ routing: WorkRouting; analysis: WorkTaskAnalysis } | null>(null);
+  const [detail, setDetail] = useState<WorkRoutine | null>(null);
+  const [detailPreview, setDetailPreview] = useState<{ routing: WorkRouting; analysis: WorkTaskAnalysis } | null>(null);
+  const [draft, setDraft] = useState({ name: '', executorId: executors[0] || '', kind: 'task' as WorkRoutineKind, prompt: '', schedule: 'interval' as WorkRoutineSchedule['kind'], intervalMinutes: 60, at: '09:00', cron: '0 9 * * 1-5', tz: 'Asia/Shanghai', filePath: '', debounceMinutes: 1, mode: 'suggest', projectId: '' });
   const targetProject = draft.projectId || projectId;
   const load = async () => {
     setLoading(true);
@@ -340,12 +345,13 @@ function RoutinesPanel({ projectId, projects, executors, notify }: { projectId: 
   useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
   const schedule: WorkRoutineSchedule = draft.schedule === 'interval'
     ? { kind: 'interval', intervalMs: Math.max(5, draft.intervalMinutes) * 60000 }
-    : draft.schedule === 'daily' ? { kind: 'daily', at: draft.at }
-      : draft.schedule === 'webhook' ? { kind: 'webhook' }
+    : draft.schedule === 'daily' ? { kind: 'daily', at: draft.at, tz: draft.tz.trim() || 'Asia/Shanghai' }
+      : draft.schedule === 'cron' ? { kind: 'cron', expression: draft.cron.trim(), tz: draft.tz.trim() || 'Asia/Shanghai' }
+        : draft.schedule === 'webhook' ? { kind: 'webhook' }
         : draft.schedule === 'git' ? { kind: 'git' }
           : draft.schedule === 'file' ? { kind: 'file', path: draft.filePath.trim(), debounceMs: Math.max(0, draft.debounceMinutes) * 60000 }
             : { kind: 'manual' };
-  const scheduleReady = draft.schedule !== 'file' || Boolean(draft.filePath.trim());
+  const scheduleReady = (draft.schedule !== 'file' || Boolean(draft.filePath.trim())) && (draft.schedule !== 'cron' || Boolean(draft.cron.trim()));
   return <div className="sa-ops-section">
     <dl className="sa-ops-facts"><div><dt>默认行为</dt><dd>只创建「待确认」建议工单，不会自动执行</dd></div><div><dt>可用触发</dt><dd>固定间隔、每天定时、手动、签名 Webhook、Git 提交、文件变化</dd></div></dl>
     <div className="sa-ops-form">
@@ -353,16 +359,37 @@ function RoutinesPanel({ projectId, projects, executors, notify }: { projectId: 
       <label>项目<select value={targetProject} onChange={event => setDraft({ ...draft, projectId: event.target.value })}>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
       <label>执行器<select value={draft.executorId} onChange={event => setDraft({ ...draft, executorId: event.target.value })}>{executors.map(id => <option key={id} value={id}>{id}</option>)}</select></label>
       <label>类型<select value={draft.kind} onChange={event => setDraft({ ...draft, kind: event.target.value as WorkRoutineKind })}><option value="task">通用任务</option><option value="daily-brief">每日简报</option><option value="stall-followup">停滞跟进</option></select></label>
-      <label>触发<select value={draft.schedule} onChange={event => setDraft({ ...draft, schedule: event.target.value as WorkRoutineSchedule['kind'] })}><option value="interval">固定间隔</option><option value="daily">每天定时</option><option value="manual">仅手动</option><option value="webhook">Webhook</option><option value="git">Git 提交</option><option value="file">文件变化</option></select></label>
-      {draft.schedule === 'interval' ? <label>间隔（分钟，至少 5）<input type="number" min={5} value={draft.intervalMinutes} onChange={event => setDraft({ ...draft, intervalMinutes: event.target.valueAsNumber })} /></label> : draft.schedule === 'daily' ? <label>每天时间<input type="time" value={draft.at} onChange={event => setDraft({ ...draft, at: event.target.value })} /></label> : draft.schedule === 'file' ? <><label>监视文件（项目内相对路径）<input value={draft.filePath} maxLength={300} placeholder="例如：docs/status.md" onChange={event => setDraft({ ...draft, filePath: event.target.value })} /></label><label>防抖（分钟）<input type="number" min={0} max={1} value={draft.debounceMinutes} onChange={event => setDraft({ ...draft, debounceMinutes: event.target.valueAsNumber || 0 })} /></label></> : <span />}
+      <label>触发<select value={draft.schedule} onChange={event => setDraft({ ...draft, schedule: event.target.value as WorkRoutineSchedule['kind'] })}><option value="interval">固定间隔</option><option value="daily">每天定时</option><option value="cron">cron 表达式</option><option value="manual">仅手动</option><option value="webhook">Webhook</option><option value="git">Git 提交</option><option value="file">文件变化</option></select></label>
+      {draft.schedule === 'interval' ? <label>间隔（分钟，至少 5）<input type="number" min={5} value={draft.intervalMinutes} onChange={event => setDraft({ ...draft, intervalMinutes: event.target.valueAsNumber })} /></label> : draft.schedule === 'daily' ? <><label>每天时间<input type="time" value={draft.at} onChange={event => setDraft({ ...draft, at: event.target.value })} /></label><label>时区<input value={draft.tz} maxLength={60} placeholder="Asia/Shanghai" onChange={event => setDraft({ ...draft, tz: event.target.value })} /></label></> : draft.schedule === 'cron' ? <><label>cron（5 段，分 时 日 月 周）<input value={draft.cron} maxLength={120} placeholder="0 9 * * 1-5" onChange={event => setDraft({ ...draft, cron: event.target.value })} /></label><label>时区<input value={draft.tz} maxLength={60} placeholder="Asia/Shanghai" onChange={event => setDraft({ ...draft, tz: event.target.value })} /></label></> : draft.schedule === 'file' ? <><label>监视文件（项目内相对路径）<input value={draft.filePath} maxLength={300} placeholder="例如：docs/status.md" onChange={event => setDraft({ ...draft, filePath: event.target.value })} /></label><label>防抖（分钟）<input type="number" min={0} max={1} value={draft.debounceMinutes} onChange={event => setDraft({ ...draft, debounceMinutes: event.target.valueAsNumber || 0 })} /></label></> : <span />}
       <label>模式<select value={draft.mode} onChange={event => setDraft({ ...draft, mode: event.target.value })}><option value="suggest">建议后人工批准</option><option value="auto">低风险时自动执行</option></select></label>
       {draft.kind !== 'stall-followup' && <label className="sa-ops-wide">任务说明<textarea rows={3} value={draft.prompt} maxLength={3000} placeholder="支持 {{project}}、{{date}}、{{time}} 占位符" onChange={event => setDraft({ ...draft, prompt: event.target.value })} /></label>}
     </div>
-    <div className="sa-ops-actions"><button type="button" className="sa-button sa-primary" disabled={busy === 'save' || !draft.name.trim() || !targetProject || !draft.executorId || !scheduleReady} onClick={() => void attempt(notify, async () => { setBusy('save'); const result = await api.workSaveRoutine({ name: draft.name.trim(), projectId: targetProject, executorId: draft.executorId, kind: draft.kind, mode: draft.mode as 'suggest' | 'auto', schedule, promptTemplate: draft.prompt, enabled: true }); setWebhookToken(result.webhookToken || ''); setDraft({ ...draft, name: '' }); notify('例行任务已创建。'); await load(); return result; }).finally(() => setBusy(''))}>{busy === 'save' ? '保存中…' : '创建例行任务'}</button></div>
+    {preview ? <RoutingCard routing={preview.routing} analysis={preview.analysis} agents={executors.map(id => ({ id, name: id, status: 'available' }))} onOverride={async (executorId, reason) => {
+      const id = preview.routing.id;
+      if (!id) return;
+      await attempt(notify, async () => { await api.workDecisionOverride(id, { executorId, reason }); setPreview({ ...preview, routing: { ...preview.routing, chosenExecutor: executorId } }); });
+    }} /> : null}
+    <div className="sa-ops-actions">
+      <button type="button" className="sa-button" disabled={!draft.prompt.trim() || !targetProject} onClick={() => void attempt(notify, async () => setPreview(await api.workRoutePreview(draft.prompt, targetProject, true)))}>路由预览</button>
+      <button type="button" className="sa-button sa-primary" disabled={busy === 'save' || !draft.name.trim() || !targetProject || !draft.executorId || !scheduleReady} onClick={() => void attempt(notify, async () => { setBusy('save'); const result = await api.workSaveRoutine({ name: draft.name.trim(), projectId: targetProject, executorId: draft.executorId, kind: draft.kind, mode: draft.mode as 'suggest' | 'auto', schedule, promptTemplate: draft.prompt, enabled: true }); setWebhookToken(result.webhookToken || ''); setDraft({ ...draft, name: '' }); notify('例行任务已创建。'); await load(); return result; }).finally(() => setBusy(''))}>{busy === 'save' ? '保存中…' : '创建例行任务'}</button></div>
     {webhookToken && <p className="sa-inline-note sa-tag-ok"><ShieldCheck size={13} />Webhook 令牌只显示一次：<code>{webhookToken}</code></p>}
     <AsyncRegion loading={loading} error={loadError} empty={!routines.length} loadingText="正在读取例行任务…" emptyText="还没有例行任务。" onRetry={() => void load()}>
-      <div className="sa-ops-list">{routines.map(routine => <div className="sa-ops-row" key={routine.id}><div><strong>{routine.name}</strong><span>{projectName(projects, routine.projectId)} · {routine.executorId} · {routine.kind} · {scheduleText(routine.schedule)} · {routine.enabled ? '已启用' : '已停用'}{routine.nextAt ? ` · 下次 ${new Date(routine.nextAt).toLocaleString()}` : ''}{routine.lastError ? ` · ${routine.lastError}` : ''}</span></div><div className="sa-ops-row-actions"><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { const result = await api.workRunRoutine(routine.id); notify(result.autoApproved ? '已自动批准执行。' : '已创建建议工单。'); await load(); })}>立即运行</button><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.workUpdateRoutine(routine.id, { enabled: !routine.enabled }); await load(); })}>{routine.enabled ? '停用' : '启用'}</button><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.workDeleteRoutine(routine.id); await load(); })}>删除</button></div></div>)}</div>
+      <div className="sa-ops-list">{routines.map(routine => <div className="sa-ops-row" key={routine.id}><div><strong>{routine.name}</strong><span>{projectName(projects, routine.projectId)} · {routine.executorId} · {routine.kind} · {scheduleText(routine.schedule)} · {routine.enabled ? '已启用' : '已停用'}{routine.nextAt ? ` · 下次 ${new Date(routine.nextAt).toLocaleString()}` : ''}{routine.lastError ? ` · ${routine.lastError}` : ''}</span></div><div className="sa-ops-row-actions"><button type="button" className="sa-link" onClick={() => { setDetail(routine); setDetailPreview(null); }}>详情</button><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { const result = await api.workRunRoutine(routine.id); notify(result.autoApproved ? '已自动批准执行。' : '已创建建议工单。'); await load(); })}>立即运行</button><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.workUpdateRoutine(routine.id, { enabled: !routine.enabled }); await load(); })}>{routine.enabled ? '停用' : '启用'}</button><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.workDeleteRoutine(routine.id); await load(); })}>删除</button></div></div>)}</div>
     </AsyncRegion>
+    {detail ? <Modal title={detail.name} subtitle={`${projectName(projects, detail.projectId)} · ${detail.executorId} · ${scheduleText(detail.schedule)}`} close={() => { setDetail(null); setDetailPreview(null); }}>
+      <dl className="sa-ops-facts">
+        <div><dt>状态</dt><dd>{detail.enabled ? '已启用' : '已停用'} · {detail.mode === 'auto' ? '低风险自动执行' : '建议后人工批准'}</dd></div>
+        <div><dt>上次运行</dt><dd>{detail.lastRunAt ? new Date(detail.lastRunAt).toLocaleString() : '还没运行过'}{detail.lastError ? ` · ${detail.lastError}` : ''}</dd></div>
+        <div><dt>任务说明</dt><dd>{detail.promptTemplate || detail.name}</dd></div>
+        <div><dt>Webhook</dt><dd>{detail.webhookConfigured ? '已配置签名令牌' : '未配置'}</dd></div>
+      </dl>
+      {detailPreview ? <RoutingCard routing={detailPreview.routing} analysis={detailPreview.analysis} agents={executors.map(id => ({ id, name: id, status: 'available' }))} onOverride={async (executorId, reason) => {
+        const id = detailPreview.routing.id;
+        if (!id) return;
+        await attempt(notify, async () => { await api.workDecisionOverride(id, { executorId, reason }); setDetailPreview({ ...detailPreview, routing: { ...detailPreview.routing, chosenExecutor: executorId } }); });
+      }} /> : null}
+      <div className="sa-ops-actions"><button type="button" className="sa-button" onClick={() => void attempt(notify, async () => setDetailPreview(await api.workRoutePreview(detail.promptTemplate || detail.name, detail.projectId, true)))}>路由预览</button></div>
+    </Modal> : null}
   </div>;
 }
 

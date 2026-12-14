@@ -6,6 +6,7 @@ import path from 'node:path';
 import { workError } from './domain.js';
 import { PERMISSIONS } from './policy.js';
 import { safeRelativePath } from './checkpoints.js';
+import { normalizeWorkspaceProfile } from './office-profile.js';
 
 export const PROJECT_LIMITS = Object.freeze({
   maxProjects: 100,
@@ -268,9 +269,10 @@ export function projectService(db, { environment = process.env, home = os.homedi
   function renameProject(id, input = {}) {
     const project = getProject(id);
     const name = typeof input?.name === 'string' ? input.name.replace(/\s+/g, ' ').trim() : '';
-    if (!name) throw workError('工作文件夹名称不能为空', 400);
+    const hasProfile = input?.workspaceProfile !== undefined;
+    if (!name && !hasProfile) throw workError('工作文件夹名称不能为空', 400);
     if (name.length > 80) throw workError('工作文件夹名称最长 80 字', 400);
-    const next = { ...project, name, updatedAt: now() };
+    const next = { ...project, ...(name ? { name } : {}), ...(hasProfile ? { workspaceProfile: normalizeWorkspaceProfile(input.workspaceProfile) } : {}), updatedAt: now() };
     db.put('project', next);
     return next;
   }
@@ -340,6 +342,7 @@ export function projectService(db, { environment = process.env, home = os.homedi
       path: real,
       gitBranch: gitBranchOf(real),
       entryCount,
+      workspaceProfile: normalizeWorkspaceProfile(input.workspaceProfile),
       ...(defaultIsolation ? { isolation: 'worktree' } : {}),
       createdAt: stamp,
       updatedAt: stamp
@@ -382,6 +385,7 @@ export function projectService(db, { environment = process.env, home = os.homedi
       remote: true,
       gitBranch: '',
       entryCount: 0,
+      workspaceProfile: normalizeWorkspaceProfile(input.workspaceProfile),
       createdAt: stamp,
       updatedAt: stamp
     };
@@ -417,7 +421,8 @@ export function projectService(db, { environment = process.env, home = os.homedi
     const project = getProject(projectId);
     const executorId = typeof input.executorId === 'string' ? input.executorId.trim() : '';
     if (!PROJECT_CHAT_EXECUTORS.includes(executorId)) throw workError('该执行器暂不支持项目对话', 400);
-    if (listChats(project.id).length >= PROJECT_LIMITS.maxChatsPerProject) throw workError('每个项目最多 50 个项目对话', 400);
+    // 上限只约束用户手动新建的可见对话；系统为已有会话补的入口与隐藏执行对话都不占名额。
+    if (input.hidden !== true && listChats(project.id).filter(chat => chat.hidden !== true).length >= PROJECT_LIMITS.maxChatsPerProject) throw workError('每个项目最多手动新建 50 个对话', 400);
     // 团队协作的从属会话挂在主会话下面：侧栏只列主会话，右栏再展开各个 Agent。
     const parentChatId = typeof input.parentChatId === 'string' ? input.parentChatId.trim() : '';
     if (parentChatId) {
@@ -463,6 +468,33 @@ export function projectService(db, { environment = process.env, home = os.homedi
     }
     db.put('project-chat', chat);
     return chat;
+  }
+
+  // 会话是用户在文件夹里看到的对话入口：没有可见宿主对话就补一条，点开仍然是同一条会话。
+  function ensureConversationChat(conversation) {
+    if (!conversation || typeof conversation.id !== 'string' || !conversation.projectId) return null;
+    if (!db.get('project', conversation.projectId)) return null;
+    const chats = listChats(conversation.projectId);
+    const existing = chats.find(chat => chat.hidden !== true && chat.conversationId === conversation.id);
+    if (existing) return existing;
+    // 已有内部执行对话时直接把它提成入口：保住执行器 session，也不再多留一条无用对话。
+    const hidden = chats.find(chat => chat.hidden === true && chat.conversationId === conversation.id && chat.executorId === 'model');
+    const collaborators = (conversation.participants || []).filter(id => id !== 'model' && PROJECT_CHAT_EXECUTORS.includes(id)).slice(0, 3);
+    const host = hidden
+      ? { ...hidden, role: 'host', managedBy: 'lagent', title: conversation.title || hidden.title, updatedAt: now() }
+      : { ...createChat(conversation.projectId, { executorId: 'model', conversationId: conversation.id, title: conversation.title || '会话', ...(collaborators.length ? { collaborators } : {}) }), role: 'host', managedBy: 'lagent', updatedAt: now() };
+    delete host.hidden;
+    db.put('project-chat', host);
+    return host;
+  }
+
+  // 删除会话时收掉文件夹入口；已经被工单引用的对话隐藏保留，只解除归属，执行记录仍然查得到。
+  function detachConversation(conversationId) {
+    for (const chat of db.list('project-chat')) {
+      if (chat.conversationId !== conversationId) continue;
+      if (db.list('ticket').some(ticket => ticket.projectChatId === chat.id)) { const next = { ...chat, hidden: true }; delete next.conversationId; db.put('project-chat', next); }
+      else db.delete('project-chat', chat.id);
+    }
   }
 
   function claudeSessions(project) {
@@ -537,7 +569,7 @@ export function projectService(db, { environment = process.env, home = os.homedi
     if (!match) throw workError('未找到该项目对应的会话', 404);
     const existing = listChats(project.id).find(chat => chat.executorId === executorId && chat.sessionId === sessionId);
     if (existing) return { chat: existing, created: false };
-    if (listChats(project.id).length >= PROJECT_LIMITS.maxChatsPerProject) throw workError('每个项目最多 50 个项目对话', 400);
+    if (listChats(project.id).filter(chat => chat.hidden !== true).length >= PROJECT_LIMITS.maxChatsPerProject) throw workError('每个项目最多手动新建 50 个对话', 400);
     const stamp = now();
     const chat = {
       id: randomUUID(),
@@ -566,7 +598,8 @@ export function projectService(db, { environment = process.env, home = os.homedi
       else byChat.set(ticket.projectChatId, [ticket]);
     }
     let lastActivity = String(project.updatedAt || '');
-    const enriched = chats.slice(0, PROJECT_LIMITS.maxChatsPerProject).map(chat => {
+    // 不按 50 条截断：系统入口可能超过手动上限，静默截掉会让用户打不开已有会话。
+    const enriched = chats.map(chat => {
       const rows = byChat.get(chat.id) || [];
       const last = rows.reduce((acc, row) => (!acc || String(row.updatedAt) > String(acc.updatedAt) ? row : acc), null);
       const pending = rows.filter(row => row.status === 'awaiting_review').length;
@@ -889,6 +922,8 @@ export function projectService(db, { environment = process.env, home = os.homedi
     listChats,
     getChat,
     createChat,
+    ensureConversationChat,
+    detachConversation,
     deleteChat,
     renameChat,
     setChatPermission,

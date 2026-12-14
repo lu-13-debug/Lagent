@@ -399,5 +399,5 @@ export function registerModelHub(app, { store, ownerId = 'local', masterKey, ass
     }
     store.config(skillKey, privateSkills().filter(skill => skill.id !== previous.id)); store.config(workflowKey, config); res.json({ ok: true });
   }));
-  return { publicState, captureWorkflow, context, contextForProfile, suggestWorkPlan, reviewerContext, subagentContext: (stage,index) => { if(stage.ownerId !== ownerId || !['insights','report'].includes(stage.stageId) || !Number.isInteger(index) || !stage.subagents?.[index]) throw vaultError('子智能体快照无效',403); return context({...stage.subagents[index],stageId:stage.stageId}); } };
+  return { publicState, captureWorkflow, context, contextForProfile, suggestWorkPlan, reviewerContext, decryptCredential: id => vault.decrypt(id), subagentContext: (stage,index) => { if(stage.ownerId !== ownerId || !['insights','report'].includes(stage.stageId) || !Number.isInteger(index) || !stage.subagents?.[index]) throw vaultError('子智能体快照无效',403); return context({...stage.subagents[index],stageId:stage.stageId}); } };
 }

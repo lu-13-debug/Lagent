@@ -49,6 +49,15 @@ test('档案按历史工单与用量计算成功率、成本与擅长任务', ()
   assert.ok(roster.findIndex(entry => entry.health === 'available') < roster.findIndex(entry => entry.health === 'needs_setup'));
 });
 
+test('档案透传执行器不可用原因', () => {
+  const roster = buildRoster({
+    agents: [{ id: 'workbuddy', name: 'WorkBuddy', kind: 'cli', status: 'unavailable', capabilities: ['office'], unavailableReason: '调试端口 9222 不可用' }],
+    tickets: [], usage: [], policy: { allowedExecutors: [] }
+  });
+  assert.equal(roster[0].health, 'unavailable');
+  assert.equal(roster[0].unavailableReason, '调试端口 9222 不可用');
+});
+
 test('档案区分 Agent 与工具：终端、浏览器不能被当成可协作的同事', () => {
   assert.equal(executorCategory('model'), 'agent');
   assert.equal(executorCategory('cli'), 'agent');
