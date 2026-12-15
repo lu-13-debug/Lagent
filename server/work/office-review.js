@@ -14,7 +14,7 @@ export function officeReviewReasons(manifest) {
 
 export function watchOfficeDelivery({ ticket, project, readTicket, readControl, writeTicket, review, now = () => new Date().toISOString() } = {}) {
   if (!ticket?.id || !project || project.workspaceProfile !== 'office') return;
-  void inspectDeliverables(project.path)
+  return inspectDeliverables(project.path)
     .then(manifest => {
       if (manifest.status !== 'needs_review') return;
       const stored = readTicket(ticket.id);

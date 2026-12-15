@@ -117,6 +117,15 @@ claude mcp add --transport http lagent http://127.0.0.1:3001/api/mcp \
 - **跨 Agent 分派**：一个计划里每一步可以指定不同 Agent——例如第一步 Claude Code 读代码，第二步 Codex 复核。项目中已有对应 Agent 的对话时直接复用；没有时在创建计划时自动补建项目对话。窗口 Agent 需要先在项目里创建并绑定窗口对话。规划模型不可用时，可用「手动编排计划」逐条填写步骤与 Agent，不依赖规划模型。
 - **同一任务交叉验证**：不拆步骤时，在首页多选多个 Agent 并行建单，各自给出独立结论，再选一个 Agent 汇总一致点与分歧点。
 
+### 决策记忆与 MCP 决策工具
+
+决策记忆帮助系统从重复修正中学习计划与执行器偏好，默认全部关闭，开启后也受人工审批约束：
+
+- **开关与保留期**：`LAGENT_DECISION_LOG=1` 开启事件记录、规则与工具使用统计（默认关闭，关闭时读取接口返回空、行为不变）；`LAGENT_DECISION_RETENTION_DAYS` 控制保留天数（默认 90，`0` 不清理，事件与 `tool-usage` 共用）。数据复用现有 `entities` 集合，不新增 SQLite 表，不保存工具参数、文件内容或提示词全文。
+- **规则与自动决策**：`LAGENT_DECISION_AUTO=0|suggest|auto`（默认 `0`），仅支持这三档，非法值按 `0`；阈值 `LAGENT_DECISION_AUTO_MIN_CONFIDENCE`（默认 0.75）、`LAGENT_DECISION_AUTO_MIN_STREAK`（默认 2）、`LAGENT_DECISION_AUTO_DAILY_LIMIT`（默认 5）。仅 `auto` 且项目级二次确认开关打开、同项目已确认规则、低/中风险、类型为 `executor|template|plan_shape` 时自动应用，否则回退 `ask`；高风险、跨项目、低置信度或超限永不自动应用，自动化不代签任何审批。可用 `GET/PUT /api/work/decision-policy` 查看或设置项目开关；自动选择可在未启动工单上撤销，已启动只提示撤销太晚且不终止进程，撤销会写审计并降低规则置信度。
+- **MCP 工具（D3）**：默认隐藏，需显式设置 `LAGENT_MCP_DECISION=1` 才出现在 `tools/list`。`work_decide` 只读，输入 `type/task/projectId/candidates`，输出 `action/confidence/evidence/ask`，无规则返回 `ask:true`，不执行任何动作；遵守 owner、令牌工具白名单与绑定项目。`work_decision_feedback` 只接受 `decisionId/outcome/note`，不接收提示词原文、文件内容或密钥，非法 id 404、跨 owner/项目 403、只读令牌 403、按 owner 限流（`LAGENT_DECISION_FEEDBACK_LIMIT` 默认每分钟 20 次，429）；反馈只写脱敏短备注并调整规则置信度，不改规则内容，需同时开启 `LAGENT_DECISION_LOG=1`。
+- **回退与评估**：关闭上述环境变量并把 `LAGENT_DECISION_AUTO=0` 即可完全回到原行为；`npm run eval:decision` / `npm run eval:decision:guardrail` 只读回放事件，不联网、不写数据，guardrail 样本不足只报告不 gate、失败退出码 1，不默认加入 `npm run check:changed`。接口与错误码详见 `docs/api-contract.md`。
+
 ### 项目变更档案
 
 项目页的「档案」标签集中存放这个项目的修改记录与任务要点，新接入的 Agent 只读这一处就能接手：

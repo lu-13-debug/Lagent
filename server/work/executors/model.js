@@ -10,6 +10,7 @@ import { classifyCommand, evaluateCommandPolicy } from '../command-risk.js';
 import { modelRequest, readModelResponse, providerUsage, toolCallsOf, visibleReply } from '../../model-protocol.js';
 import { createMcpBridge } from '../mcp-client.js';
 import { rankTools } from '../tool-ranking.js';
+import { createToolUsage } from '../tool-usage.js';
 import { toolErrorText, toolOfficeResultText, toolResultText } from '../tool-result.js';
 import { createUntrustedGuard, wrapUntrusted } from '../untrusted.js';
 
@@ -910,9 +911,10 @@ export function describeOutput(tool, output = {}) {
   return '';
 }
 
-export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fetch, perCallTimeoutMs = 120000, totalTimeoutMs = 900000, projectState = () => '', mcpServers = null }) {
+export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fetch, perCallTimeoutMs = 120000, totalTimeoutMs = 900000, projectState = () => '', mcpServers = null, ownerId = 'local', env = process.env, toolUsage = null }) {
   if (!store || typeof cwd !== 'string' || !cwd) throw new TypeError('model 执行器需要 store 和 cwd');
   const workspace = path.resolve(cwd);
+  const usageTracker = toolUsage || createToolUsage({ store, env, ownerId });
   const running = new Map();
   // 服务关闭时还有任务在收尾是正常现象：此时数据库已经关闭，写入失败不该再抛成
   // 未处理拒绝，否则进程退出前会多一条吓人的错误。其它写入错误照常抛出。
@@ -1391,14 +1393,15 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
     return JSON.stringify({ ok: false, tool: name, code: 'duplicate_call', retryable: false, message });
   }
 
-  async function execute(task, input, runWorkspace) {
+  async function execute(task, input, runWorkspace, projectId = '') {
     const guard = pathGuard(runWorkspace, input.roots);
     const runOptions = { write: input.write, permission: input.permission, confirmDanger: input.confirmDanger !== false, deliverableOnly: input.deliverableOnly === true, allowedExtensions: input.allowedExtensions || [] };
     // 每次执行重新采集外部内容指纹，避免上一次任务的污染延续到这一次。
     Object.defineProperty(task, 'untrustedGuard', { value: createUntrustedGuard(), enumerable: false, writable: true, configurable: true });
     // 工具多时只声明与当前任务最相关的一批；基础工具不受影响。
     const allMcpSchemas = !task.noTools && typeof task.mcpBridge?.schemas === 'function' ? task.mcpBridge.schemas() : [];
-    const mcpSchemas = rankTools(allMcpSchemas, `${task.goal || ''}\n${input.prompt || ''}`, { k: MCP_TOOL_TOP_K, route: allMcpSchemas.length > MCP_TOOL_TOP_K * 3 });
+    const toolPreferences = usageTracker.preferences({ projectId });
+    const mcpSchemas = rankTools(allMcpSchemas, `${task.goal || ''}\n${input.prompt || ''}`, { k: MCP_TOOL_TOP_K, route: allMcpSchemas.length > MCP_TOOL_TOP_K * 3, preferred: toolPreferences.preferred, usage: toolPreferences.usage });
     if (allMcpSchemas.length > mcpSchemas.length) {
       pushActivity(task, { kind: 'note', text: `MCP 工具较多，已按任务选取 ${mcpSchemas.length}/${allMcpSchemas.length} 个` });
     }
@@ -1434,7 +1437,7 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
       if (!seen) { callCounts.set(key, 1); toolCallCount += 1; return null; }
       blockedDuplicates += 1;
       const message = `相同工具与参数已经调用过（${name}），本次没有执行。请换参数、换工具，或直接给出 final。`;
-      pushActivity(task, { kind: 'error', text: `已拦截重复调用：${name}`, detail: message });
+      pushActivity(task, { kind: 'error', tool: name, ok: false, code: 'DUPLICATE_CALL', text: `已拦截重复调用：${name}`, detail: message });
       noteToolFailure(message);
       if (blockedDuplicates >= MAX_DUPLICATE_TOOL_CALLS) throw statusError('同一工具与参数重复调用过多，已停止任务', 409);
       return message;
@@ -1524,7 +1527,7 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
             messages.push(chat ? { role: 'tool', tool_call_id: call.id, content: duplicateContent(call.name, duplicate) } : { role: 'user', content: `工具错误（${call.name}）：\n${duplicateContent(call.name, duplicate)}` });
             continue;
           }
-          pushActivity(task, { kind: 'tool', text: describeCall(call.name, call.args) });
+          pushActivity(task, { kind: 'tool', tool: call.name, text: describeCall(call.name, call.args) });
           try {
             const output = await runTool(task, call.name, call.args, guard, runOptions);
             if (call.name === 'write_file' || call.name === 'replace_in_file' || call.name === 'write_docx' || call.name === 'write_pptx' || call.name === 'write_xlsx') files = [...new Set([...files, output.path])];
@@ -1533,14 +1536,14 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
             noteStateChange(call.name);
             const brief = toolResultContent(task, call.name, output);
             messages.push(chat ? { role: 'tool', tool_call_id: call.id, content: brief } : { role: 'user', content: `工具结果（${call.name}）：\n${brief}` });
-            pushActivity(task, { kind: 'observation', text: `${TOOL_LABELS[call.name] || call.name} 完成`, detail: describeOutput(call.name, output) });
+            pushActivity(task, { kind: 'observation', tool: call.name, ok: true, text: `${TOOL_LABELS[call.name] || call.name} 完成`, detail: describeOutput(call.name, output) });
             noteToolSuccess(call.name, brief);
           } catch (error) {
             // 停滞/连续错误是整段任务的终止信号，不能被当成单个工具失败再吞掉。
             if (error?.code === 'AGENT_STALLED' || error?.code === 'AGENT_ERROR_STREAK') throw error;
             const message = error?.message || '工具执行失败';
             messages.push(chat ? { role: 'tool', tool_call_id: call.id, content: toolErrorContent(call.name, error) } : { role: 'user', content: `工具错误（${call.name}）：\n${toolErrorContent(call.name, error)}` });
-            pushActivity(task, { kind: 'error', text: `${TOOL_LABELS[call.name] || call.name} 失败：${message}` });
+            pushActivity(task, { kind: 'error', tool: call.name, ok: false, text: `${TOOL_LABELS[call.name] || call.name} 失败：${message}` });
             noteToolFailure(message);
           }
         }
@@ -1577,7 +1580,7 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
         messages.push({ role: 'user', content: `工具错误（${parsed.tool}）：\n${duplicateContent(parsed.tool, duplicate)}` });
         continue;
       }
-      pushActivity(task, { kind: 'tool', text: describeCall(parsed.tool, parsed.args) });
+      pushActivity(task, { kind: 'tool', tool: parsed.tool, text: describeCall(parsed.tool, parsed.args) });
       let output;
       try {
         output = await runTool(task, parsed.tool, parsed.args, guard, runOptions);
@@ -1587,13 +1590,13 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
         noteStateChange(parsed.tool);
         const brief = toolResultContent(task, parsed.tool, output);
         messages.push({ role: 'user', content: `工具结果（${parsed.tool}）：\n${brief}` });
-        pushActivity(task, { kind: 'observation', text: `${TOOL_LABELS[parsed.tool] || parsed.tool} 完成`, detail: describeOutput(parsed.tool, output) });
+        pushActivity(task, { kind: 'observation', tool: parsed.tool, ok: true, text: `${TOOL_LABELS[parsed.tool] || parsed.tool} 完成`, detail: describeOutput(parsed.tool, output) });
         noteToolSuccess(parsed.tool, brief);
       } catch (error) {
         if (error?.code === 'AGENT_STALLED' || error?.code === 'AGENT_ERROR_STREAK') throw error;
         const message = error?.message || '工具执行失败';
         messages.push({ role: 'user', content: `工具错误（${parsed.tool}）：\n${toolErrorContent(parsed.tool, error)}` });
-        pushActivity(task, { kind: 'error', text: `${parsed.tool} 失败：${message}` });
+        pushActivity(task, { kind: 'error', tool: parsed.tool, ok: false, text: `${parsed.tool} 失败：${message}` });
         noteToolFailure(message);
       }
     }
@@ -1638,7 +1641,7 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
     return { summary, detail: detail || summary, files, usage, steps: input.maxSteps, exhausted: true };
   }
 
-  function finalize(task, { summary, detail, error, usage, files, steps, startedAt }) {
+  function finalize(task, { summary, detail, error, usage, files, steps, startedAt, projectId = '' }) {
     const stamp = new Date().toISOString();
     const cancelled = task.cancelled === true;
     const failed = Boolean(error);
@@ -1669,6 +1672,7 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
       },
     };
     persist(task);
+    try { usageTracker.recordTask(task, { projectId }); } catch { /* 工具统计失败不影响任务收尾。 */ }
     return task;
   }
 
@@ -1696,6 +1700,10 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
       }
       const prior = store.get('task', assignment.id);
       if (prior) return prior;
+      const projectId = (typeof ticket?.projectId === 'string' && ticket.projectId)
+        || (ticket?.projectChatId ? store.get('work-project-chat', ticket.projectChatId)?.projectId : '')
+        || (ticket?.planId ? store.get('work-plan', ticket.planId)?.projectId : '')
+        || '';
       const stamp = new Date().toISOString();
       const task = {
         id: assignment.id,
@@ -1759,10 +1767,10 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
               pushActivity(task, { kind: 'error', text: 'MCP 服务加载失败', detail: String(failure?.message || failure).slice(0, 300) });
             }
           }
-          const result = await execute(task, normalized, runWorkspace);
+          const result = await execute(task, normalized, runWorkspace, projectId);
           // 步数用完 / 模型自己说没做成：如实标成失败，别人看到「已完成」会以为事情做完了。
           const error = result.exhausted ? `到达步数上限（${result.steps} 步），任务没有做完` : result.failed;
-          finalize(task, error ? { ...result, startedAt, error } : { ...result, startedAt });
+          finalize(task, error ? { ...result, startedAt, projectId, error } : { ...result, startedAt, projectId });
         } catch (error) {
           const cancelled = task.cancelled === true;
           finalize(task, {
@@ -1772,6 +1780,7 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
             files: [],
             steps: 0,
             startedAt,
+            projectId,
           });
         } finally {
           if (bridge) await bridge.close().catch(() => {});

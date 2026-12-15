@@ -20,7 +20,8 @@ export const MCP_WRITE_TOOLS = Object.freeze([
   'work_create_plan',
   'work_update_project_brief',
   'work_record_change',
-  'work_send_window'
+  'work_send_window',
+  'work_decision_feedback'
 ]);
 
 const TICKET_TOOLS = Object.freeze([

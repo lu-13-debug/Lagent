@@ -46,7 +46,7 @@ import { buildSheetMarkdown } from './sheet.js';
 import { isExternalSource, wrapUntrusted } from './untrusted.js';
 import { compensationPlan, listCompensations, markCompensation, normalizeCompensation, recordCheckpoint, rememberCompensations } from './transaction.js';
 import { attachPlanChanges, capturePlanCheckpoint } from './plan-checkpoints.js';
-import { analyzeTask } from './task-analyzer.js'; import { routeTask } from './router.js'; import { inferAcceptance } from './orchestrator/acceptance.js'; import { createDecisionLog } from './decision-log.js'; import { applyScopeConflicts } from './orchestrator/dag.js'; import { inspectDeliverables, normalizeWorkspaceProfile } from './office-profile.js'; import { officeWorkOf, officeArtifactsOf, inspectOfficeAcceptance, unexpectedOfficeFiles } from './office-acceptance.js'; import { buildSuggestedManagedSteps } from './managed-suggested-steps.js';
+import { analyzeTask } from './task-analyzer.js'; import { routeTask } from './router.js'; import { inferAcceptance } from './orchestrator/acceptance.js'; import { createDecisionMemory } from './decision-memory.js'; import { createDecisionPolicy } from './decision-policy.js'; import { undoAutoDecision as runAutoDecisionUndo } from './decision-undo.js'; import { applyScopeConflicts } from './orchestrator/dag.js'; import { inspectDeliverables, normalizeWorkspaceProfile } from './office-profile.js'; import { officeWorkOf, officeArtifactsOf, inspectOfficeAcceptance, unexpectedOfficeFiles } from './office-acceptance.js'; import { buildSuggestedManagedSteps } from './managed-suggested-steps.js'; import { createDecisionMcp } from './decision-mcp.js';
 import { failureNoteOf } from './plan-failures.js';
 import { buildLibraryContext, forAgent } from './agent-context.js';
 import { recordTicketUsage, summarizeUsage, checkTokenBudget, ticketTokensUsed } from './usage.js';
@@ -87,7 +87,7 @@ const normalizeCommandSettings = value => {
   return Object.keys(settings).length ? settings : null;
 };
 export function createWorkEngine(store, executor, publish = () => {}, options = {}) {
-  const db = workStore(store, publish, { runEvents: options.runEvents || null }); const decisionLog = createDecisionLog({ store });
+  const db = workStore(store, publish, { runEvents: options.runEvents || null }); const decisionMemory = createDecisionMemory({ store, env: options.env || process.env, ownerId: options.ownerId || 'local' }); const decisionLog = decisionMemory.log; const decisionPolicy = createDecisionPolicy({ store, env: options.env || process.env, ownerId: options.ownerId || 'local', log: decisionMemory.log, rules: decisionMemory.rules }); const decisionMcp = createDecisionMcp({ env: options.env || process.env, log: decisionMemory.log, rules: decisionMemory.rules, ownerId: options.ownerId || 'local' });
   // 检查点：执行前给项目工作区拍一张可回滚的存档，未注入时整段跳过。
   const checkpoints = options.checkpoints || null;
   // 隔离工作树：项目显式开启 worktree 模式时，任务在独立工作树里跑，主工作区不动。
@@ -1304,11 +1304,11 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     // 等这一轮 sync 写完失败记录并推进完计划再续跑，避免在事务中间重入 start。
     setTimeout(() => {
       try {
-        const current = privateTicket(ticket.id);
+        if (closed) return; const current = privateTicket(ticket.id);
         if (!current || !['failed', 'blocked'].includes(current.status)) return;
         const plan = current.planId ? db.get('plan', current.planId) : null;
-        if (plan && plan.status === 'failed') revivePlan(plan.id, current.planStep);
-        const waiting = { ...current, ...patch, status: 'waiting', attention: undefined, summary: `自动续跑（${attempts + 1}/2）：${String(reason).slice(0, 120)}`, continuations: attempts + 1, updatedAt: now() };
+        if (plan?.status === 'cancelled') return;
+        if (plan && plan.status === 'failed') revivePlan(plan.id, current.planStep); const waiting = { ...current, ...patch, status: 'waiting', attention: undefined, summary: `自动续跑（${attempts + 1}/2）：${String(reason).slice(0, 120)}`, continuations: attempts + 1, updatedAt: now() };
         write(waiting);
         start(privateTicket(ticket.id), {}, undefined);
       } catch (error) {
@@ -1382,7 +1382,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       // 远程项目的路径在用户那台电脑上，服务器看不到，不能在本机校验。
       if (!projectRecord.remote && !fs.existsSync(projectRecord.path)) throw workError('工作文件夹已不在本机，请重新导入', 409);
     }
-    if (clientRequestId.length > 120) throw workError('clientRequestId 最长 120 字');
+    const dmSuggestion = decisionMemory.suggestionForStart(input.suggestionId, projectRecord?.id || projectChat?.project?.id || ''); const dmAuto = dmSuggestion&&dmSuggestion.applied===true&&dmSuggestion.autoAction?dmSuggestion:null; if (clientRequestId.length > 120) throw workError('clientRequestId 最长 120 字');
     // 团队协作：所有步骤共用一个上级对话，其它执行器作为从属会话挂上去，侧栏只显示这一条。
     const parentChatId = typeof input.parentChatId === 'string' ? input.parentChatId.trim() : '';
     const parentChat = parentChatId ? db.get('project-chat', parentChatId) : null;
@@ -1487,7 +1487,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         source: 'plan',
         executor: step.targetId,
         summary: ready ? (autoStart ? '自动计划待启动' : `请确认${step.target.name}计划步骤`) : `计划第 ${index + 1} 步，等待依赖步骤完成`,
-        ...(ready && !autoStart ? { attention: review(step.preview?.risk === 'high' ? previewQuestion(step.target.name, step.preview) : reviewQuestion(step.targetId, step.chat ? (step.chat.executorId === 'window' ? 'window' : 'write') : undefined)) } : {}),
+        ...(dmAuto && dmAuto.autoStepIndex===0 && step.targetId===dmAuto.autoAction ? { autoDecisionId: dmAuto.id, autoSelectedExecutor: dmAuto.autoAction } : {}), ...(ready && !autoStart ? { attention: review(step.preview?.risk === 'high' ? previewQuestion(step.target.name, step.preview) : reviewQuestion(step.targetId, step.chat ? (step.chat.executorId === 'window' ? 'window' : 'write') : undefined)) } : {}),
         createdAt: stamp,
         updatedAt: stamp,
         command: step.text,
@@ -1530,6 +1530,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       audit(planId, 'plan/create', 'plan', 'created');
       return publicPlan(plan);
     });
+    if (created?.id === planId) decisionMemory.afterPlanCreate({ suggestion: dmSuggestion, input, planId, goal, projectId: projectRecord?.id || projectChat?.project?.id || '' });
     // 计划一开始就拍检查点：以前只有单工单命令会拍，「本轮改动」对多步计划/受管回合永远是空的。
     if (created?.id === planId && projectRecord?.remote !== true
       && typeof projectRecord?.path === 'string' && fs.existsSync(projectRecord.path)) {
@@ -1701,7 +1702,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       }
     });
     if (compensationRows?.length) rememberCompensations(store, planId, compensationRows);
-    for (const id of autoReady) launchStep(id);
+    decisionMemory.settlePlan(db.get('plan', planId)); for (const id of autoReady) launchStep(id);
   }
   // 计划的失败续跑与重规划共用同一批依赖，集中在新模块里，避免 engine.js 继续变长。
   const { replanPlan, replanEnabled, revivePlan } = createPlanLifecycle({
@@ -1746,7 +1747,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       audit(id, 'plan/cancel', 'plan', 'cancelled');
     });
     if (compensationRows.length) rememberCompensations(store, id, compensationRows);
-    return readPlan(id);
+    decisionMemory.settlePlan(db.get('plan', id)); return readPlan(id);
   }
   function recoverPlans() {
     for (const plan of db.list('plan').filter(item => item.status === 'active')) advancePlan(plan.id);
@@ -3549,8 +3550,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       // 窗口枚举依赖桌面桥；桥不可用时按「没有可分发窗口」处理，不能让拆解直接 502。
       let windows=[];
       if(windowBridge){try{windows=await windowBridge.listWindows();}catch{/* 忽略窗口桥错误，继续用其余执行器规划。 */}}
-      const analysis=analyzeTask({goal,executors:allowedExecutors,...(projectRow?{project:{name:projectRow.name,path:projectRow.path,gitBranch:projectRow.gitBranch}}:{}),hasWindow:windows.length>0}); const baseRoster=buildRoster({agents:executors.list().map(agent=>({...agent,status:agent.id==='model'?(agent.available&&modelReady()?'available':'needs_setup'):(agent.available?'available':'unavailable')})),tickets:db.list('ticket'),usage:store.list('work-usage'),policy}); const learning=learnedRoutingFor(baseRoster,{decisionLog,projectId:projectRow?.id,analysis,enabled:!routingLearnOff}); const roster=learning.roster; const routing=routeTask({goal,analysis,roster,project:projectRow,policy,nodes:nodeHub()?.listNodes?.()||[],askThreshold:learning.askThreshold}); const routingEvent=decisionLog.record({projectId:projectRow?.id,kind:'routing',task:goal,domain:analysis.domain,deliverable:analysis.deliverable,risk:analysis.risk,candidates:routing.candidates.map(item=>item.executorId),chosenExecutor:routing.chosenExecutor,reasonCodes:routing.reasonCodes,confidence:routing.confidence});
-      const result=await options.planner({goal,executors:allowedExecutors,agents:agentDescriptors,windows,analysis,routing,roster,...(input?.context&&typeof input.context==='object'&&!Array.isArray(input.context)?{context:input.context}:{}),...(projectRow?{project:{name:projectRow.name,path:projectRow.path,gitBranch:projectRow.gitBranch,memory:memory.digest(projectRow.id,{limit:5}),chats:projectChats.map(chat=>({executorId:chat.executorId,title:chat.title,window:chat.window?.process||null}))}}:{})});
+      const analysis=analyzeTask({goal,executors:allowedExecutors,...(projectRow?{project:{name:projectRow.name,path:projectRow.path,gitBranch:projectRow.gitBranch}}:{}),hasWindow:windows.length>0}); const baseRoster=buildRoster({agents:executors.list().map(agent=>({...agent,status:agent.id==='model'?(agent.available&&modelReady()?'available':'needs_setup'):(agent.available?'available':'unavailable')})),tickets:db.list('ticket'),usage:store.list('work-usage'),policy}); const learning=learnedRoutingFor(baseRoster,{decisionLog,projectId:projectRow?.id,analysis,enabled:!routingLearnOff}); const roster=learning.roster; const routing=routeTask({goal,analysis,roster,project:projectRow,policy,nodes:nodeHub()?.listNodes?.()||[],askThreshold:learning.askThreshold,learnedPreferred:decisionMemory.rules.preferredExecutors({goal,projectId:projectRow?.id||'',available:allowedExecutors})}); const routingEvent=decisionLog.record({projectId:projectRow?.id,kind:'routing',task:goal,domain:analysis.domain,deliverable:analysis.deliverable,risk:analysis.risk,candidates:routing.candidates.map(item=>item.executorId),chosenExecutor:routing.chosenExecutor,reasonCodes:routing.reasonCodes,confidence:routing.confidence});
+      const result=await options.planner({goal,executors:allowedExecutors,agents:agentDescriptors,windows,analysis,routing,roster,decisionPreferences:decisionMemory.preferencesFor({goal,projectId:projectRow?.id||''}),...(input?.context&&typeof input.context==='object'&&!Array.isArray(input.context)?{context:input.context}:{}),...(projectRow?{project:{name:projectRow.name,path:projectRow.path,gitBranch:projectRow.gitBranch,memory:memory.digest(projectRow.id,{limit:5}),chats:projectChats.map(chat=>({executorId:chat.executorId,title:chat.title,window:chat.window?.process||null}))}}:{})});
       const steps=Array.isArray(result?.steps)?result.steps:[];
       if(steps.length<2||steps.length>5)throw workError('规划模型必须返回 2–5 个步骤',502);
       const allowedSet=new Set(allowedExecutors);
@@ -3583,9 +3584,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         if(step?.contract!==undefined){try{contract=normalizeContract(step.contract);}catch(error){throw workError(`规划第 ${index+1} 步的任务契约无效：${error.message}`,502);}}
         return {executorId:executor,text,...(typeof step?.kind==='string'&&step.kind.trim()?{kind:step.kind.trim().toLowerCase().slice(0,20)}:{}),...(['implement','document','verify'].includes(step?.role)?{role:step.role}:{}),...(executorInput?{executorInput}:{}),...(scope.length?{scope}:{}),...(dependsOn.length?{dependsOn:[...dependsOn]}:{}),...(verify?{verify}:{}),...(contract?{contract}:{})};
       });
-      planSuggestionTimes.push(nowMs);
-      audit(null,'plan/suggest','planner','suggested',`步骤 ${safeSteps.length}`);
-      return {steps:safeSteps,analysis,routing:{...routing,id:routingEvent.id}};
+      const autoCandidates=routing.candidates.map(item=>item.executorId).filter(id=>allowedSet.has(id)&&id!=='window'&&(!projectRow||PROJECT_CHAT_EXECUTORS.includes(id)||kindsOf.get(id)!=='cli')); const planAuto=decisionPolicy.applyPlanSuggestion({goal,projectId:projectRow?.id||'',analysis,routing,steps:safeSteps,candidates:autoCandidates}); const finalSteps=planAuto.steps; const dmSuggestion=decisionMemory.recordSuggestion({goal,projectId:projectRow?.id||'',analysis,routing,steps:finalSteps,autoDecision:planAuto.decision}); if(planAuto.decision?.applied===true)audit(null,'decision-auto',String(planAuto.decision.action||'auto'),'applied',`规则 ${planAuto.decision.ruleId||''} ${planAuto.decision.from||'-'}->${planAuto.decision.action} 置信度 ${planAuto.decision.confidence}`); planSuggestionTimes.push(nowMs); audit(null,'plan/suggest','planner','suggested',`步骤 ${finalSteps.length}`);
+      return {steps:finalSteps,analysis,routing:{...routing,id:routingEvent.id},...(dmSuggestion?{suggestionId:dmSuggestion.id}:{}),...(planAuto.decision?{autoDecision:planAuto.decision}:{})};
     },
     async analyze(input){
       const goal=typeof input?.goal==='string'?input.goal.trim():'';
@@ -3603,7 +3603,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       if(!availability.ok)return {...local,source:'local'};
       try{
         const digest=projectRow?memory.digest(projectRow.id,{limit:5}):'';
-        const thought=await brain.think({goal,executors:pool,project:projectRow?{name:projectRow.name,path:projectRow.path,gitBranch:projectRow.gitBranch}:null,digest,browserHosts:policy.limits?.browserHosts||[]});
+        const thought=await brain.think({goal,executors:pool,project:projectRow?{name:projectRow.name,path:projectRow.path,gitBranch:projectRow.gitBranch}:null,digest,browserHosts:policy.limits?.browserHosts||[],decisionPreferences:decisionMemory.preferencesFor({goal,projectId:projectRow?.id||''})});
         return {
           ...local,
           source:'model',
@@ -3905,8 +3905,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         const beat=row.heartbeatAt?Date.parse(row.heartbeatAt):0;
         return {...row,...(beat&&nowMs-beat>heartbeatStaleMs?{stalled:true}:{})};
       });
-      const stalled=rows.some(row=>row.stalled);
-      return {ticket:stalled?{...ticket,stalled:true}:ticket,assignments:rows,reports:related('report',id),team:projectTeamTask(taskFor(id)),...(activity.length?{activity}:{}),...(project?{project:{id:project.id,name:project.name,path:project.path,gitBranch:project.gitBranch||''},projectChat:projectChat?{id:projectChat.id,title:projectChat.title,executorId:projectChat.executorId}:null}:{})};
+      const stalled=rows.some(row=>row.stalled); const decisionBasis=decisionMemory.basisForPlan(ticket.planId?db.get('plan',ticket.planId):null); const autoDecision=decisionMemory.autoDecisionForTicket(ticket);
+      return {ticket:stalled?{...ticket,stalled:true}:ticket,assignments:rows,reports:related('report',id),team:projectTeamTask(taskFor(id)),...(activity.length?{activity}:{}),...(decisionBasis?{decisionBasis}:{}),...(autoDecision?{autoDecision}:{}),...(project?{project:{id:project.id,name:project.name,path:project.path,gitBranch:project.gitBranch||''},projectChat:projectChat?{id:projectChat.id,title:projectChat.title,executorId:projectChat.executorId}:null}:{})};
     },
     reviewTeamNode(id,nodeId,decision){return mutateTeam(id,task=>reviewTeamNode(task,nodeId,decision));},
     // 一条工单的完整时间线：执行、报告、用量、事件按时间排序，失败时能直接定位到哪一步。
@@ -4155,14 +4155,14 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     // 工作区回收判定用：有工单真的在跑时不要把整个 workspace 关掉。
     hasActiveWork(){return db.list('ticket').some(ticket=>ticket.status==='working');},
     usageSummary(options){return summarizeUsage(store,{...(options||{}),budgetTokens:policy.budgets?.maxTokensPerTicket});},
-    agentRoster(){return buildRoster({agents:executors.list().map(({id,name,kind,available,capabilities,domains,deliverables,executionLocation,dataBoundary,unavailableReason,costTier,latencyTier})=>({id,name,kind,status:(id==='model'?(available&&modelReady()?'available':'needs_setup'):(available?'available':'unavailable')),capabilities,domains,deliverables,executionLocation,dataBoundary,unavailableReason,costTier,latencyTier})),tickets:db.list('ticket'),usage:store.list('work-usage'),policy});},recordRouting(goal,analysis,routing,projectId){const event=decisionLog.record({projectId,kind:'routing',task:goal,domain:analysis.domain,deliverable:analysis.deliverable,risk:analysis.risk,candidates:(routing.candidates||[]).map(item=>item.executorId),chosenExecutor:routing.chosenExecutor,reasonCodes:routing.reasonCodes,confidence:routing.confidence});return event?.id||null;},overrideRouting(id,input){return decisionLog.update(id,{...(typeof input?.executorId==='string'?{overriddenTo:input.executorId.slice(0,60)}:{}),...(typeof input?.reason==='string'?{overrideReason:input.reason.slice(0,80)}:{})});},
+    agentRoster(){return buildRoster({agents:executors.list().map(({id,name,kind,available,capabilities,domains,deliverables,executionLocation,dataBoundary,unavailableReason,costTier,latencyTier})=>({id,name,kind,status:(id==='model'?(available&&modelReady()?'available':'needs_setup'):(available?'available':'unavailable')),capabilities,domains,deliverables,executionLocation,dataBoundary,unavailableReason,costTier,latencyTier})),tickets:db.list('ticket'),usage:store.list('work-usage'),policy});},recordRouting(goal,analysis,routing,projectId){const event=decisionLog.record({projectId,kind:'routing',task:goal,domain:analysis.domain,deliverable:analysis.deliverable,risk:analysis.risk,candidates:(routing.candidates||[]).map(item=>item.executorId),chosenExecutor:routing.chosenExecutor,reasonCodes:routing.reasonCodes,confidence:routing.confidence});return event?.id||null;},overrideRouting(id,input){return decisionLog.update(id,{...(typeof input?.executorId==='string'?{overriddenTo:input.executorId.slice(0,60)}:{}),...(typeof input?.reason==='string'?{overrideReason:input.reason.slice(0,80)}:{})});},listDecisions(input){return decisionMemory.list(input);},decisionRulesEnabled(){return decisionMemory.rules.enabled;},listDecisionRules(input){return decisionMemory.rules.list(input);},createDecisionRule(input){return decisionMemory.rules.create(input);},confirmDecisionRule(id){return decisionMemory.rules.confirm(id);},retireDecisionRule(id){return decisionMemory.rules.retire(id);},listDecisionAuto(input){return decisionPolicy.status(input||{});},setDecisionProjectAuto(input){const projectId=typeof input?.projectId==='string'?input.projectId.trim():'';const result=decisionPolicy.setProjectAuto(projectId,input?.enabled===true);audit(null,'decision-auto-setting','engine',result.auto?'enabled':'disabled',projectId);return result;},undoAutoDecision(id,input){return runAutoDecisionUndo({ticketId:id,reason:input?.reason,ticket:privateTicket(id),assignments:related('assignment',id),log:decisionLog,rules:decisionMemory.rules,ownerId:decisionMemory.ownerId,write:t=>write(t),publicView:publicTicket,cancelEffects:outboxEnabled?()=>cancelTicketEffects(store,id,{now:Date.now()}):null,audit,now});}, decide(input){return decisionMcp.decide(input);},decisionFeedback(input,context={}){const result=decisionMcp.feedback(input,context||{});audit(null,'decision-feedback','mcp',String(result.decisionId||'').slice(0,36),`${result.outcome}${result.ruleId?` rule:${String(result.ruleId).slice(0,8)}`:''}`);return result;},
     listTeamTemplates(projectId){return teamTemplates.list(projectId);},
     saveTeamTemplate(input){return teamTemplates.save(input);},
     deleteTeamTemplate(id){return teamTemplates.remove(id);},
     usageForTicket(id){return ticketTokensUsed(store,id);},
     recover(){
       // 旧的「一个 Agent 一个对话」数据在启动时归并成会话；失败不阻塞服务启动。
-      try{migrateConversations();}catch(error){audit(null,'conversation-migrate','engine','failed',String(error?.message||error).slice(0,200));} try{decisionLog.cleanup();}catch(error){audit(null,'decision-cleanup','engine','failed',String(error?.message||error).slice(0,200));}
+      try{migrateConversations();}catch(error){audit(null,'conversation-migrate','engine','failed',String(error?.message||error).slice(0,200));} try{const dmRemoved=decisionMemory.cleanup(); if(dmRemoved)audit(null,'decision-cleanup','engine','removed',`events+usage:${dmRemoved}`);}catch(error){audit(null,'decision-cleanup','engine','failed',String(error?.message||error).slice(0,200));}
       if(outboxEnabled){
         for(const effect of recoverRunningEffects(store)){
           if(effect.status==='failed')settleLaunchFailure(effect,{code:'RECOVERY_FAILED'},'failed');

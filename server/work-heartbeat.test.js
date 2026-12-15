@@ -9,6 +9,15 @@ import { createExecutorRegistry } from './work/executors/index.js';
 import { createTempDir, removeTempDir } from './test-temp.js';
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function until(check, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() > deadline) throw new Error('等待超时');
+    await wait(10);
+  }
+}
 
 function fixture(t, { heartbeatStaleMs = 60 } = {}) {
   const dir = createTempDir('lagent-heartbeat-');
@@ -47,8 +56,10 @@ test('超过阈值没有心跳时标记 stalled，activity 刷新后恢复', asy
   const firstBeat = engine.detail(ticket.id).assignments[0].heartbeatAt;
   assert.ok(firstBeat);
 
-  await wait(140);
-  const stale = engine.detail(ticket.id);
+  const stale = await until(() => {
+    const detail = engine.detail(ticket.id);
+    return detail.ticket.stalled === true && detail.assignments[0].stalled === true ? detail : null;
+  });
   assert.equal(stale.ticket.stalled, true);
   assert.equal(stale.assignments[0].stalled, true);
 
@@ -56,8 +67,10 @@ test('超过阈值没有心跳时标记 stalled，activity 刷新后恢复', asy
   const task = tasks.get(engine.detail(ticket.id).assignments[0].sessionId);
   task.activity = [{ kind: 'tool', text: 'still working', at: new Date().toISOString() }];
   store.put('task', task);
-  await wait(60);
-  const fresh = engine.detail(ticket.id);
+  const fresh = await until(() => {
+    const detail = engine.detail(ticket.id);
+    return detail.assignments[0].heartbeatAt > firstBeat ? detail : null;
+  });
   assert.ok(fresh.assignments[0].heartbeatAt > firstBeat);
   assert.equal(fresh.ticket.stalled, undefined);
   assert.equal(fresh.assignments[0].stalled, undefined);

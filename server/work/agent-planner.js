@@ -70,41 +70,48 @@ function run(command, args, { env, timeoutMs }) {
   });
 }
 
+export function buildPlannerPrompt(input = {}) {
+  const agents = Array.isArray(input?.agents) ? input.agents : [];
+  const analysis = input?.analysis;
+  const analysisLines = analysis && Array.isArray(analysis.steps) && analysis.steps.length
+    ? [
+        '预设理解（供参考，可调整）：',
+        ...(Array.isArray(analysis.understanding) ? analysis.understanding.map(line => `- ${line}`) : []),
+        `- 建议分工：${analysis.steps.map((step, index) => `${index + 1}. ${step.executorId} → ${step.title}${Array.isArray(step.scope) && step.scope.length ? `（写 ${step.scope.join('、')}）` : '（只读）'}`).join('；')}`,
+        analysis.conflicts && analysis.conflicts.length ? `- 已知冲突：${analysis.conflicts.map(item => item.reason).join('；')}，请串行安排` : '- 写文件的步骤互不重叠，可以并行'
+      ]
+    : [];
+  const preferences = (Array.isArray(input?.decisionPreferences) ? input.decisionPreferences : [])
+    .filter(item => typeof item === 'string' && item.trim()).slice(0, 5);
+  return [
+    SYSTEM,
+    '',
+    `目标：${String(input?.goal || '').slice(0, 300)}`,
+    ...(Array.isArray(input?.context?.completed) && input.context.completed.length ? [
+      '已完成步骤（这些工作已经交付，不要重复规划，也不要重复写同样的文件）：',
+      ...input.context.completed.slice(0, 20).map(item => `- 第 ${Number(item.index) + 1} 步「${String(item.title || '').slice(0, 120)}」：${String(item.summary || '已完成').slice(0, 200)}`)
+    ] : []),
+    ...(Array.isArray(input?.context?.failure) && input.context.failure.length ? [
+      '失败步骤与原因（新计划要避开同样的做法）：',
+      ...input.context.failure.slice(0, 20).map(item => `- 第 ${Number(item.index) + 1} 步「${String(item.title || '').slice(0, 120)}」（${String(item.status || 'failed')}）：${String(item.reason || '未记录原因').slice(0, 200)}`)
+    ] : []),
+    ...(Array.isArray(input?.context?.remaining) && input.context.remaining.length ? [
+      '剩余约束（新计划只覆盖这些未完成部分；依赖只能引用新计划内更早步骤）：',
+      ...input.context.remaining.slice(0, 20).map(item => `- 第 ${Number(item.index) + 1} 步「${String(item.title || '').slice(0, 120)}」${Array.isArray(item.scope) && item.scope.length ? `（写 ${item.scope.join('、')}）` : ''}`)
+    ] : []),
+    ...(typeof input?.context?.reason === 'string' && input.context.reason.trim() ? [`用户对重新规划的说明：${input.context.reason.trim().slice(0, 500)}`] : []),
+    `可用执行器：${agents.map(agent => { const roster = Array.isArray(input?.roster) ? input.roster.find(item => item.id === agent.id) : null; const success = roster && Number.isFinite(roster.reliability?.successRate) ? `，近况成功率 ${Math.round(roster.reliability.successRate * 100)}%` : ''; const cost = Number.isFinite(roster?.costTier) ? `，成本档 ${roster.costTier}/3` : ''; return `${agent.id}（${agent.name}${Array.isArray(agent.capabilities) && agent.capabilities.length ? `：${agent.capabilities.join('、')}` : ''}${success}${cost}）`; }).join('；')}`,
+    input?.project ? `项目：${input.project.name}（${input.project.path}${input.project.gitBranch ? `，分支 ${input.project.gitBranch}` : ''}）` : '',
+    input?.project?.memory ? `项目记忆（之前的会话留下的结论，别重复踩坑）：\n${String(input.project.memory).slice(0, 1600)}` : '',
+    ...(preferences.length ? ['用户偏好（历史已确认选择，仅作规划参考，不得违反安全策略、工具白名单与审批）：', ...preferences.map(item => `- ${item.slice(0, 240)}`)] : []),
+    ...analysisLines
+  ].filter(Boolean).join('\n');
+}
+
 export function createAgentPlanner({ env = process.env, timeoutMs = 180000 } = {}) {
   return async function agentPlanner(input) {
     const executors = Array.isArray(input?.executors) ? input.executors : [];
-    const agents = Array.isArray(input?.agents) ? input.agents : [];
-    const analysis = input?.analysis;
-    const analysisLines = analysis && Array.isArray(analysis.steps) && analysis.steps.length
-      ? [
-          '预设理解（供参考，可调整）：',
-          ...(Array.isArray(analysis.understanding) ? analysis.understanding.map(line => `- ${line}`) : []),
-          `- 建议分工：${analysis.steps.map((step, index) => `${index + 1}. ${step.executorId} → ${step.title}${Array.isArray(step.scope) && step.scope.length ? `（写 ${step.scope.join('、')}）` : '（只读）'}`).join('；')}`,
-          analysis.conflicts && analysis.conflicts.length ? `- 已知冲突：${analysis.conflicts.map(item => item.reason).join('；')}，请串行安排` : '- 写文件的步骤互不重叠，可以并行'
-        ]
-      : [];
-    const prompt = [
-      SYSTEM,
-      '',
-      `目标：${String(input?.goal || '').slice(0, 300)}`,
-      ...(Array.isArray(input?.context?.completed) && input.context.completed.length ? [
-        '已完成步骤（这些工作已经交付，不要重复规划，也不要重复写同样的文件）：',
-        ...input.context.completed.slice(0, 20).map(item => `- 第 ${Number(item.index) + 1} 步「${String(item.title || '').slice(0, 120)}」：${String(item.summary || '已完成').slice(0, 200)}`)
-      ] : []),
-      ...(Array.isArray(input?.context?.failure) && input.context.failure.length ? [
-        '失败步骤与原因（新计划要避开同样的做法）：',
-        ...input.context.failure.slice(0, 20).map(item => `- 第 ${Number(item.index) + 1} 步「${String(item.title || '').slice(0, 120)}」（${String(item.status || 'failed')}）：${String(item.reason || '未记录原因').slice(0, 200)}`)
-      ] : []),
-      ...(Array.isArray(input?.context?.remaining) && input.context.remaining.length ? [
-        '剩余约束（新计划只覆盖这些未完成部分；依赖只能引用新计划内更早步骤）：',
-        ...input.context.remaining.slice(0, 20).map(item => `- 第 ${Number(item.index) + 1} 步「${String(item.title || '').slice(0, 120)}」${Array.isArray(item.scope) && item.scope.length ? `（写 ${item.scope.join('、')}）` : ''}`)
-      ] : []),
-      ...(typeof input?.context?.reason === 'string' && input.context.reason.trim() ? [`用户对重新规划的说明：${input.context.reason.trim().slice(0, 500)}`] : []),
-      `可用执行器：${agents.map(agent => { const roster = Array.isArray(input?.roster) ? input.roster.find(item => item.id === agent.id) : null; const success = roster && Number.isFinite(roster.reliability?.successRate) ? `，近况成功率 ${Math.round(roster.reliability.successRate * 100)}%` : ''; const cost = Number.isFinite(roster?.costTier) ? `，成本档 ${roster.costTier}/3` : ''; return `${agent.id}（${agent.name}${Array.isArray(agent.capabilities) && agent.capabilities.length ? `：${agent.capabilities.join('、')}` : ''}${success}${cost}）`; }).join('；')}`,
-      input?.project ? `项目：${input.project.name}（${input.project.path}${input.project.gitBranch ? `，分支 ${input.project.gitBranch}` : ''}）` : '',
-      input?.project?.memory ? `项目记忆（之前的会话留下的结论，别重复踩坑）：\n${String(input.project.memory).slice(0, 1600)}` : '',
-      ...analysisLines
-    ].filter(Boolean).join('\n');
+    const prompt = buildPlannerPrompt(input);
     const failures = [];
     for (const planner of ordered(executors)) {
       const resolved = planner.command(env);

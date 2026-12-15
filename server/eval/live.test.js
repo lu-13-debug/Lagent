@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { runLiveEval } from './live-runner.js';
+import { runLiveEval, teamStepsFor } from './live-runner.js';
 import { LIVE_TASKS, liveSummary } from './live.js';
 
 test('真实评测集：五类交付物各 6 条共 30 条，脚本 dry-run 全部通过', async () => {
@@ -53,4 +53,35 @@ test('team 模式：按依赖并行分工，最终验收通过', async () => {
   assert.equal(records[0].trajectory.length, 3);
   assert.deepEqual(records[0].trajectory.map(step => step.status), ['completed', 'completed', 'completed']);
   assert.equal(meta.mode, 'team:claude-code+opencode');
+});
+
+test('team 模式：无 steps 的 30 条任务自动拆成主执行 + 另一执行器复核', async () => {
+  const task = LIVE_TASKS.find(item => item.id === 'live-docs-readme');
+  const factory = (id, context) => ({
+    id, name: id, kind: 'cli', available: true, capabilities: ['commands'],
+    validateInput(input) { return input; },
+    start(assignment) {
+      fs.writeFileSync(path.join(context.cwd, 'README.md'), '# Project\n\n## Install\n\nnpm install\n', 'utf8');
+      return { id: assignment.id, status: 'completed', report: { summary: 'fake' }, artifacts: { cli: { summary: 'fake' } } };
+    },
+    get() { return null; }
+  });
+  const { results, records, meta } = await runLiveEval({
+    tasks: [task], executorId: 'claude-code', team: true, teammateId: 'opencode', executorFactory: factory
+  });
+  assert.equal(results[0].passed, true, JSON.stringify(results[0], null, 2));
+  assert.equal(records[0].mode, 'team:claude-code+opencode');
+  assert.deepEqual(records[0].trajectory.map(step => step.executor), ['claude-code', 'opencode']);
+  assert.deepEqual(records[0].trajectory.map(step => step.status), ['completed', 'completed']);
+  assert.equal(meta.mode, 'team:claude-code+opencode');
+});
+
+test('team 模式：默认协作执行器避开主执行器，可指定不同协作方', () => {
+  const task = LIVE_TASKS.find(item => item.id === 'live-approval-decision');
+  const fallback = teamStepsFor(task, { executorId: 'opencode' });
+  assert.deepEqual(fallback.map(step => step.executorId), ['opencode', 'claude-code']);
+  assert.deepEqual(fallback[1].dependsOn, [0]);
+  assert.deepEqual(fallback[1].verify, task.verify, '验收留在复核步骤，避免主执行自验');
+  const custom = teamStepsFor(task, { executorId: 'claude-code', teammateId: 'codex' });
+  assert.deepEqual(custom.map(step => step.executorId), ['claude-code', 'codex']);
 });

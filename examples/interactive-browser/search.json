@@ -1,0 +1,9 @@
+{
+  "name": "搜索：填关键词并提交",
+  "url": "{BASE}/search",
+  "steps": [
+    { "action": "fill", "selector": "#q", "value": "lagent" },
+    { "action": "submit", "selector": "#search-btn" },
+    { "action": "wait", "ms": 150 }
+  ]
+}

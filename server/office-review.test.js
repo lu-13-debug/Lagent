@@ -6,8 +6,6 @@ import JSZip from 'jszip';
 import { officeReviewReasons, watchOfficeDelivery } from './work/office-review.js';
 import { createTempDir, removeTempDir } from './test-temp.js';
 
-const wait = () => new Promise(resolve => setTimeout(resolve, 30));
-
 async function blankSlides(file) {
   const zip = new JSZip();
   zip.file('ppt/slides/slide1.xml', '<p:sld><p:cSld><p:spTree><p:sp><a:t>标题</a:t></p:sp></p:spTree></p:cSld></p:sld>');
@@ -29,11 +27,9 @@ test('交付物复核：不合格时写 attention 与原因，合格或非办公
     review: summary => ({ kind: 'review', summary }),
     now: () => '2026-12-13T00:00:00.000Z'
   });
-  call({ path: dir, workspaceProfile: 'code' });
-  await wait();
+  assert.equal(call({ path: dir, workspaceProfile: 'code' }), undefined, '非办公项目不做交付物复核');
   assert.equal(writes.length, 0, '非办公项目不做交付物复核');
-  call({ path: dir, workspaceProfile: 'office' });
-  await wait();
+  await call({ path: dir, workspaceProfile: 'office' });
   assert.equal(writes.length, 1);
   assert.equal(writes[0].status, 'completed');
   assert.equal(writes[0].stage, 'verify');
@@ -47,11 +43,10 @@ test('已失败或已删除的工单不再补 attention；原因最多三条', a
   const dir = createTempDir('lagent-office-review-stale-');
   t.after(() => removeTempDir(dir));
   const writes = [];
-  watchOfficeDelivery({
+  await watchOfficeDelivery({
     ticket: { id: 'gone' }, project: { path: dir, workspaceProfile: 'office' },
     readTicket: () => null, writeTicket: value => writes.push(value), review: summary => ({ summary })
   });
-  await wait();
   assert.equal(writes.length, 0);
   assert.deepEqual(officeReviewReasons({ deliverables: [{ status: 'needs_review', name: 'a.pptx', reasons: ['r1', 'r2', 'r3', 'r4'] }] }), ['r1', 'r2', 'r3']);
 });

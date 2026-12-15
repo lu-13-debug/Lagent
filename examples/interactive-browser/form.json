@@ -1,0 +1,10 @@
+{
+  "name": "表单填写：两个字段后提交",
+  "url": "{BASE}/form",
+  "steps": [
+    { "action": "fill", "selector": "#name", "value": "张三" },
+    { "action": "fill", "selector": "#email", "value": "zhang@example.com" },
+    { "action": "submit", "selector": "#submit" },
+    { "action": "wait", "ms": 150 }
+  ]
+}

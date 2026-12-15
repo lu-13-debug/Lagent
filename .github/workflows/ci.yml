@@ -31,5 +31,8 @@ jobs:
         run: npm run check:changed
 
       # 确定性黄金集不依赖模型或网络；失败会让 CI 变红，防止评测能力悄悄退化。
+      - name: 评测任务与 criteria 锁
+        run: npm run eval:criteria
+
       - name: 黄金集评测（30 条确定性任务）
         run: npm run eval:golden

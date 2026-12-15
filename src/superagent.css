@@ -3464,6 +3464,13 @@ html[data-theme="dark"] .sa-newchat kbd {
   gap: 10px;
 }
 
+.sa-plan-remember {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .sa-plan-auto {
   display: flex;
   align-items: flex-start;
@@ -9848,6 +9855,8 @@ body.sa-sidebar-resizing * {
 .sa-eval-report-rate { font-family: var(--sa-font-mono); font-size: var(--sa-fs-lg); }
 .sa-eval-report-meta, .sa-eval-report-time { color: var(--sa-5); font-size: var(--sa-fs-xs); white-space: nowrap; }
 .sa-eval-report-failed { margin: 0; padding: 0 11px 9px; color: var(--sa-danger); font-size: var(--sa-fs-xs); }
+.sa-eval-report-regression { margin: 0; padding: 0 11px 9px; color: var(--sa-5); font-size: var(--sa-fs-xs); }
+.sa-eval-report-categories { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 0; padding: 0 11px 9px; color: var(--sa-5); font-size: var(--sa-fs-xs); }
 .sa-eval-report-detail { border-top: 1px solid var(--sa-line); padding: 6px 11px 9px; }
 .sa-eval-report-detail p { display: grid; grid-template-columns: 42px minmax(120px, 1fr) auto; gap: 8px; margin: 3px 0; font-size: var(--sa-fs-xs); }
 .sa-eval-report-detail p > span:first-child { font-family: var(--sa-font-mono); color: var(--sa-5); }

@@ -43,22 +43,24 @@ function namedIn(goal, roster) {
   })?.id || '';
 }
 
-function scoreOf(agent, analysis, policy = {}, remembered = '') {
+function scoreOf(agent, analysis, policy = {}, remembered = '', learned = []) {
   const success = Number.isFinite(agent.reliability?.successRate) ? agent.reliability.successRate : 0.5;
   const preferred = Array.isArray(policy.preferredExecutors) ? policy.preferredExecutors : [];
   const index = preferred.indexOf(agent.id);
   const preference = remembered === agent.id ? 1 : index === -1 ? 0 : Math.max(0, 1 - index * 0.1);
+  const learnedIndex = Array.isArray(learned) ? learned.indexOf(agent.id) : -1;
+  const learnedPreference = learnedIndex === -1 ? 0 : Math.max(0, 1 - learnedIndex * 0.1);
   const cost = 1 - Math.max(0, Math.min(3, Number(agent.costTier) || 0)) / 3;
   const latency = 1 - Math.max(0, Math.min(3, Number(agent.latencyTier) || 0)) / 3;
   return 0.30 * DOMAIN_FIT(agent, analysis.domain)
     + 0.25 * DELIVERABLE_FIT(agent, analysis)
     + 0.20 * success
-    + 0.10 * preference
+    + (learnedIndex === -1 ? 0.10 * preference : 0.20 * learnedPreference)
     + 0.075 * cost
     + 0.075 * latency;
 }
 
-export function routeTask({ goal = '', analysis = {}, roster = [], project = null, policy = {}, nodes = [], askThreshold = 0.55 } = {}) {
+export function routeTask({ goal = '', analysis = {}, roster = [], project = null, policy = {}, nodes = [], askThreshold = 0.55, learnedPreferred = [] } = {}) {
   const risk = analysis.risk || 'read-only';
   const requiresApproval = ['external-send', 'destructive'].includes(risk);
   const reasonCodes = new Set();
@@ -96,7 +98,7 @@ export function routeTask({ goal = '', analysis = {}, roster = [], project = nul
     return { chosenExecutor: null, candidates: [], confidence: 0, reasonCodes: [...reasonCodes], requiresApproval, waitingNode: false, ask: analysis.ask || '没有可用执行器，请先配置 Agent。' };
   }
   const scored = candidates
-    .map(agent => ({ executorId: agent.id, score: Math.round(scoreOf(agent, analysis, policy, remembered) * 1000) / 1000, agent }))
+    .map(agent => ({ executorId: agent.id, score: Math.round(scoreOf(agent, analysis, policy, remembered, learnedPreferred) * 1000) / 1000, agent }))
     .sort((left, right) => right.score - left.score || left.agent.costTier - right.agent.costTier);
   // 前两名分差很小且成本不同时，选更便宜、可回滚的那个。
   if (scored.length > 1 && scored[0].score - scored[1].score < 0.08 && scored[1].agent.costTier < scored[0].agent.costTier) {

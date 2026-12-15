@@ -1309,7 +1309,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     if (!orchestratorPromise) {
       orchestratorPromise = import('./orchestrator/index.js')
         .then(module => {
-          const created = module.createOrchestrator({ engine, store, emit: publish });
+          const created = module.createOrchestrator({ engine, store, emit: publish, ownerId });
           created.markPaused();
           return created;
         })
@@ -1382,6 +1382,11 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     const plans = includePlans ? engine.listPlans(limit) : [];
     return { runs: runsWithConversation(mergeRuns(runs, plans, limit)) };
   }));
+  app.get('/api/work/decisions', runRoute(async req => {
+    const kind = typeof req.query?.kind === 'string' ? req.query.kind.trim() : (typeof req.query?.type === 'string' ? req.query.type.trim() : '');
+    const projectId = typeof req.query?.projectId === 'string' ? req.query.projectId.trim() : '';
+    return { events: engine.listDecisions({ projectId: projectId || null, kind: kind || null, limit: Number(req.query?.limit) || 50 }) };
+  }));
   app.post('/api/work/decisions/:id/override', runRoute(async req => {
     // 用户改选只更新决策事件，不直接换工单执行器；下一次规划会按新的偏好重新路由。
     const executorId = typeof req.body?.executorId === 'string' ? req.body.executorId.trim() : '';
@@ -1391,6 +1396,25 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     const event = engine.overrideRouting(String(req.params.id || '').trim(), { executorId, reason });
     if (!event) { const error = new Error('决策记录不存在'); error.status = 404; throw error; }
     return { event };
+  }));
+  app.get('/api/work/decision-rules', runRoute(async req => {
+    const projectId = typeof req.query?.projectId === 'string' ? req.query.projectId.trim() : '';
+    const type = typeof req.query?.type === 'string' ? req.query.type.trim() : '';
+    const status = typeof req.query?.status === 'string' ? req.query.status.trim() : '';
+    return { enabled: engine.decisionRulesEnabled(), rules: engine.listDecisionRules({ projectId: projectId || null, type: type || null, status: status || null, limit: Number(req.query?.limit) || 100 }) };
+  }));
+  app.post('/api/work/decision-rules', runRoute(async req => ({ rule: engine.createDecisionRule(req.body || {}) })));
+  app.post('/api/work/decision-rules/:id/confirm', runRoute(async req => ({ rule: engine.confirmDecisionRule(String(req.params.id || '').trim()) })));
+  app.post('/api/work/decision-rules/:id/retire', runRoute(async req => ({ rule: engine.retireDecisionRule(String(req.params.id || '').trim()) })));
+  app.get('/api/work/decision-policy', runRoute(async req => {
+    const projectId = typeof req.query?.projectId === 'string' ? req.query.projectId.trim() : '';
+    return { policy: engine.listDecisionAuto({ projectId }) };
+  }));
+  app.put('/api/work/decision-policy', runRoute(async req => {
+    const projectId = typeof req.body?.projectId === 'string' ? req.body.projectId.trim() : '';
+    if (!projectId) { const error = new Error('projectId 不能为空'); error.status = 400; throw error; }
+    const result = engine.setDecisionProjectAuto({ projectId, enabled: req.body?.enabled === true });
+    return { ...result, policy: engine.listDecisionAuto({ projectId }) };
   }));
   app.post('/api/work/route', runRoute(async req => {
     // 只读预览：前端和测试都能先看「会选谁、为什么」，不创建工单。
@@ -1457,6 +1481,14 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     if(req.body?.action==='handoff'){
       const result=engine.handoff(req.params.id,req.body?.input);
       return res.status(result.created?201:200).json({ticket:result.ticket});
+    }
+    if(req.body?.action==='undo_auto'){
+      try{
+        const result=engine.undoAutoDecision(req.params.id,{reason:req.body?.input?.reason??req.body?.reason});
+        return res.json({ticket:result.ticket,cancelled:result.cancelled,alreadyCancelled:result.alreadyCancelled});
+      }catch(error){
+        return res.status(error?.status||500).json({error:error?.message||'撤销自动选择失败',code:error?.code});
+      }
     }
     return res.json({ticket:engine.action(req.params.id,req.body?.action,req.body?.input)});
   });

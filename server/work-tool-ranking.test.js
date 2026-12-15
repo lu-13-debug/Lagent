@@ -52,3 +52,59 @@ test('工具 top-k：工具不足 k 个时保持原顺序，中文描述可命�
   assert.ok(scoreTool(tools[0], new Set(tokenizeToolText('天气'))) > 0);
   assert.deepEqual(tokenizeToolText('MCP 天气'), ['mcp', '天气']);
 });
+
+test('D2-2 偏好权重：无偏好或工具数不超过 k 时排序完全不变', () => {
+  const tools = [
+    ...Array.from({ length: 24 }, (_, index) => tool(`mcp__s__tool_${index}`, `通用工具 ${index}`)),
+    tool('mcp__a__alpha', '文件整理'),
+    tool('mcp__b__beta', '描述里带 alpha 的检索工具')
+  ];
+  const query = 'alpha';
+  const baseline = names(rankTools(tools, query, { k: 4 }));
+  assert.deepEqual(names(rankTools(tools, query, { k: 4, preferred: null, usage: null })), baseline);
+  assert.deepEqual(names(rankTools(tools, query, { k: 4, preferred: [], usage: {} })), baseline);
+  const small = tools.slice(0, 3);
+  const original = names(small);
+  assert.deepEqual(names(rankTools(small, query, { k: 16, preferred: ['mcp__s__tool_2'], usage: { mcp__s__tool_2: 99 } })), original, '工具不超过 top-k 时不重排');
+});
+
+test('D2-2 偏好权重：只加小权重，能提升常用工具但不能压过工具名/描述命中', () => {
+  const tools = [
+    ...Array.from({ length: 24 }, (_, index) => tool(`mcp__s__tool_${index}`, `通用工具 ${index}`)),
+    tool('mcp__a__alpha', '文件整理'),
+    tool('mcp__b__beta', '描述里带 alpha 的检索工具')
+  ];
+  const query = 'alpha';
+  const without = names(rankTools(tools, query, { k: 3 }));
+  assert.ok(!without.includes('mcp__s__tool_20'));
+  const preferred = names(rankTools(tools, query, { k: 3, preferred: ['mcp__s__tool_20'] }));
+  assert.ok(preferred.includes('mcp__a__alpha'), '工具名命中保留');
+  assert.ok(preferred.includes('mcp__b__beta'), '描述命中保留，偏好不能压过');
+  assert.ok(!preferred.includes('mcp__b__beta2'));
+  // k=1 时工具名命中必须压过偏好。
+  const top1 = names(rankTools(tools, query, { k: 1, preferred: ['mcp__s__tool_20'] }));
+  assert.deepEqual(top1, ['mcp__a__alpha']);
+  // 偏好可以把零分工具提升进 top-k。
+  const lifted = names(rankTools(tools, query, { k: 4, preferred: ['mcp__s__tool_20'] }));
+  assert.ok(lifted.includes('mcp__s__tool_20'), '偏好提升常用工具');
+  // usage 映射同样只加小权重，并受上限约束。
+  const byUsage = names(rankTools(tools, query, { k: 4, usage: { 'mcp__s__tool_21': 500, 'mcp__s__tool_20': 1 } }));
+  assert.ok(byUsage.includes('mcp__s__tool_21'));
+  assert.deepEqual(names(rankTools(tools, query, { k: 1, usage: { 'mcp__s__tool_21': 500 } })), ['mcp__a__alpha']);
+});
+
+test('D2-2 偏好权重：存在偏好时核心工具始终保留', () => {
+  const tools = [
+    ...Array.from({ length: 20 }, (_, index) => tool(`mcp__s__tool_${index}`, `通用工具 ${index}`)),
+    tool('read_file', '读取文件'),
+    tool('write_file', '写入文件')
+  ];
+  const query = '完全无关的任务';
+  const without = names(rankTools(tools, query, { k: 3 }));
+  assert.ok(!without.includes('read_file'), '无偏好时保持原有排序行为');
+  const withPreference = names(rankTools(tools, query, { k: 3, preferred: ['mcp__s__tool_5'] }));
+  assert.ok(withPreference.includes('read_file'));
+  assert.ok(withPreference.includes('write_file'));
+  assert.ok(withPreference.includes('mcp__s__tool_5'));
+  assert.equal(withPreference.length, 3);
+});

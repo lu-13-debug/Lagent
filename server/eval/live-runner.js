@@ -17,6 +17,7 @@ import { LIVE_TASKS } from './live.js';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const TERMINAL = new Set(['completed', 'failed', 'blocked', 'cancelled']);
 const RELAY_SUFFIX = '\n\n上一轮 Agent 已经尝试完成这个任务。请先检查当前目录的交付物：不满足要求就修改或补齐；已经满足就不要改动。不要运行命令，验收由外层执行。';
+const REVIEW_SUFFIX = '\n\n另一个 Agent 已经尝试完成这个任务。请先检查当前目录的交付物：不满足要求就修改或补齐；已经满足就不要改动。不要运行命令，验收由外层执行。';
 
 async function until(check, { timeoutMs = 60000, intervalMs = 500 } = {}) {
   const deadline = Date.now() + timeoutMs;
@@ -37,6 +38,25 @@ function buildExecutor(id, { store, cwd, timeoutMs }) {
   if (id === 'claude-code') return claudeCodeExecutor({ store, cwd, timeoutMs });
   if (LOCAL_AGENT_IDS.includes(id)) return localAgentExecutor(id, { store, cwd, timeoutMs });
   throw new Error(`不支持的评测执行器：${id}（可用：${liveExecutorIds().join('、')}）`);
+}
+
+export function defaultTeammate(executorId) {
+  return executorId === 'opencode' ? 'claude-code' : 'opencode';
+}
+
+// 显式写了 steps 的任务按原分工跑；其余 30 条任务自动拆成「主执行 + 另一执行器复核」两步。
+export function teamStepsFor(task, { executorId = 'claude-code', teammateId = '' } = {}) {
+  if (Array.isArray(task?.steps) && task.steps.length) return task.steps;
+  const reviewer = teammateId || defaultTeammate(executorId);
+  return [
+    { executorId, text: task.goal },
+    {
+      executorId: reviewer,
+      dependsOn: [0],
+      text: `${task.goal}${REVIEW_SUFFIX}`,
+      ...(task.verify ? { verify: task.verify } : {})
+    }
+  ];
 }
 
 export function writeSeed(workDir, seed) {
@@ -63,6 +83,7 @@ export async function runLiveEval({
   relay = false,
   relayExecutorId = executorId,
   team = false,
+  teammateId = '',
   root = os.tmpdir(),
   model = '',
   maxTurns = 12,
@@ -91,8 +112,9 @@ export async function runLiveEval({
     const workDir = fs.mkdtempSync(path.join(root, 'lagent-live-work-'));
     writeSeed(workDir, task.seed);
     const store = new Store(dataDir);
+    const teamSteps = team ? teamStepsFor(task, { executorId, teammateId }) : [];
     const runIds = team
-      ? [...new Set((task.steps || []).map(step => step.executorId || executorId))]
+      ? [...new Set(teamSteps.map(step => step.executorId || executorId))]
       : [...new Set([executorId, ...(relay ? [relayExecutorId] : [])])];
     for (const id of runIds) metaIds.add(id);
     const executors = runIds.map(id => executorFactory(id, { store, cwd: workDir, timeoutMs }));
@@ -148,12 +170,11 @@ export async function runLiveEval({
     try {
       if (executorId !== 'scripted' || team) workDirProject = engine.importProject({ path: workDir, name: `eval-${task.id}`.slice(0, 80) }).project;
       if (team) {
-        if (!Array.isArray(task.steps) || !task.steps.length) throw new Error('该任务没有 team 步骤');
         const planned = engine.plan({
           goal: task.goal,
           projectId: workDirProject.id,
           autoRun: true,
-          steps: task.steps.map(step => ({
+          steps: teamSteps.map(step => ({
             executorId: step.executorId || executorId,
             text: step.text,
             dependsOn: Array.isArray(step.dependsOn) ? step.dependsOn : [],
@@ -166,7 +187,7 @@ export async function runLiveEval({
           if (!current) return false;
           if (current.acceptance) return true;
           // 有验收的步骤 completed 之后还要等自动验收，不能提前判结束。
-          if (task.steps[step.index]?.verify && !['failed', 'blocked', 'cancelled'].includes(current.status)) return false;
+          if (teamSteps[step.index]?.verify && !['failed', 'blocked', 'cancelled'].includes(current.status)) return false;
           return TERMINAL.has(current.status);
         }), { intervalMs, timeoutMs: timeoutMs * 2 + 60000 });
         if (!settled) error = '等待团队任务结束超时';
@@ -220,7 +241,7 @@ export async function runLiveEval({
   return {
     results, records, summary, report: reportOf(records),
     meta: {
-      executorId, relay, team, ...(relay ? { relayExecutorId } : {}),
+      executorId, relay, team, ...(team && teammateId ? { teammateId } : {}), ...(relay ? { relayExecutorId } : {}),
       model: model || 'default', maxTurns, timeoutMs,
       mode: team ? `team:${[...metaIds].join('+')}` : relay ? `live:${executorId}+${relayExecutorId}` : `live:${executorId}`
     }

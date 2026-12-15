@@ -1,28 +1,28 @@
 /* ==========================================================================
-   Lagent 2.0 · IA 视觉层（M8）
+   Lagent 3.0 · 控制面视觉层
    只在 .sa-shell-v2.sa-ia 下生效；?ui.iaVisual=0 时整层不参与。
-   设计源：D:\workspace\lagent-ia-prototype\index.html 的 :root 与组件处理。
+   3.0 方向：冷灰石墨底、单一青绿信号色、无衬线层级、10–12px 容器圆角。
    组件层不写硬编码色值，颜色一律经 --sa-* 取。
    ========================================================================== */
 
 /* 1. Tokens ---------------------------------------------------------------- */
 .sa-shell-v2.sa-ia {
-  --sa-ia-bg: #f2f0e9;
-  --sa-ia-surface: #fbfaf7;
-  --sa-ia-surface-2: #f6f4ee;
-  --sa-ia-surface-3: #efede5;
-  --sa-ia-ink: #1e1d19;
-  --sa-ia-ink-2: #4c4a43;
-  --sa-ia-muted: #7a766b;
-  --sa-ia-line: #e3dfd3;
-  --sa-ia-line-strong: #d6d1c2;
-  --sa-ia-accent: #9b3f2e;
-  --sa-ia-accent-2: #b85a43;
-  --sa-ia-accent-soft: #f3e4de;
-  --sa-ia-ok: #3d7a52;
-  --sa-ia-warn: #a56a22;
-  --sa-ia-danger: #a33b3b;
-  --sa-ia-chip: #ece8dc;
+  --sa-ia-bg: #edf0f2;
+  --sa-ia-surface: #ffffff;
+  --sa-ia-surface-2: #f4f6f7;
+  --sa-ia-surface-3: #e8ecef;
+  --sa-ia-ink: #12171b;
+  --sa-ia-ink-2: #525e68;
+  --sa-ia-muted: #5f6a74;
+  --sa-ia-line: #dfe4e8;
+  --sa-ia-line-strong: #c4cdd4;
+  --sa-ia-accent: #0f766e;
+  --sa-ia-accent-2: #0b5f59;
+  --sa-ia-accent-soft: #e4f2f0;
+  --sa-ia-ok: #157a4a;
+  --sa-ia-warn: #925a06;
+  --sa-ia-danger: #b42318;
+  --sa-ia-chip: #eef1f3;
 
   --sa-bg: var(--sa-ia-bg);
   --sa-canvas: var(--sa-ia-bg);
@@ -49,9 +49,9 @@
   --sa-neutral-soft: var(--sa-ia-chip);
   --sa-chip: var(--sa-ia-chip);
 
-  --sa-shadow-sm: 0 1px 2px rgb(60 50 30 / .05);
-  --sa-shadow-md: 0 1px 2px rgb(60 50 30 / .05), 0 10px 28px rgb(60 50 30 / .05);
-  --sa-shadow-lg: 0 18px 44px rgb(0 0 0 / .18);
+  --sa-shadow-sm: 0 1px 2px rgb(18 23 27 / .04);
+  --sa-shadow-md: 0 2px 4px rgb(18 23 27 / .04), 0 12px 30px -12px rgb(18 23 27 / .16);
+  --sa-shadow-lg: 0 18px 48px -24px rgb(18 23 27 / .22);
   --sa-ring: 0 0 0 3px color-mix(in srgb, var(--sa-ia-accent) 18%, transparent);
 
   --sa-fs-badge: 11px;
@@ -59,48 +59,48 @@
   --sa-fs-xs: 12.5px;
   --sa-fs-sm: 13px;
   --sa-fs-base: 14px;
-  --sa-fs-md: 14px;
+  --sa-fs-md: 14.5px;
   --sa-fs-lg: 15.5px;
-  --sa-fs-xl: 16.5px;
-  --sa-fs-2xl: 22.5px;
-  --sa-fs-3xl: 30px;
-  --sa-fs-display: 30px;
+  --sa-fs-xl: 17px;
+  --sa-fs-2xl: 23px;
+  --sa-fs-3xl: 31px;
+  --sa-fs-display: 31px;
 
   --sa-r-xs: 6px;
-  --sa-r-sm: 7px;
-  --sa-r-md: 8px;
+  --sa-r-sm: 8px;
+  --sa-r-md: 10px;
   --sa-r-lg: 12px;
-  --sa-r-xl: 14px;
+  --sa-r-xl: 16px;
   --sa-r-full: 999px;
 
-  --sa-topbar: 48px;
+  --sa-topbar: 52px;
   --sa-ease: cubic-bezier(.2, .8, .2, 1);
   --sa-fast: 130ms var(--sa-ease);
   --sa-base: 160ms var(--sa-ease);
 }
 
 html[data-theme="dark"] .sa-shell-v2.sa-ia {
-  --sa-ia-bg: #0e100f;
-  --sa-ia-surface: #161917;
-  --sa-ia-surface-2: #1c201d;
-  --sa-ia-surface-3: #222723;
-  --sa-ia-ink: #e9e7e0;
-  --sa-ia-ink-2: #c3c1b8;
-  --sa-ia-muted: #8f958d;
-  --sa-ia-line: #262b27;
-  --sa-ia-line-strong: #333a34;
-  --sa-ia-accent: #d18a4d;
-  --sa-ia-accent-2: #e0a36b;
-  --sa-ia-accent-soft: #2a2119;
-  --sa-ia-ok: #6fae83;
-  --sa-ia-warn: #d3a05c;
-  --sa-ia-danger: #d17373;
-  --sa-ia-chip: #242925;
+  --sa-ia-bg: #0b0f12;
+  --sa-ia-surface: #11171b;
+  --sa-ia-surface-2: #161e23;
+  --sa-ia-surface-3: #1d272d;
+  --sa-ia-ink: #e9eef1;
+  --sa-ia-ink-2: #a7b3bb;
+  --sa-ia-muted: #8d9aa3;
+  --sa-ia-line: #26323a;
+  --sa-ia-line-strong: #394a55;
+  --sa-ia-accent: #2dd4bf;
+  --sa-ia-accent-2: #5eead4;
+  --sa-ia-accent-soft: #0f2f2c;
+  --sa-ia-ok: #4ade80;
+  --sa-ia-warn: #fbbf24;
+  --sa-ia-danger: #f87171;
+  --sa-ia-chip: #1a2329;
 
-  --sa-on-accent: #17120d;
-  --sa-shadow-sm: 0 1px 2px rgb(0 0 0 / .3);
-  --sa-shadow-md: 0 1px 2px rgb(0 0 0 / .3), 0 12px 32px rgb(0 0 0 / .25);
-  --sa-shadow-lg: 0 18px 44px rgb(0 0 0 / .45);
+  --sa-on-accent: #042f2b;
+  --sa-shadow-sm: 0 1px 2px rgb(0 0 0 / .35);
+  --sa-shadow-md: 0 2px 4px rgb(0 0 0 / .25), 0 14px 34px -12px rgb(0 0 0 / .5);
+  --sa-shadow-lg: 0 20px 50px -24px rgb(0 0 0 / .7);
 }
 
 /* 2. 壳体 ---------------------------------------------------------------- */

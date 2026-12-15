@@ -145,3 +145,25 @@
 - 步骤与验收：#0 model coordination completed；#1 claude-code implement completed；#2 model document completed，`officeArtifacts=['docx']`，artifacts passed；#3 codex verify completed（`npm test`，exit 0，passed）；#4 codex verify completed（docx artifacts passed）；#5 claude-code verify completed（docx artifacts passed）；#6 model synthesis completed。无 blocked。
 - 产物：`deliverables/capabilities.docx`（5126 bytes，25 段，正文 991 字），含 `slugify`、`todos`、`report` 三个关键词；`manifest.json` 状态 `ready`，`review=ready`；`deliverables/` 只有 docx 与 manifest，无代码文件。
 - 脚本内容断言：`docx 正文：capabilities.docx · 25 段 · 991 字 · 关键词 slugify/todos/report`；**1/1 通过，exit 0**；墙钟 327s，步骤累计 776s，并行度 2.37x。
+
+## 2026-12-15 收尾记录（R2-5 / 评测 / 质量门禁 / 决策记忆 P0）
+
+- 可交互浏览器本地真实站点联调：新增 `scripts/browser-site-fixture.mjs` 与 `examples/interactive-browser/{search,form,paginate}.json`，`server/interactive-browser-local.test.js` 用本机 Chrome 跑通搜索/表单/分页，验证提交前无副作用、批准后提交、验证码/重定向拦截不被绕过；修复等待审批时页面会话被重建的问题——审批期间保留同一页面，批准后同页同一步续跑，会话丢失时明确提示重新运行（`server/work/executors/interactive-browser.js`、`server/interactive-browser.test.js`、`server/interactive-browser-local.test.js`、`docs/code-office-agent-plan.md`、`docs/api-contract.md`）。
+- 评测体系 Phase 4/5/6：`live-runner.js` 的 team 模式支持给无 `steps` 的 30 条任务自动拆「主执行 + 另一执行器复核」并支持 `--teammate`；评测报告补五类分类通过率与同模式回归/改善项并在运行页面板展示；新增 `server/eval/criteria-lock.js`、`criteria-lock.json`、`scripts/eval-criteria.mjs` 锁定 60 条任务 criteria 并要求判分变化同步修改 criteria，CI 增加 `npm run eval:criteria`；新增 `.github/workflows/eval-weekly.yml` 每周真实模型 A/B 骨架（缺凭据/CLI 时明确跳过，未伪造结果）（`server/eval/live-runner.js`、`scripts/eval-live.mjs`、`server/eval/reports.js`、`src/components/EvalReportsPanel.tsx`、`src/superagent.ts`、`server/eval/criteria-lock.js`、`server/eval/live.test.js`、`server/eval/reports.test.js`、`server/eval/criteria-lock.test.js`、`.github/workflows/ci.yml`、`.github/workflows/eval-weekly.yml`、`package.json`）。
+- 质量门禁 Phase 1/3：新增 `.planning/2026-12-06-quality-gate/mobile-acceptance-checklist.md` 供用户在真机逐项验收（未代勾）；核对 2.6.0 版本号/CHANGELOG/Android versionCode/APK 产物/回退开关/旧深链，发布说明补充真机未测声明与桌面 2.6.0 安装包缺失事实。
+- 决策记忆 P0（默认关闭）：`LAGENT_DECISION_LOG=1` 时 `suggestPlan` 返回 `suggestionId` 并记录建议事件，`startPlan` 关联最终计划与 `diffPlanSteps` 结构化差异（脱敏），`detail` 返回只读 `decisionBasis` 供工单视图展示；`GET /api/work/decisions` 按 owner/项目/kind 查询；`LAGENT_DECISION_RETENTION_DAYS` 默认 90、0 不清理，清理并入 `recover()`；关闭开关时行为不变、读取返回空；测试 `server/decision-memory.test.js` 9/9 通过；AGENTS.md 与 `docs/decision-memory-proposal.md` 状态更新为 P0 完成、P1+ 暂缓（后续已在 2026-12-15 启动并完成 P1，见文末跟进记录）（`server/work/decision-memory.js`、`server/work/decision-log.js`、`server/work/engine.js`、`server/work/routes.js`、`src/api.ts`、`src/superagent.ts`、`src/components/SuperAgentShell.tsx`、`src/v3.css`、`docs/api-contract.md`）。
+
+## 2026-12-15 跟进收尾（评测回归归因 / 质量门禁 3.2b 证据 / 每周 workflow / 决策记忆 P1）
+
+- 决策记忆 P1（D1-1 至 D1-7）已完成（补记上一轮结果）：新增 `server/work/task-signature.js`、`server/work/decision-rules.js`、`scripts/eval-decision.mjs`，规则复用 `entities` 的 `decision-rule` 集合，默认关闭、只生成候选或注入已确认偏好、不自动执行/不代签审批；`docs/decision-memory-proposal.md` 状态 12/20（P0 5/5、P1 7/7）；P2/P3 仍暂缓未启动。
+- 团队评测回归归因：单条复现 `live-slides-title` 通过（37,978ms / 37,080 tokens），`live-slides-theme` 单条出现 1 次失败、2 次通过（两步均 completed，无 error/超时/权限问题）；归因为模型输出格式波动叠加字面判分严格性，非编排/交接/路径/权限缺陷；未改任务定义、criteria、期望值或黄金集。
+- 质量门禁 3.2b：核实已安装 `D:\lagent\Lagent\Lagent.exe` 存在且 `NotSigned`、卸载注册表 `Lagent 2.6.0`、`desktop.log` 记录 2.6.0 / Electron 45.0.0 启动、已连接 Lagent 服务、本机执行节点已启动、当前进程已退出；首次安装 SmartScreen/杀软提示、向导路径、界面预置 `https://lagent.site` 与 `/api/runtime` 版本显示仍待人工确认，3.2b 保持未勾。
+- 每周评测 workflow 本地校验：修复 `.github/workflows/eval-weekly.yml` 中任务部分失败会中断 relay/A/B 与回归时跳过 artifact 上传的问题；新增 `server/eval/weekly-workflow.test.js`；本地模拟缺凭据/缺 CLI 跳过且不写占位报告，有凭据只验证命令拼装与回归退出码，未在 GitHub Actions 真跑，Phase 6 复选框保持未勾；真实外部站点联调仍需实际 URL、允许域名白名单与临时凭据环境变量，保持未勾。
+
+## 2026-12-15 2.7.0 发版收尾（图标 / 取消项 / 决策记忆 P2–P3）
+
+- 图标与 3.0 视觉统一：重绘 `build/icon.svg` 与 `build/icon-maskable.svg`（石墨底 + 青绿信号节点），`scripts/generate-icons.mjs` 生成桌面 ICO/PNG、托盘、网页 favicon、PWA 普通/maskable 与 Android 各密度 launcher；Android 自适应前景与背景色同步为 `#0B0E11` + `#2DD4BF/#E9EEF1/#8D9AA3`，manifest 主题色改为 `#edf0f2`；未改 3.0 色板/字号/圆角/布局与 `iaVisual` 默认关闭。
+- 决策记忆 P2–P3 与验收补记：完成 D2-1 至 D2-5、D3-1 至 D3-3（20/20）；D2-4 撤销 toast 用本地 Playwright 核实（约 3.1s 可见、4.6s 后消失），结果记录在 `artifacts/d2-ui/toast-verification.json`；`office-review` 与 `work-heartbeat` 时序测试改为异步等待/轮询稳定。
+- 计划调整：`docs/code-office-agent-plan.md` 将 R0-9 与 R1-3 标为「已取消」（用户确认取消两方向），保留编号与历史记录；顶部状态改为 24 项已完成、2 项已取消。
+- 版本与发版文档：`package.json` / `package-lock.json` 2.7.0；`mobile/android/app/build.gradle` versionName 2.7.0 / versionCode 20700；新增 `docs/releases/v2.7.0.md` 与 `CHANGELOG.md` 2.7.0；发布说明保留手机真机未测、外部站点未联调、每周 workflow 未真跑、安装包未签名等限制。
+- 最终验证：`npm run check:changed` 通过（`tests 1467 / pass 1467 / fail 0`）；`npm run eval:golden` 30/30；`node scripts/eval-criteria.mjs` 锁一致 60 条；`node scripts/eval-decision.mjs --guardrail --fixture --json` `passed: true`。

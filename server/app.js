@@ -156,7 +156,7 @@ export function createApp(options = {}) {
     const claudeCode = claudeCodeExecutor({ store, cwd: workCwd, binary: process.env.LAGENT_CLAUDE_CLI, ...cliTimeout });
     const localAgents = options.cloud ? [] : localAgentExecutors({ store, cwd: workCwd, ...cliTimeout });
     const browser = browserExecutor({ store });
-    const interactiveBrowser = interactiveBrowserExecutor({ store });
+    const interactiveBrowser = interactiveBrowserExecutor({ store, masterKey: configuredMasterKey });
     const github = githubExecutor({ store, fetchImpl: options.fetchImpl || fetch });
     // 联网搜索：Tavily / Brave / SearXNG 三选一；没有配置时注册为不可用，路由会退回 GitHub 或浏览器。
     const webSearch = webSearchExecutor({ store, fetchImpl: options.fetchImpl || fetch, environment: process.env });
@@ -173,6 +173,7 @@ export function createApp(options = {}) {
     const modelAgent = modelExecutor({
       store,
       cwd: workCwd,
+      ownerId: options.userId || 'local',
       context: () => {
         const captured = modelHub.captureWorkflow();
         const stage = captured?.stages?.plan;

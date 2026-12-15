@@ -1,4 +1,5 @@
 // 从 build/icon.svg 生成 Windows 图标、PWA 图标与网页 favicon。
+// Maskable 图标使用独立满铺底稿 build/icon-maskable.svg，避免透明圆角被系统裁切。
 // 优先使用本机 Edge（Playwright channel: msedge），不可用时回退内置 Chromium。
 // 用法：node scripts/generate-icons.mjs
 import fs from 'node:fs';
@@ -8,6 +9,7 @@ import { chromium } from '@playwright/test';
 const root = path.resolve(import.meta.dirname, '..');
 const svgPath = path.join(root, 'build', 'icon.svg');
 const svg = fs.readFileSync(svgPath, 'utf8');
+const maskableSvg = fs.readFileSync(path.join(root, 'build', 'icon-maskable.svg'), 'utf8');
 const sizes = [16, 24, 32, 48, 64, 72, 96, 128, 144, 192, 256, 512];
 const outDir = path.join(root, 'build');
 
@@ -27,10 +29,17 @@ try {
     await page.close();
   }
 
+  // Maskable PWA 图标：满铺背景 + 安全区图形。
+  const maskablePage = await browser.newPage({ viewport: { width: 512, height: 512 }, deviceScaleFactor: 1 });
+  await maskablePage.setContent(`<!doctype html><style>html,body{margin:0;background:#0b0e11;overflow:hidden}svg{display:block}</style>${maskableSvg}`);
+  await maskablePage.screenshot({ path: path.join(outDir, 'icon-512-maskable.png') });
+  await maskablePage.close();
+
   // 预览图：浅色/深色背景上的多尺寸对比。
-  const previewPage = await browser.newPage({ viewport: { width: 900, height: 260 }, deviceScaleFactor: 2 });
-  const cell = size => `<div style="text-align:center"><img src="data:image/png;base64,${fs.readFileSync(path.join(outDir, `icon-${size}.png`)).toString('base64')}" width="${size}" height="${size}" style="display:block;margin:0 auto 6px"><small style="color:#777">${size}</small></div>`;
-  await previewPage.setContent(`<!doctype html><body style="margin:0;background:#f5f6fa;font-family:Segoe UI,sans-serif;display:flex;gap:22px;align-items:flex-end;padding:40px">${[16, 24, 32, 48, 64, 128, 256].map(cell).join('')}</body>`);
+  const previewPage = await browser.newPage({ viewport: { width: 900, height: 700 }, deviceScaleFactor: 2 });
+  const cell = (size, bg) => `<div style="text-align:center"><img src="data:image/png;base64,${fs.readFileSync(path.join(outDir, `icon-${size}.png`)).toString('base64')}" width="${size}" height="${size}" style="display:block;margin:0 auto 6px"><small style="color:${bg === '#f4f6f7' ? '#5f6a74' : '#a7b3bb'}">${size}</small></div>`;
+  const row = bg => [16, 24, 32, 48, 64, 128, 256].map(size => cell(size, bg)).join('');
+  await previewPage.setContent(`<!doctype html><body style="margin:0;font-family:Segoe UI,sans-serif;display:flex;flex-direction:column;gap:18px;padding:28px 34px"><div style="background:#f4f6f7;border-radius:14px;display:flex;gap:22px;align-items:flex-end;padding:28px 34px">${row('#f4f6f7')}</div><div style="background:#000000;border-radius:14px;display:flex;gap:22px;align-items:flex-end;padding:28px 34px">${row('#000000')}</div></body>`);
   await previewPage.screenshot({ path: path.join(outDir, 'icon-sizes-check.png') });
   await previewPage.close();
 } finally {
@@ -47,7 +56,7 @@ const publicDir = path.join(root, 'public');
 for (const [from, to] of [
   ['icon-192.png', 'icon-192.png'],
   ['icon-512.png', 'icon-512.png'],
-  ['icon-512.png', 'icon-512-maskable.png'],
+  ['icon-512-maskable.png', 'icon-512-maskable.png'],
 ]) {
   fs.copyFileSync(path.join(outDir, from), path.join(publicDir, to));
 }

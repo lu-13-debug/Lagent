@@ -73,6 +73,14 @@ export function EvalReportsPanel() {
             <span className="sa-eval-report-time">{when(row.at)}</span>
           </button>
           {row.summary.failed > 0 && <p className="sa-eval-report-failed">失败：{row.failed.join('、') || `${row.summary.failed} 条`}</p>}
+          {row.regression && (row.regression.regressed.length > 0 || row.regression.improved.length > 0) && <p className="sa-eval-report-regression">
+            {row.regression.regressed.length > 0 && <>回归：{row.regression.regressed.join('、')} </>}
+            {row.regression.improved.length > 0 && <>改善：{row.regression.improved.join('、')}</>}
+          </p>}
+          {row.summary.byCategory && Object.keys(row.summary.byCategory).length > 0 && <p className="sa-eval-report-categories">
+            {Object.entries(row.summary.byCategory).map(([name, category]) =>
+              <span key={name}>{name} {percent(category.passRate)}（{category.passed}/{category.total}）</span>)}
+          </p>}
           {openId === row.id && detail && <div className="sa-eval-report-detail">
             {detail.records.map((record, index) => <p key={`${record.taskId || index}`} className={record.passed ? 'is-passed' : 'is-failed'}>
               <span>{record.passed ? 'PASS' : 'FAIL'}</span>

@@ -102,7 +102,7 @@ export function RailWorkbench({ taskKey, open, onOpen, onClose, counts = {}, slo
   };
 
   if (!open) {
-    return <button type="button" className="sa-inspector-tab sa-workbench-tab" aria-label="展开工作台" title="展开工作台" onClick={onOpen}>工作</button>;
+    return <button type="button" className="sa-inspector-tab sa-workbench-tab" aria-label="展开工作台" title="展开工作台" onClick={onOpen}>工作台</button>;
   }
 
   const activeLabel = RAIL_TAB_LABELS[state.tab];
@@ -139,7 +139,7 @@ export function RailWorkbench({ taskKey, open, onOpen, onClose, counts = {}, slo
       }}
     />
     <header className="sa-inspector-head">
-      <div><span className="sa-eyebrow">工作台</span><h2>{activeLabel}</h2></div>
+      <div className="sa-workbench-heading"><span className="sa-workbench-live" aria-hidden="true" /><h2>工作台</h2><span className="sa-workbench-current">{activeLabel}</span></div>
       <button type="button" className="sa-icon" aria-label="收起工作台" title="收起工作台" onClick={onClose}><ChevronRight size={15} /></button>
     </header>
     <RailTabs active={state.tab} counts={counts} onChange={switchTab} />

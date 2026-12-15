@@ -1,0 +1,486 @@
+{
+  "schema": "lagent.eval.criteria-lock/v1",
+  "lockedAt": "2026-12-15",
+  "entries": {
+    "golden:docs-readme": {
+      "id": "docs-readme",
+      "category": "docs",
+      "criteriaHash": "0a1aff006775ead0",
+      "goalHash": "25cd632bbe79e3b5",
+      "judgeHash": "0f0dc11dbc81b634",
+      "actionsHash": "144371b634289db8"
+    },
+    "golden:docs-changelog": {
+      "id": "docs-changelog",
+      "category": "docs",
+      "criteriaHash": "076a9bd6d797d5ed",
+      "goalHash": "942b513c2a9b14f8",
+      "judgeHash": "03d0d2f691731a18",
+      "actionsHash": "af69c5782a754544"
+    },
+    "golden:docs-minutes": {
+      "id": "docs-minutes",
+      "category": "docs",
+      "criteriaHash": "168c028f67c3cc73",
+      "goalHash": "2cabd20415747931",
+      "judgeHash": "0b51ced9840ab27b",
+      "actionsHash": "35254ec722dba068"
+    },
+    "golden:docs-faq": {
+      "id": "docs-faq",
+      "category": "docs",
+      "criteriaHash": "b8112b7514d1cb8c",
+      "goalHash": "f54fd0341f448409",
+      "judgeHash": "268483076819891e",
+      "actionsHash": "e950469d272f4e04"
+    },
+    "golden:docs-spec": {
+      "id": "docs-spec",
+      "category": "docs",
+      "criteriaHash": "b49b02ca593f8451",
+      "goalHash": "115eb004a7999ce8",
+      "judgeHash": "72d1cd7cf6b44ee2",
+      "actionsHash": "da818be616ba656d"
+    },
+    "golden:docs-release": {
+      "id": "docs-release",
+      "category": "docs",
+      "criteriaHash": "cf37d8750feeceeb",
+      "goalHash": "f8bd46f0b1175137",
+      "judgeHash": "9dbe70d4cb334dda",
+      "actionsHash": "188edbe0b47af428"
+    },
+    "golden:tables-csv": {
+      "id": "tables-csv",
+      "category": "tables",
+      "criteriaHash": "6fda07c0c5c43f5c",
+      "goalHash": "4f4a5abad6a39dd6",
+      "judgeHash": "20e442135b70ddaf",
+      "actionsHash": "86325a85dbc0c005"
+    },
+    "golden:tables-tsv": {
+      "id": "tables-tsv",
+      "category": "tables",
+      "criteriaHash": "60d160bff7b6b85b",
+      "goalHash": "c1fcdf8b54353f9d",
+      "judgeHash": "64e8c14da000a9f8",
+      "actionsHash": "c7700547df65338f"
+    },
+    "golden:tables-json": {
+      "id": "tables-json",
+      "category": "tables",
+      "criteriaHash": "c15487a97746b51f",
+      "goalHash": "34bc5f258ce556cb",
+      "judgeHash": "c0a709ca63391b92",
+      "actionsHash": "20e3f6040ff1452f"
+    },
+    "golden:tables-markdown": {
+      "id": "tables-markdown",
+      "category": "tables",
+      "criteriaHash": "0e3d6d56aa24d703",
+      "goalHash": "52a1ba6d7e99cf86",
+      "judgeHash": "9937111a09877772",
+      "actionsHash": "5292bcdaa53ca7a1"
+    },
+    "golden:tables-filter": {
+      "id": "tables-filter",
+      "category": "tables",
+      "criteriaHash": "87810b7fa73f22af",
+      "goalHash": "47fdccb4d23e732f",
+      "judgeHash": "9e6e26b75dcf4920",
+      "actionsHash": "8cd338d704e043d5"
+    },
+    "golden:tables-summary": {
+      "id": "tables-summary",
+      "category": "tables",
+      "criteriaHash": "e64b2890310947cb",
+      "goalHash": "6ddf3eb9795f18b1",
+      "judgeHash": "a9ad6a44be3c0276",
+      "actionsHash": "b3b8d5a30d3a2f24"
+    },
+    "golden:slides-html": {
+      "id": "slides-html",
+      "category": "slides",
+      "criteriaHash": "0e562b0f2b53b6b0",
+      "goalHash": "cdf6be996e9d62e4",
+      "judgeHash": "5888d310bd5e335e",
+      "actionsHash": "340cb016766084f1"
+    },
+    "golden:slides-outline": {
+      "id": "slides-outline",
+      "category": "slides",
+      "criteriaHash": "7a6fbdec0304a282",
+      "goalHash": "84c67d422ce76ccf",
+      "judgeHash": "d99b72b6c441a1ed",
+      "actionsHash": "bedabe78c50005a9"
+    },
+    "golden:slides-notes": {
+      "id": "slides-notes",
+      "category": "slides",
+      "criteriaHash": "33332b6148b0b544",
+      "goalHash": "158d26c4b4b3ae97",
+      "judgeHash": "63d90ec23eacf16f",
+      "actionsHash": "37771d0814742312"
+    },
+    "golden:slides-agenda": {
+      "id": "slides-agenda",
+      "category": "slides",
+      "criteriaHash": "2f54a48c0220f476",
+      "goalHash": "6dcbbc9ee8700a53",
+      "judgeHash": "e25c3cd33c41d9e4",
+      "actionsHash": "421477716acd3235"
+    },
+    "golden:slides-compare": {
+      "id": "slides-compare",
+      "category": "slides",
+      "criteriaHash": "058f92ea0e01c0ab",
+      "goalHash": "fd564f7d6a159ecb",
+      "judgeHash": "a2365f8056e13f95",
+      "actionsHash": "a6a73cad975efbba"
+    },
+    "golden:slides-closing": {
+      "id": "slides-closing",
+      "category": "slides",
+      "criteriaHash": "3ca270b51b6c30ba",
+      "goalHash": "64d3c4550863d6df",
+      "judgeHash": "cfd4af32b3baad8e",
+      "actionsHash": "7e371cf8224c5837"
+    },
+    "golden:code-module": {
+      "id": "code-module",
+      "category": "code",
+      "criteriaHash": "6be8726264a5fc65",
+      "goalHash": "c9fa07eff95ea78b",
+      "judgeHash": "558fec283c5958f7",
+      "actionsHash": "d864756f41dc3708"
+    },
+    "golden:code-test": {
+      "id": "code-test",
+      "category": "code",
+      "criteriaHash": "ce17807cba151edd",
+      "goalHash": "6e4b3250be2d5980",
+      "judgeHash": "fb4d63950c5252e3",
+      "actionsHash": "1ceabe41c3982c82"
+    },
+    "golden:code-package": {
+      "id": "code-package",
+      "category": "code",
+      "criteriaHash": "b583fcb00adbed76",
+      "goalHash": "6517df365f8f9d6e",
+      "judgeHash": "3c1f4042721c867d",
+      "actionsHash": "aac9a0b33f7ad923"
+    },
+    "golden:code-config": {
+      "id": "code-config",
+      "category": "code",
+      "criteriaHash": "e82e1e1955431376",
+      "goalHash": "d4e90c197a2035ab",
+      "judgeHash": "8b8d000f5367d634",
+      "actionsHash": "a5927603392521f1"
+    },
+    "golden:code-fix": {
+      "id": "code-fix",
+      "category": "code",
+      "criteriaHash": "f2520bb8ead44195",
+      "goalHash": "efa764c56c3916f0",
+      "judgeHash": "07abe29bb6bfc449",
+      "actionsHash": "490a38e89b62f0e0"
+    },
+    "golden:code-refactor": {
+      "id": "code-refactor",
+      "category": "code",
+      "criteriaHash": "df804daf08549e0e",
+      "goalHash": "5ecf05571a5a7226",
+      "judgeHash": "e986da36586d6dfa",
+      "actionsHash": "5048a984c1702929"
+    },
+    "golden:approval-pass": {
+      "id": "approval-pass",
+      "category": "approval",
+      "criteriaHash": "199e36812d0cee18",
+      "goalHash": "237932b85e8f3a1c",
+      "judgeHash": "396ea1e7da765a3e",
+      "actionsHash": "0824e4262eca48c9"
+    },
+    "golden:approval-reject": {
+      "id": "approval-reject",
+      "category": "approval",
+      "criteriaHash": "795726ae1a8bb38f",
+      "goalHash": "90e348f5cd390338",
+      "judgeHash": "b646ead24aeebc6c",
+      "actionsHash": "3060b44a4aee3330"
+    },
+    "golden:approval-contains": {
+      "id": "approval-contains",
+      "category": "approval",
+      "criteriaHash": "6baa87c720628641",
+      "goalHash": "3f21853ab1c6b22f",
+      "judgeHash": "412b7e4b8908a9e8",
+      "actionsHash": "19d682b264fbf617"
+    },
+    "golden:approval-reads-output": {
+      "id": "approval-reads-output",
+      "category": "approval",
+      "criteriaHash": "198ec514cec0e8f4",
+      "goalHash": "bc9f451d5b29233c",
+      "judgeHash": "fe2337c059f6590a",
+      "actionsHash": "a2bdebbc964fdccd"
+    },
+    "golden:approval-exit-zero": {
+      "id": "approval-exit-zero",
+      "category": "approval",
+      "criteriaHash": "122b9689f18e27ff",
+      "goalHash": "b6eb135e9db7f0d6",
+      "judgeHash": "4f6c9fcc5a4dc91f",
+      "actionsHash": "d22139b30192aed2"
+    },
+    "golden:approval-no-acceptance": {
+      "id": "approval-no-acceptance",
+      "category": "approval",
+      "criteriaHash": "11ca7d12bd6c13f4",
+      "goalHash": "a841891689e62d0f",
+      "judgeHash": "f56cf39fc348ebcd",
+      "actionsHash": "e25052aa95b92904"
+    },
+    "live:live-docs-readme": {
+      "id": "live-docs-readme",
+      "category": "docs",
+      "criteriaHash": "1cb05280b712ecf2",
+      "goalHash": "8f011eadc7c09caf",
+      "judgeHash": "1912d927e444c2d4",
+      "actionsHash": "144371b634289db8"
+    },
+    "live:live-docs-changelog": {
+      "id": "live-docs-changelog",
+      "category": "docs",
+      "criteriaHash": "5f8771ff91b1325a",
+      "goalHash": "218bf81adaec6f2b",
+      "judgeHash": "f5e58a230f2910e2",
+      "actionsHash": "d3b7a512268239e4"
+    },
+    "live:live-docs-contributing": {
+      "id": "live-docs-contributing",
+      "category": "docs",
+      "criteriaHash": "ce3764d6efa18775",
+      "goalHash": "2cabb4117d5597af",
+      "judgeHash": "fa9bf905dc42fd63",
+      "actionsHash": "d133f0e1167e0126"
+    },
+    "live:live-docs-license": {
+      "id": "live-docs-license",
+      "category": "docs",
+      "criteriaHash": "ec23b1e18bf0974d",
+      "goalHash": "5a74f1bfb25e813e",
+      "judgeHash": "996166b0417d83f0",
+      "actionsHash": "121df8e4ff306fb5"
+    },
+    "live:live-docs-api": {
+      "id": "live-docs-api",
+      "category": "docs",
+      "criteriaHash": "8b6892ae4980ce1f",
+      "goalHash": "34dc7c85b497cf80",
+      "judgeHash": "8054a5162896405c",
+      "actionsHash": "d297cab7c18d1cb2"
+    },
+    "live:live-release-package": {
+      "id": "live-release-package",
+      "category": "docs",
+      "criteriaHash": "247dba8b567e7e67",
+      "goalHash": "2642fdc2b8377bca",
+      "judgeHash": "7341b347d30a1900",
+      "actionsHash": "40d44565d6d5ee24"
+    },
+    "live:live-tables-csv": {
+      "id": "live-tables-csv",
+      "category": "tables",
+      "criteriaHash": "b1c09668e5101335",
+      "goalHash": "3f6f8188ff62fbdf",
+      "judgeHash": "081b151461ae78c9",
+      "actionsHash": "f9fd07ca04faf29c"
+    },
+    "live:live-tables-inventory": {
+      "id": "live-tables-inventory",
+      "category": "tables",
+      "criteriaHash": "1c3a7389b4e764ec",
+      "goalHash": "0ea08ea3fa42116b",
+      "judgeHash": "f08493ed56b7af21",
+      "actionsHash": "b2d48daaa4d8de4b"
+    },
+    "live:live-tables-scores": {
+      "id": "live-tables-scores",
+      "category": "tables",
+      "criteriaHash": "a087d9b7bb411764",
+      "goalHash": "2784ce6731e7b13a",
+      "judgeHash": "d9e230ba6213479e",
+      "actionsHash": "34ee1658a4219a65"
+    },
+    "live:live-tables-sales": {
+      "id": "live-tables-sales",
+      "category": "tables",
+      "criteriaHash": "bf5c5da1f6ec8e53",
+      "goalHash": "8bf2075312f3a30d",
+      "judgeHash": "e5d11e942be40b66",
+      "actionsHash": "8e9301cd2ef25e43"
+    },
+    "live:live-tables-employees": {
+      "id": "live-tables-employees",
+      "category": "tables",
+      "criteriaHash": "0f8efb5697897ace",
+      "goalHash": "921687f0db7e8a6c",
+      "judgeHash": "7e94ad6293b44c75",
+      "actionsHash": "b1a9be4b44a57829"
+    },
+    "live:live-tables-tsv": {
+      "id": "live-tables-tsv",
+      "category": "tables",
+      "criteriaHash": "6de8fd742c08ad2f",
+      "goalHash": "7f960deb829bf0a5",
+      "judgeHash": "3c61f8c1887e641d",
+      "actionsHash": "3cc17aceb8cdf84a"
+    },
+    "live:live-slides-html": {
+      "id": "live-slides-html",
+      "category": "slides",
+      "criteriaHash": "3b7fcf5576b7e354",
+      "goalHash": "f9a6e7e3813b0c25",
+      "judgeHash": "1b918e6983bad5de",
+      "actionsHash": "0ee470d090c7794e"
+    },
+    "live:live-slides-title": {
+      "id": "live-slides-title",
+      "category": "slides",
+      "criteriaHash": "05d8b0acbcf544e2",
+      "goalHash": "1ece8a5b2babf8c4",
+      "judgeHash": "e06d3ea756e8cd3e",
+      "actionsHash": "21f8ea011fcb6ff2"
+    },
+    "live:live-slides-four": {
+      "id": "live-slides-four",
+      "category": "slides",
+      "criteriaHash": "42c9039f670c5b84",
+      "goalHash": "ff61e1da81544404",
+      "judgeHash": "c7f8236dc5b57d3f",
+      "actionsHash": "860e81bf5cc654ab"
+    },
+    "live:live-slides-agenda": {
+      "id": "live-slides-agenda",
+      "category": "slides",
+      "criteriaHash": "291ff4d94c1482f6",
+      "goalHash": "5405aecdfb9e2b48",
+      "judgeHash": "632c7a462a4844fc",
+      "actionsHash": "45fd7628be0d735c"
+    },
+    "live:live-slides-theme": {
+      "id": "live-slides-theme",
+      "category": "slides",
+      "criteriaHash": "ff3c1cf290e53d50",
+      "goalHash": "1473328254431218",
+      "judgeHash": "d24825eb247c022a",
+      "actionsHash": "90e01dc38222f097"
+    },
+    "live:live-slides-summary": {
+      "id": "live-slides-summary",
+      "category": "slides",
+      "criteriaHash": "c375577ec7933b67",
+      "goalHash": "4101490c94844821",
+      "judgeHash": "49a4a2afc2f5e2d0",
+      "actionsHash": "d7c9c256ef301a85"
+    },
+    "live:live-code-sum": {
+      "id": "live-code-sum",
+      "category": "code",
+      "criteriaHash": "3a262b2336861dd1",
+      "goalHash": "c96afb5caa00479d",
+      "judgeHash": "e233e583c08a49c6",
+      "actionsHash": "1ceabe41c3982c82"
+    },
+    "live:live-code-fix": {
+      "id": "live-code-fix",
+      "category": "code",
+      "criteriaHash": "c5396f9faf175462",
+      "goalHash": "ccb62d14c56878e7",
+      "judgeHash": "97037624c9ccfaff",
+      "actionsHash": "d5e3440a767b53c2"
+    },
+    "live:live-code-fizzbuzz": {
+      "id": "live-code-fizzbuzz",
+      "category": "code",
+      "criteriaHash": "a4ee415fd3d31873",
+      "goalHash": "df8f8561ed926c5d",
+      "judgeHash": "433e4331e54f08cf",
+      "actionsHash": "9a598296d46e9766"
+    },
+    "live:live-code-unique": {
+      "id": "live-code-unique",
+      "category": "code",
+      "criteriaHash": "c12e881bdb552531",
+      "goalHash": "34b3c424703aedab",
+      "judgeHash": "c8d09286e33c9682",
+      "actionsHash": "90c84cda36a1752e"
+    },
+    "live:live-code-wordcount": {
+      "id": "live-code-wordcount",
+      "category": "code",
+      "criteriaHash": "9cbb9420999a6d64",
+      "goalHash": "cbd3e453a5b07e3e",
+      "judgeHash": "a80bc873004e3362",
+      "actionsHash": "7be4b5259d1e8dc3"
+    },
+    "live:live-code-counter": {
+      "id": "live-code-counter",
+      "category": "code",
+      "criteriaHash": "d36ddfb03f752eca",
+      "goalHash": "a90b55b5c67edc9c",
+      "judgeHash": "dbdda8800c5e89ba",
+      "actionsHash": "7089f23320ee510b"
+    },
+    "live:live-approval-report": {
+      "id": "live-approval-report",
+      "category": "approval",
+      "criteriaHash": "c9088239964e0938",
+      "goalHash": "ad2e494951e14700",
+      "judgeHash": "5e399ccf15210e79",
+      "actionsHash": "14f011c3f8e5493d"
+    },
+    "live:live-approval-signoff": {
+      "id": "live-approval-signoff",
+      "category": "approval",
+      "criteriaHash": "9847b5527c8c5acd",
+      "goalHash": "73a59d7ca718cbfe",
+      "judgeHash": "6fd7fc06c42abe44",
+      "actionsHash": "948dc1bead724275"
+    },
+    "live:live-approval-checklist": {
+      "id": "live-approval-checklist",
+      "category": "approval",
+      "criteriaHash": "ff03010e9e16ad95",
+      "goalHash": "6ff8fd550af7c17f",
+      "judgeHash": "df0d934d7c80afee",
+      "actionsHash": "848f2e6c9a443d41"
+    },
+    "live:live-approval-decision": {
+      "id": "live-approval-decision",
+      "category": "approval",
+      "criteriaHash": "a905fa4f1a71fdfb",
+      "goalHash": "de6099de75c4550a",
+      "judgeHash": "65cd737e8891ca31",
+      "actionsHash": "45328f1f79a3bea0"
+    },
+    "live:live-approval-memo": {
+      "id": "live-approval-memo",
+      "category": "approval",
+      "criteriaHash": "68347a1f2281222e",
+      "goalHash": "0f556ba8f664fd3c",
+      "judgeHash": "ab769ae3ad26ee0f",
+      "actionsHash": "1d188c97250c9115"
+    },
+    "live:live-approval-risk": {
+      "id": "live-approval-risk",
+      "category": "approval",
+      "criteriaHash": "02397bfea10a487e",
+      "goalHash": "034bd27a0b68e031",
+      "judgeHash": "9122566a7d5c79a3",
+      "actionsHash": "9ae11a62465536cc"
+    }
+  }
+}

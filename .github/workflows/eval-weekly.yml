@@ -1,0 +1,120 @@
+name: 每周真实模型评测 A/B
+
+# 每周固定跑一次真实模型 A/B（单 Agent vs 两段式 relay），报告作为 workflow artifact 保留。
+# 需要仓库 Secrets 配置 ANTHROPIC_API_KEY，并且运行环境里装有 `claude` CLI；
+# 缺少凭据或 CLI 时明确跳过并输出提示，不生成占位报告，避免把未运行写成通过。
+# 手工触发：Actions → 每周真实模型评测 A/B → Run workflow（可指定 category）。
+on:
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      category:
+        description: '只跑某个分类（docs / tables / slides / code / approval），留空跑 30 条'
+        required: false
+        default: ''
+      model:
+        description: '显式模型 id（A/B 两边必须相同），留空用 CLI 默认'
+        required: false
+        default: ''
+
+concurrency:
+  group: eval-weekly
+  cancel-in-progress: false
+
+jobs:
+  live-ab:
+    name: 真实模型单 Agent vs relay
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 检查真实模型运行条件
+        id: gate
+        run: |
+          if [ -z "${ANTHROPIC_API_KEY}" ]; then
+            echo "::notice::未配置 ANTHROPIC_API_KEY，跳过本周真实模型 A/B；不会生成伪造报告。"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          elif ! command -v claude >/dev/null 2>&1; then
+            echo "::notice::当前 runner 未安装 claude CLI，跳过本周真实模型 A/B；请改用装有 CLI 的 self-hosted runner 或补安装步骤。"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 单 Agent（A）
+        if: steps.gate.outputs.ready == 'true'
+        run: |
+          args=(--executor claude-code --no-save --out eval-weekly-a.json)
+          if [ -n "$CATEGORY" ]; then args+=(--category "$CATEGORY"); fi
+          if [ -n "$MODEL" ]; then args+=(--model "$MODEL"); fi
+          set +e
+          node scripts/eval-live.mjs "${args[@]}"
+          status=$?
+          if [ ! -s eval-weekly-a.json ]; then
+            echo "::error::单 Agent 未生成评测报告（exit ${status}）。"
+            exit 1
+          fi
+          if [ "$status" -ne 0 ]; then
+            echo "::warning::单 Agent 有未通过任务（exit ${status}），保留报告继续 relay 与 A/B 对比。"
+          fi
+        env:
+          CATEGORY: ${{ inputs.category }}
+          MODEL: ${{ inputs.model }}
+
+      - name: 两段式 relay（B）
+        if: steps.gate.outputs.ready == 'true'
+        run: |
+          args=(--executor claude-code --relay --no-save --out eval-weekly-b.json)
+          if [ -n "$CATEGORY" ]; then args+=(--category "$CATEGORY"); fi
+          if [ -n "$MODEL" ]; then args+=(--model "$MODEL"); fi
+          set +e
+          node scripts/eval-live.mjs "${args[@]}"
+          status=$?
+          if [ ! -s eval-weekly-b.json ]; then
+            echo "::error::两段式 relay 未生成评测报告（exit ${status}）。"
+            exit 1
+          fi
+          if [ "$status" -ne 0 ]; then
+            echo "::warning::两段式 relay 有未通过任务（exit ${status}），保留报告继续 A/B 对比。"
+          fi
+        env:
+          CATEGORY: ${{ inputs.category }}
+          MODEL: ${{ inputs.model }}
+
+      - name: A/B 对比
+        if: steps.gate.outputs.ready == 'true'
+        run: |
+          set +e
+          node scripts/eval-ab.mjs eval-weekly-a.json eval-weekly-b.json --json > eval-weekly-ab.json
+          status=$?
+          if [ ! -s eval-weekly-ab.json ]; then
+            echo "::error::A/B 对比未生成结果（exit ${status}）。"
+            exit 1
+          fi
+          cat eval-weekly-ab.json
+          # 回归（A 通过、B 失败）时让任务变红；其它情况保留报告即可。
+          exit $status
+
+      - name: 保存每周报告
+        if: ${{ !cancelled() && steps.gate.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-weekly-${{ github.run_id }}
+          path: |
+            eval-weekly-a.json
+            eval-weekly-b.json
+            eval-weekly-ab.json
+          if-no-files-found: error
+          retention-days: 90

@@ -70,7 +70,7 @@ function applyTheme(mode: ThemeMode) {
   document.documentElement.dataset.theme = theme;
   document.documentElement.dataset.themeFix = '';
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', theme === 'dark' ? '#0b0d0c' : '#f3f1ea');
+  if (meta) meta.setAttribute('content', theme === 'dark' ? '#000000' : '#edf0f2');
   try { localStorage.setItem(BOOT_APPEARANCE_KEY, JSON.stringify({ theme: mode, view: 'concise' })); } catch { /* 忽略。 */ }
   return theme;
 }

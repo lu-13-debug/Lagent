@@ -1,5 +1,5 @@
 export type WorkTicketStatus = 'queued' | 'working' | 'awaiting_review' | 'blocked' | 'failed' | 'waiting' | 'completed' | 'cancelled';
-export type WorkAction = 'approve' | 'reject' | 'stop' | 'retry' | 'resume' | 'skip' | 'handoff';
+export type WorkAction = 'approve' | 'reject' | 'stop' | 'retry' | 'resume' | 'skip' | 'handoff' | 'undo_auto';
 export interface WorkAttentionOption { id: string; label: string; action: WorkAction }
 export interface WorkAttention { question: string; options: WorkAttentionOption[]; createdAt: string }
 /** 审批前给用户看的动作投影：只描述「将要做什么」，不暴露原始 argv 与完整提示词。 */
@@ -502,36 +502,7 @@ export interface WorkWorkflow {
   lastRunAt?: string; createdAt: string; updatedAt: string;
 }
 /** 评测快照：把真实工单汇成一张对比表。 */
-export interface WorkEvalTicket {
-  ticketId: string; title: string; executor: string; status: string;
-  outcome: 'passed' | 'failed' | 'incomplete' | string; verify: 'passed' | 'failed' | 'none' | 'unknown' | string;
-  durationMs: number; calls: number; tokens: number; cost: number; files: number; createdAt: string | null;
-}
-export interface WorkEvalSummary {
-  total: number; passed: number; failed: number; incomplete: number;
-  passRate: number; verified: number; avgDurationMs: number; totalTokens: number; totalCost: number;
-}
-export interface WorkEval { id: string; name: string; at: string; ticketIds: string[]; summary: WorkEvalSummary; tickets: WorkEvalTicket[] }
-/** 黄金集 / 真实模型评测报告：运行页只读展示落盘结果。 */
-export interface WorkEvalReportMeta {
-  id: string; name: string; mode: string; executorId: string; model: string; at: string;
-  projectId?: string; version?: string; commit?: string;
-  summary: {
-    total: number; passed: number; failed: number; passRate: number; totalTokens: number; totalCostUsd: number;
-    steps?: number; stepFailures?: number; stepFailureRate?: number; avgSteps?: number; avgDurationMs?: number; errored?: number;
-  };
-  failed: string[];
-}
-export interface WorkEvalEnvironment {
-  key: string; platform?: string; arch?: string; node?: string; commit?: string;
-  isolated: boolean; runs: number; total: number; passed: number; passRate: number;
-  totalTokens: number; totalCostUsd: number; lastAt: string;
-  steps?: number; stepFailures?: number; stepFailureRate?: number; avgSteps?: number; avgDurationMs?: number; errored?: number;
-}
-export interface WorkEvalReport extends Omit<WorkEvalReportMeta, 'summary' | 'failed'> {
-  schema: string;
-  records: { taskId?: string; name?: string; category?: string; passed?: boolean; durationMs?: number; error?: string | null }[];
-}
+export type { WorkEvalTicket, WorkEvalSummary, WorkEval, WorkEvalCategorySummary, WorkEvalReportMeta, WorkEvalEnvironment, WorkEvalReport } from './eval-types';
 /** 隔离执行的独立工作树：改动提交到 lagent/xxxxxxxx 分支，等人工合并。 */
 /** 工作区：一次隔离执行所在的 git worktree。 */
 export interface WorkWorktree {
@@ -781,7 +752,17 @@ export interface WorkUsageReport {
   history?: { count: number; scanned: { files: number; claudeFiles: number; codexFiles: number }; note: string };
   alerts?: { cacheHitRate: number; topProject: (WorkUsageRow & { projectId: string }) | null; topTicket: (WorkUsageRow & { ticketId: string }) | null; today: (WorkUsageRow & { date: string }) | null };
 }
-export interface WorkTicketDetail { ticket: WorkTicket; assignments: WorkAssignment[]; reports: WorkReport[]; team: WorkTeam | null; project?: { id: string; name: string; path: string; gitBranch: string } | null; projectChat?: { id: string; title: string; executorId: string } | null; activity?: { kind: string; text: string; detail?: string; at?: string; requestId?: string; decided?: 'allow' | 'deny' }[] }
+export interface WorkDecisionBasis { suggestionId?: string; suggestedExecutor?: string | null; suggestedStepCount?: number; basis?: string; confidence?: number | null; source?: string }
+export interface WorkAutoDecision { id: string; ruleId: string; type: string; mode: string; action: string; original?: string | null; stepIndex?: number; applied?: boolean; appliedAt?: string | null; cancelled?: boolean; cancelledAt?: string | null; cancelReason?: string; outcome?: string | null; status?: string }
+export function decisionRuleDraft(input: { goal: string; action: string; scope: 'project' | 'all' | 'none'; projectId?: string }) {
+  if (input.scope === 'none') return null;
+  const goal = input.goal.trim();
+  const action = input.action.trim();
+  if (!goal || !action) return null;
+  return { type: 'executor' as const, goal, action, status: 'confirmed' as const, ...(input.scope === 'project' && input.projectId ? { projectId: input.projectId } : {}) };
+}
+export interface WorkDecisionRule { id: string; ownerId?: string; projectId?: string | null; type: string; match?: Record<string, unknown>; action: string; confidence: number; support: number; status: 'candidate' | 'confirmed' | 'retired'; provenance?: string[]; lastAppliedAt?: string | null; createdAt?: string; updatedAt?: string }
+export interface WorkTicketDetail { ticket: WorkTicket; assignments: WorkAssignment[]; reports: WorkReport[]; team: WorkTeam | null; project?: { id: string; name: string; path: string; gitBranch: string } | null; projectChat?: { id: string; title: string; executorId: string } | null; activity?: { kind: string; text: string; detail?: string; at?: string; requestId?: string; decided?: 'allow' | 'deny' }[]; decisionBasis?: WorkDecisionBasis | null; autoDecision?: WorkAutoDecision | null }
 export interface WorkTraceSpan {
   kind: 'assignment' | 'report' | 'usage' | 'event' | string;
   id: string;

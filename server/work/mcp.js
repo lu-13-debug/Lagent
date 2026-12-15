@@ -1,9 +1,10 @@
 import { workError } from './domain.js';
 import { MCP_WRITE_TOOLS } from './mcp-tokens.js';
 import { APP_VERSION } from '../version.js';
+import { decisionMcpEnabled } from './decision-mcp.js';
 
 const PROTOCOL_VERSION = '2024-11-05';
-const PROJECT_TOOLS = new Set(['work_project_brief', 'work_project_memory', 'work_memory_search', 'work_update_project_brief', 'work_record_change']);
+const PROJECT_TOOLS = new Set(['work_project_brief', 'work_project_memory', 'work_memory_search', 'work_update_project_brief', 'work_record_change', 'work_decide']);
 const toolAllowed = (scope, name) => !scope?.tools?.length || scope.tools.includes(name);
 const scopedInput = (scope, name, input) => {
   if (!scope?.projectId || !PROJECT_TOOLS.has(name)) return input;
@@ -24,7 +25,7 @@ function requiredString(input, key) {
   return input[key].trim();
 }
 
-export function createMcpHandler({ engine, windowBridge, actor = 'mcp' } = {}) {
+export function createMcpHandler({ engine, windowBridge, actor = 'mcp', env = process.env } = {}) {
   if (!engine) throw new TypeError('MCP handler 需要 Work engine');
   const tools = [
     tool('work_list_tickets', '列出当前工作区的 Work 工单', { type: 'object', properties: {}, additionalProperties: false }, async () => textResult({ tickets: engine.bootstrap().tickets })),
@@ -213,6 +214,27 @@ export function createMcpHandler({ engine, windowBridge, actor = 'mcp' } = {}) {
       if (typeof input.goal !== 'string' || !input.goal.trim()) throw workError('goal 必须是非空字符串');
       return textResult({ plan: engine.plan({ ...input, origin: actor }) });
     }),
+    ...(decisionMcpEnabled(env) ? [
+      tool('work_decide', '只读询问决策记忆对分工/执行器的建议；无已确认规则时返回 ask:true，不执行任何操作', {
+        type: 'object',
+        properties: {
+          type: { type: 'string', enum: ['executor', 'template', 'plan_shape', 'tool'] },
+          task: { type: 'string', minLength: 1, maxLength: 2000 },
+          projectId: { type: 'string' },
+          candidates: { type: 'array', items: { type: 'string' }, maxItems: 20 }
+        },
+        required: ['task'], additionalProperties: false
+      }, async input => textResult(engine.decide(input))),
+      tool('work_decision_feedback', '回报一次决策结果（成功/完成/失败/部分完成/取消）并调整对应规则置信度；只接受 decisionId、outcome 与可选 note，不接收提示词、文件内容或密钥', {
+        type: 'object',
+        properties: {
+          decisionId: { type: 'string' },
+          outcome: { type: 'string', enum: ['success', 'completed', 'failed', 'partial', 'cancelled'] },
+          note: { type: 'string', maxLength: 200 }
+        },
+        required: ['decisionId', 'outcome'], additionalProperties: false
+      }, async input => textResult(engine.decisionFeedback(input)))
+    ] : []),
     ...(windowBridge ? [
       tool('work_list_windows', '列出本机可操作的 Agent 窗口', { type: 'object', properties: {}, additionalProperties: false }, async () => textResult({ windows: await windowBridge.listWindows() })),
       tool('work_send_window', '向白名单 Agent 窗口发送指令', {
@@ -276,6 +298,9 @@ export function createMcpHandler({ engine, windowBridge, actor = 'mcp' } = {}) {
         if (input.projectId && input.projectId !== scope.projectId) throw workError('该 MCP 令牌只能访问绑定的项目', 403);
         input = { ...input, projectId: scope.projectId };
       }
+      if (name === 'work_decision_feedback' && scope?.projectId) {
+        return scopedResult(name, textResult(await engine.decisionFeedback(input, { projectId: scope.projectId })), scope);
+      }
       return scopedResult(name, await entry.handler(input), scope);
     }
     throw Object.assign(workError('未知 MCP 方法', 404), { code: 'MCP_METHOD_NOT_FOUND' });
@@ -284,9 +309,9 @@ export function createMcpHandler({ engine, windowBridge, actor = 'mcp' } = {}) {
   return { handle, tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) };
 }
 
-export function registerMcpRoutes(app, { engine, gateway, ownerId, windowBridge, actor = 'mcp', mcpTokens = null } = {}) {
+export function registerMcpRoutes(app, { engine, gateway, ownerId, windowBridge, actor = 'mcp', mcpTokens = null, env = process.env } = {}) {
   if (!engine || !gateway) throw new TypeError('MCP 路由需要 engine 与 gateway');
-  const handler = createMcpHandler({ engine, windowBridge, actor });
+  const handler = createMcpHandler({ engine, windowBridge, actor, env });
   const authenticate = req => gateway.authenticateRequest(req, { ownerId });
   const scopedToken = req => {
     const value = String(req.get?.('authorization') || '').trim();

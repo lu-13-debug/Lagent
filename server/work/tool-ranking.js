@@ -4,6 +4,8 @@ const ASCII_WORD = /[a-z0-9_]+/g;
 const HAN_RUN = /[\p{Script=Han}]+/gu;
 const NAME_SPLIT = /[^a-z0-9_]+/g;
 const DEFAULT_TOP_K = 16;
+// 偏好只用于排序提示，权重上限低于任何词法命中的最低分（描述命中至少 1），不能压过工具名命中。
+const MAX_PREFERENCE_WEIGHT = 0.5;
 
 export function tokenizeToolText(value) {
   const text = String(value ?? '').normalize('NFKC').toLowerCase();
@@ -44,12 +46,66 @@ export function scoreTool(tool, queryTokens) {
   return score;
 }
 
+function preferenceWeights(preferred, usage) {
+  const weights = new Map();
+  const add = (name, value) => {
+    const key = String(name || '').trim();
+    const weight = Number(value);
+    if (!key || !Number.isFinite(weight) || weight <= 0) return;
+    const bounded = Math.min(MAX_PREFERENCE_WEIGHT, weight);
+    weights.set(key, Math.max(weights.get(key) || 0, bounded));
+  };
+  if (Array.isArray(preferred)) {
+    let rank = 0;
+    for (const item of preferred) {
+      if (typeof item === 'string') {
+        add(item, Math.max(0.1, MAX_PREFERENCE_WEIGHT - rank * 0.05));
+        rank += 1;
+      } else if (item && typeof item === 'object') {
+        add(item.name || item.tool, Number.isFinite(Number(item.weight)) ? Number(item.weight) : Math.max(0.1, MAX_PREFERENCE_WEIGHT - rank * 0.05));
+        rank += 1;
+      }
+    }
+  } else if (preferred && typeof preferred === 'object') {
+    for (const [name, value] of Object.entries(preferred)) {
+      const number = typeof value === 'object' && value ? Number(value.weight ?? value.calls ?? 0) : Number(value);
+      add(name, number);
+    }
+  }
+  const usageTotals = new Map();
+  const collect = (name, value) => {
+    const key = String(name || '').trim();
+    const count = Number(value);
+    if (!key || !Number.isFinite(count) || count <= 0) return;
+    usageTotals.set(key, (usageTotals.get(key) || 0) + count);
+  };
+  if (Array.isArray(usage)) {
+    for (const row of usage) {
+      if (!row || typeof row !== 'object') continue;
+      const name = row.tool || row.name || row.function?.name;
+      const count = Number.isFinite(Number(row.calls)) ? Number(row.calls) : Number(row.successes || 0) + Number(row.failures || 0);
+      collect(name, count);
+    }
+  } else if (usage && typeof usage === 'object') {
+    for (const [name, value] of Object.entries(usage)) {
+      const count = typeof value === 'object' && value ? Number(value.calls ?? value.count ?? 0) : Number(value);
+      collect(name, count);
+    }
+  }
+  const maxUsage = Math.max(0, ...usageTotals.values());
+  if (maxUsage > 0) {
+    for (const [name, count] of usageTotals) add(name, MAX_PREFERENCE_WEIGHT * (count / maxUsage));
+  }
+  return weights;
+}
+
 /**
  * 选出与任务最相关的 k 个工具；`keep` 里的工具（例如本轮已经用过的）一定保留。
  * 结果按原始声明顺序返回，避免工具顺序随查询漂移。
  * `route: true` 时先按 MCP 服务器分组选类别，再在类别内选工具；用于 50+ 工具的场景。
+ * `preferred` / `usage` 只加不超过 0.5 的排序权重；工具数不超过 k 或没有偏好时完全不改排序。
  */
-export function rankTools(tools, query, { k = DEFAULT_TOP_K, keep = [], route = false } = {}) {
+export function rankTools(tools, query, { k = DEFAULT_TOP_K, keep = [], route = false, preferred = null, usage = null } = {}) {
   const list = Array.isArray(tools)
     ? tools.filter(tool => tool?.function && typeof tool.function.name === 'string' && tool.function.name)
     : [];
@@ -57,12 +113,21 @@ export function rankTools(tools, query, { k = DEFAULT_TOP_K, keep = [], route = 
   if (list.length <= limit) return list;
   const queryTokens = new Set(tokenizeToolText(query));
   const pinned = new Set((Array.isArray(keep) ? keep : []).map(name => String(name)));
-  let scored = list.map((tool, index) => ({
-    tool,
-    index,
-    score: scoreTool(tool, queryTokens),
-    pinned: pinned.has(tool.function.name)
-  }));
+  const weights = preferenceWeights(preferred, usage);
+  const hasPreference = weights.size > 0;
+  let scored = list.map((tool, index) => {
+    const name = tool.function.name;
+    const base = scoreTool(tool, queryTokens);
+    const preference = hasPreference ? weights.get(name) || 0 : 0;
+    // 只有存在偏好时才把 core 固定保留，避免无偏好路径发生任何排序变化。
+    const corePinned = hasPreference && categoryOf(tool) === 'core';
+    return {
+      tool,
+      index,
+      score: base + preference,
+      pinned: pinned.has(name) || corePinned
+    };
+  });
   // 工具超过 k 的三倍时做两级路由：core 始终保留，再按得分挑 MCP 服务器。
   if (route && list.length > limit * 3) {
     // core（内置/执行器）始终保留；MCP 服务器按最高分排序后再挑。

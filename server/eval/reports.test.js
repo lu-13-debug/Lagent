@@ -150,3 +150,34 @@ test('评测报告：按环境聚合，隔离环境单独成组', () => {
     assert.equal(groups.find(row => row.commit === 'def5678').isolated, false);
   } finally { cleanup(); }
 });
+
+test('评测报告：五类通过率与同模式上一份报告的回归项', () => {
+  const { dir, evals, cleanup } = workspace();
+  try {
+    const write = (name, at, records) => {
+      const report = { ...reportOf(records), meta: { mode: 'live:claude-code', executorId: 'claude-code', model: '' } };
+      fs.writeFileSync(path.join(evals, name), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+    };
+    const rec = (id, category, passed, finishedAt) => createEvalRecord({
+      task: { id, name: id, category }, passed, cost: { tokens: 1, usd: 0 }, finishedAt
+    });
+    write('base.json', '2026-12-07T09:00:00.000Z', [
+      rec('a', 'docs', true, '2026-12-07T09:00:00.000Z'),
+      rec('b', 'code', false, '2026-12-07T09:00:00.000Z'),
+      rec('c', 'approval', true, '2026-12-07T09:00:00.000Z')
+    ]);
+    write('next.json', '2026-12-07T10:00:00.000Z', [
+      rec('a', 'docs', false, '2026-12-07T10:00:00.000Z'),
+      rec('b', 'code', true, '2026-12-07T10:00:00.000Z'),
+      rec('c', 'approval', true, '2026-12-07T10:00:00.000Z')
+    ]);
+    const [next, base] = createEvalReports({ dataDir: dir }).list();
+    assert.equal(next.id, 'next');
+    assert.equal(next.summary.byCategory.docs.passRate, 0);
+    assert.equal(next.summary.byCategory.code.passRate, 1);
+    assert.equal(next.summary.byCategory.approval.passed, 1);
+    assert.deepEqual(next.regression, { baseId: 'base', baseAt: '2026-12-07T09:00:00.000Z', regressed: ['a'], improved: ['b'] });
+    assert.equal(base.regression, undefined);
+    assert.equal('allFailed' in next, false);
+  } finally { cleanup(); }
+});

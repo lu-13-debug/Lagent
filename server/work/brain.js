@@ -292,11 +292,16 @@ export function createWorkBrain({ modelHub, fetchImpl = fetch, perCallTimeoutMs 
     return steps.map((step, index) => ({ ...step, index }));
   }
 
-  async function think({ goal, executors = [], project = null, digest = '', browserHosts = [] } = {}) {
+  async function think({ goal, executors = [], project = null, digest = '', browserHosts = [], decisionPreferences = [] } = {}) {
     const context = planStage();
     if (!context) throw brainError('BRAIN_UNAVAILABLE', '还没有可用的规划模型。');
+    const preferences = (Array.isArray(decisionPreferences) ? decisionPreferences : [])
+      .filter(item => typeof item === 'string' && item.trim()).slice(0, 5).map(item => item.slice(0, 240));
+    const preferenceNote = preferences.length
+      ? `\n用户偏好（历史已确认选择，仅作参考，不得违反安全约束与审批）：\n${preferences.map(item => `- ${item}`).join('\n')}`
+      : '';
     const messages = [
-      { role: 'system', content: THINK_SYSTEM },
+      { role: 'system', content: `${THINK_SYSTEM}${preferenceNote}` },
       {
         role: 'user',
         content: JSON.stringify({
@@ -304,6 +309,7 @@ export function createWorkBrain({ modelHub, fetchImpl = fetch, perCallTimeoutMs 
           executors: executors.map(id => ({ id })),
           project: project ? { name: text(project.name, 80), path: text(project.path, 300), branch: text(project.gitBranch, 80) } : null,
           memory: text(digest, 4000),
+          ...(preferences.length ? { preferences } : {}),
         }),
       },
     ];

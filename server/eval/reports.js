@@ -25,13 +25,14 @@ export function createEvalReports({ dataDir } = {}) {
     let files = [];
     try { files = fs.readdirSync(dir).filter(name => FILE.test(name)); } catch { return []; }
     const cap = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 100) : 20;
-    return files
+    const rows = files
       .map(file => {
         const report = read(file);
         if (!report) return null;
         const summary = report.summary || summarizeRecords(report.records);
         const meta = report.meta && typeof report.meta === 'object' ? report.meta : {};
-        const failed = report.records.filter(row => !row?.passed).map(row => text(row?.taskId, 100)).filter(Boolean).slice(0, 12);
+        const allFailed = report.records.filter(row => !row?.passed).map(row => text(row?.taskId, 100)).filter(Boolean);
+        const failed = allFailed.slice(0, 12);
         const finished = report.records
           .map(row => text(row?.finishedAt, 40))
           .filter(Boolean)
@@ -43,6 +44,18 @@ export function createEvalReports({ dataDir } = {}) {
         const stepFailures = (Number(trajectory.failed) || 0) + (Number(trajectory.blocked) || 0) + (Number(trajectory.missing) || 0);
         const durationMs = report.records.reduce((total, row) => total + (Number(row?.durationMs) || 0), 0);
         const total = summary.total || 0;
+        const byCategory = {};
+        for (const record of report.records) {
+          const category = text(record?.category, 40);
+          if (!category) continue;
+          if (!byCategory[category]) byCategory[category] = { total: 0, passed: 0, failed: 0, passRate: 0 };
+          byCategory[category].total += 1;
+          if (record?.passed) byCategory[category].passed += 1;
+        }
+        for (const row of Object.values(byCategory)) {
+          row.failed = row.total - row.passed;
+          row.passRate = row.total ? Number((row.passed / row.total).toFixed(3)) : 0;
+        }
         return {
           id: file.slice(0, -5),
           name: text(meta.mode, 80) || file.slice(0, -5),
@@ -65,17 +78,29 @@ export function createEvalReports({ dataDir } = {}) {
             stepFailureRate: steps ? Number((stepFailures / steps).toFixed(3)) : 0,
             avgSteps: total ? Number((steps / total).toFixed(2)) : 0,
             avgDurationMs: total ? Math.round(durationMs / total) : 0,
-            errored: report.records.filter(row => row?.error).length
+            errored: report.records.filter(row => row?.error).length,
+            byCategory
           },
-          failed
+          failed,
+          allFailed
         };
       })
       .filter(Boolean)
       .filter(row => !executorId || row.executorId === executorId)
       .filter(row => !projectId || row.projectId === projectId)
       .filter(row => !version || row.version === version || row.commit === version)
-      .sort((left, right) => String(right.at || '').localeCompare(String(left.at || '')))
-      .slice(0, cap);
+      .sort((left, right) => String(right.at || '').localeCompare(String(left.at || '')));
+    // 回归：同一模式、同一执行器、同任务数的上一份报告里通过、这次失败的任务。
+    for (const row of rows) {
+      const previous = rows.find(other => other !== row
+        && other.mode === row.mode && other.executorId === row.executorId
+        && other.summary.total === row.summary.total && String(other.at || '') < String(row.at || ''));
+      if (!previous) continue;
+      const regressed = row.allFailed.filter(id => !previous.allFailed.includes(id));
+      const improved = previous.allFailed.filter(id => !row.allFailed.includes(id));
+      if (regressed.length || improved.length) row.regression = { baseId: previous.id, baseAt: previous.at, regressed, improved };
+    }
+    return rows.slice(0, cap).map(({ allFailed, ...row }) => row);
   }
 
   function get(id) {

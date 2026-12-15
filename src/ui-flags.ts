@@ -5,7 +5,8 @@ import { useSyncExternalStore } from 'react';
 export type UiFlag = 'shellV2' | 'railWorkbench' | 'slashCommands' | 'attachments' | 'iaVisual';
 
 const STORAGE_KEY = 'lagent.ui-flags.v1';
-const DEFAULTS: Record<UiFlag, boolean> = { shellV2: true, railWorkbench: true, slashCommands: true, attachments: true, iaVisual: true };
+// iaVisual 是 2.0 的暖色视觉层；3.0 控制面默认不叠加它，?ui.iaVisual=1 可回看。
+const DEFAULTS: Record<UiFlag, boolean> = { shellV2: true, railWorkbench: true, slashCommands: true, attachments: true, iaVisual: false };
 const FLAGS = Object.keys(DEFAULTS) as UiFlag[];
 const listeners = new Set<() => void>();
 let snapshot: Record<UiFlag, boolean> | null = null;

@@ -1,5 +1,17 @@
 # 更新记录
 
+## 2.7.0 — 2026-12-15
+
+- 3.0 控制面视觉：桌面端改成冷灰石墨底 + 青绿信号色（浅色 `#edf0f2`、夜间纯黑 `#000000`），手机端同步 3.0 令牌与纯黑夜间；`iaVisual` 仍默认关闭（`?ui.iaVisual=1` 可回看），`?view=routines` 等入口保留。
+- 统一并优化应用图标：沿用一分三节点结构，重绘石墨底 + 青绿根节点；同步桌面窗口/任务栏、NSIS 安装器、网页 favicon、PWA 图标与 Android 自适应/各密度 launcher 图标。
+- 决策记忆 P0–P3 全部完成（20/20）：计划建议/修正 diff、规则归纳与偏好注入、工具偏好排序、低风险自动门控（默认关闭、项目二次确认、阈值/每日上限/撤销审计与降置信度）、决策事件与工具统计（复用 `entities`，不新增 SQLite 表）、只读 `work_decide` 与反馈工具 `work_decision_feedback`（默认隐藏，需 `LAGENT_MCP_DECISION=1`）。
+- 评测体系：真实模型评测报告支持分类通过率与回归/改善对比，新增 60 条任务 criteria 锁（`npm run eval:criteria`）与每周真实 A/B workflow 骨架（缺凭据/CLI 时明确跳过，不生成占位报告）；可交互浏览器补齐本地 fixture 联调（搜索/表单/分页）。
+- 稳定 `office-review` 与 `work-heartbeat` 时序测试：改为等待异步完成/轮询状态，不放宽原断言。
+- 计划调整：R0-9（豆包 Ark provider 预设）与 R1-3（Coze Bot 执行器）按用户确认标为「已取消」，保留编号与历史记录；R2-5 本地 fixture 已联调，真实外部站点联调仍需测试环境。
+- 质量：`npm run check:changed` 通过（`tests 1467 / pass 1467 / fail 0`）；`npm run eval:golden` 30/30 通过；`node scripts/eval-criteria.mjs` 锁一致 60 条；`node scripts/eval-decision.mjs --guardrail --fixture --json` `passed: true`。
+- 已知限制：手机真机 1.1–1.8 仍需用户自行安装测试；每周真实 A/B 尚未在 GitHub Actions 真跑；外部真实站点联调未做；WorkBuddy 真实办公链路未在当前环境验证；桌面安装包未配置商业代码签名。
+- Android 外壳同步升至 2.7.0（versionCode 20700）。
+
 ## 2.6.0 — 2026-12-14
 
 - 多 Agent 组队与 DAG 并行：`mode='multi'` 可按任务域/交付物自动挑 1–3 个角色，计划步骤按写范围自动补依赖，ready set 最多 3 步并行；失败只阻塞下游，无关分支继续。受管回合支持协作方分工、交叉验收与最终汇总，办公任务在 WorkBuddy 不可用时回退到 model 生成 docx/pptx/xlsx。

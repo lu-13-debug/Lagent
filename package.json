@@ -1,6 +1,6 @@
 {
   "name": "lagent",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "private": true,
   "type": "module",
   "main": "desktop/main.cjs",
@@ -37,6 +37,9 @@
     "mobile:build": "node scripts/build-mobile.mjs",
     "market:publish": "node scripts/market-publish.mjs",
     "eval:miniswe": "node scripts/eval-miniswe.mjs",
+    "eval:criteria": "node scripts/eval-criteria.mjs",
+    "eval:decision": "node scripts/eval-decision.mjs",
+    "eval:decision:guardrail": "node scripts/eval-decision.mjs --guardrail",
     "eval:workflow": "node scripts/eval.mjs --suite workflow"
   },
   "dependencies": {

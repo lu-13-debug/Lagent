@@ -11,7 +11,7 @@
 .mob-pair { display: flex; flex-direction: column; align-items: center; padding: max(26px, env(safe-area-inset-top)) 18px 40px; }
 .mob-brand { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; letter-spacing: -.01em; }
 .mob-brand strong { font-weight: 600; }
-.mob-brand small { color: var(--text-3); font-size: 9px; letter-spacing: .16em; margin-left: 2px; }
+.mob-brand small { color: var(--text-3); font-size: 12px; letter-spacing: .16em; margin-left: 2px; }
 .mob-pair > .mob-brand { align-self: stretch; max-width: 460px; margin: 0 auto 28px; }
 .mob-pair-card { width: min(100%, 460px); border: 1px solid var(--line); background: var(--surface-1); border-radius: 22px; padding: 28px 22px 22px; box-shadow: var(--m-shadow-soft); }
 .mob-pair-card h1 { font-size: 28px; line-height: 1.25; letter-spacing: -.035em; margin: 0 0 12px; font-weight: 600; }
@@ -127,7 +127,7 @@
 .mob-nav button span { font-size: 13px; }
 .mob-nav button.active { color: var(--text-1); }
 .mob-nav button.active svg { stroke-width: 2.4; }
-.mob-nav em { position: absolute; top: 5px; left: calc(50% + 5px); min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--warning); color: var(--surface-0); font-size: 9px; font-style: normal; display: grid; place-items: center; }
+.mob-nav em { position: absolute; top: 5px; left: calc(50% + 5px); min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--warning); color: var(--surface-0); font-size: 12px; font-style: normal; display: grid; place-items: center; }
 
 .mob-back { display: inline-flex; align-items: center; gap: 3px; min-height: 36px; margin: 0 0 14px; padding: 4px 2px; border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 13px; cursor: pointer; }
 .mob-detail-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -216,7 +216,7 @@
 .mob-preview-slides { display: grid; gap: 12px; }
 .mob-preview-slides article { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-0); padding: 12px; }
 .mob-preview-slides header { display: grid; gap: 3px; margin-bottom: 8px; }
-.mob-preview-slides header span { color: var(--text-3); font-size: 11px; }
+.mob-preview-slides header span { color: var(--text-3); font-size: 12px; }
 .mob-preview-slides header strong { font-size: 14px; font-weight: 500; }
 .mob-preview-slides pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); font: 13px/1.7 inherit; }
 .mob-preview-sheets section + section { margin-top: 20px; }

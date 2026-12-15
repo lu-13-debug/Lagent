@@ -50,9 +50,12 @@
 - 没有明确要求不要 `commit` / `push`；不要改写他人历史。
 - 提交信息写清用户可见的变化与风险；需要时附上 `Co-Authored-By: Claude Code <noreply@anthropic.com>`。
 
-## 暂缓的改造：决策记忆
+## 决策记忆：P0-P3 全部完成（20/20）
 
-- **当前状态：暂缓。** 用户要求等更多需求后再启动；未收到明确启动指令前，不要实现其中任何编号。
+- **当前状态：P0（D0-1 至 D0-5）、P1（D1-1 至 D1-7）、P2（D2-1 至 D2-5）与 P3（D3-1 至 D3-3）全部完成（20/20）。** 后续改动不要破坏默认关闭、人工审批与保留期约定。
 - 修改建议、状态与完成摘要见 `docs/decision-memory-proposal.md`。
-- 启动后，完成一个变更单元要更新总表状态，在「修改简要」补一行总结，并在「完成记录」补日期与提交号；确认不再需要的条目可删除，但摘要要保留。
+- 默认关闭：`LAGENT_DECISION_LOG=1` 才会写计划建议/最终计划事件、工具使用统计与调用决策规则；继续开启 `LAGENT_DECISION_AUTO=0|suggest|auto`（默认 `0`）才启用低风险自动决策门控。自动模式仍要求同项目已确认规则、置信度≥0.75、连续成功≥2、每日≤5、风险 low/medium、类型仅 `template/executor/plan_shape`，且必须打开项目级二次确认开关（`decision-setting` 集合，`GET/PUT /api/work/decision-policy`）；否则回退 `ask`。审批仍由人决定、自动化不得代签；不自动放行高风险工具/网络/密钥/项目外写入与删除。自动选择可在未启动工单上撤销（已启动提示撤销太晚且不杀进程），撤销写审计并降低规则置信度。
+- 保留期由 `LAGENT_DECISION_RETENTION_DAYS` 控制（默认 90，0 不清理），`tool-usage` 与决策事件共用保留期，均复用 `entities` 集合、不新增 SQLite 表。`npm run eval:decision:guardrail` 只读评估，样本不足只报告不 gate，不挂入 `npm run check:changed`；如挂 CI 只能作为可选步骤。
+- MCP 决策工具默认隐藏，需 `LAGENT_MCP_DECISION=1` 才在 `tools/list` 暴露：`work_decide` 只读返回 `action/confidence/evidence/ask`（无规则 `ask:true`）；`work_decision_feedback` 只接受 `decisionId/outcome/note`，非法 id 404、跨 owner/项目 403、只读令牌 403、默认每 owner 每分钟 20 次（`LAGENT_DECISION_FEEDBACK_LIMIT` 可调），只调整规则置信度不改规则内容；反馈需 `LAGENT_DECISION_LOG=1`，关闭返回 503。
+- 完成一个变更单元要更新总表状态，在「修改简要」补一行总结，并在「完成记录」补日期与提交号；确认不再需要的条目可删除，但摘要要保留。
 - 未完成的编号不要提前实现；一次只推进一个编号。

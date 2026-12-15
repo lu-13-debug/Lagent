@@ -1,9 +1,9 @@
 # 决策记忆与个性化分工：修改建议
 
-状态：草案，暂缓（等更多需求后再启动），暂无已完成项
+状态：P0、P1、P2、P3 已全部完成（2026-12-15）
 日期：2026-12-12
-最近核查：2026-12-12
-进度：0 / 20（P0 0/5，P1 0/7，P2 0/5，P3 0/3）
+最近核查：2026-12-15
+进度：20 / 20（P0 5/5，P1 7/7，P2 5/5，P3 3/3）
 范围：`D:\lagent\lagent-develop`
 关联文档：`AGENTS.md`、`docs/orchestrator.md`、`docs/memory-layers.md`、`docs/api-contract.md`
 
@@ -50,26 +50,26 @@ decide(type, task, context)
 
 | 编号 | 变更单元 | 阶段 | 状态 | 依赖 | 提交 |
 | --- | --- | --- | --- | --- | --- |
-| D0-1 | 决策事件表与读写 | P0 | 未开始 | - | - |
-| D0-2 | 建议计划与最终计划关联 | P0 | 未开始 | D0-1 | - |
-| D0-3 | 记录用户修正 diff | P0 | 未开始 | D0-2 | - |
-| D0-4 | 活动流展示建议依据（只读） | P0 | 未开始 | D0-1 | - |
-| D0-5 | 开关、保留期与清理 | P0 | 未开始 | D0-1 | - |
-| D1-1 | 任务指纹 | P1 | 未开始 | - | - |
-| D1-2 | 决策规则存储与生命周期 | P1 | 未开始 | D0-1 | - |
-| D1-3 | 规则归纳 | P1 | 未开始 | D1-1、D1-2、D0-3 | - |
-| D1-4 | 规划提示注入决策偏好 | P1 | 未开始 | D1-2 | - |
-| D1-5 | 执行器偏好替换硬编码 | P1 | 未开始 | D1-1、D1-2、D1-4 | - |
-| D1-6 | 前端「记住这个选择」 | P1 | 未开始 | D1-2、D1-5 | - |
-| D1-7 | 影子评估脚本 | P1 | 未开始 | D1-1、D1-2、D1-3 | - |
-| D2-1 | 工具使用统计 | P2 | 未开始 | D0-1 | - |
-| D2-2 | `rankTools` 偏好加权 | P2 | 未开始 | D2-1 | - |
-| D2-3 | 低风险自动决策门控 | P2 | 未开始 | D1-2、D1-5、D1-7 | - |
-| D2-4 | 撤销与审计 | P2 | 未开始 | D2-3 | - |
-| D2-5 | 评估 gate | P2 | 未开始 | D1-7、D2-3 | - |
-| D3-1 | MCP `work_decide` | P3 | 未开始 | D1-2、D1-5 | - |
-| D3-2 | MCP `work_decision_feedback` | P3 | 未开始 | D3-1 | - |
-| D3-3 | 文档与契约 | P3 | 未开始 | D0-D3 | - |
+| D0-1 | 决策事件表与读写 | P0 | 已完成 | - | 2.7.0 发布提交 |
+| D0-2 | 建议计划与最终计划关联 | P0 | 已完成 | D0-1 | 2.7.0 发布提交 |
+| D0-3 | 记录用户修正 diff | P0 | 已完成 | D0-2 | 2.7.0 发布提交 |
+| D0-4 | 活动流展示建议依据（只读） | P0 | 已完成 | D0-1 | 2.7.0 发布提交 |
+| D0-5 | 开关、保留期与清理 | P0 | 已完成 | D0-1 | 2.7.0 发布提交 |
+| D1-1 | 任务指纹 | P1 | 已完成 | - | 2.7.0 发布提交 |
+| D1-2 | 决策规则存储与生命周期 | P1 | 已完成 | D0-1 | 2.7.0 发布提交 |
+| D1-3 | 规则归纳 | P1 | 已完成 | D1-1、D1-2、D0-3 | 2.7.0 发布提交 |
+| D1-4 | 规划提示注入决策偏好 | P1 | 已完成 | D1-2 | 2.7.0 发布提交 |
+| D1-5 | 执行器偏好替换硬编码 | P1 | 已完成 | D1-1、D1-2、D1-4 | 2.7.0 发布提交 |
+| D1-6 | 前端「记住这个选择」 | P1 | 已完成 | D1-2、D1-5 | 2.7.0 发布提交 |
+| D1-7 | 影子评估脚本 | P1 | 已完成 | D1-1、D1-2、D1-3 | 2.7.0 发布提交 |
+| D2-1 | 工具使用统计 | P2 | 已完成 | D0-1 | 2.7.0 发布提交 |
+| D2-2 | `rankTools` 偏好加权 | P2 | 已完成 | D2-1 | 2.7.0 发布提交 |
+| D2-3 | 低风险自动决策门控 | P2 | 已完成 | D1-2、D1-5、D1-7 | 2.7.0 发布提交 |
+| D2-4 | 撤销与审计 | P2 | 已完成 | D2-3 | 2.7.0 发布提交 |
+| D2-5 | 评估 gate | P2 | 已完成 | D1-7、D2-3 | 2.7.0 发布提交 |
+| D3-1 | MCP `work_decide` | P3 | 已完成 | D1-2、D1-5 | 2.7.0 发布提交 |
+| D3-2 | MCP `work_decision_feedback` | P3 | 已完成 | D3-1 | 2.7.0 发布提交 |
+| D3-3 | 文档与契约 | P3 | 已完成 | D0-D3 | 2.7.0 发布提交 |
 
 ## 4. 详细建议
 
@@ -418,17 +418,61 @@ decide(type, task, context)
 
 2026-12-12 核查结论：仓库中还没有 `decision_events` / `decision_rules` 表，也没有 `decision-log.js`、`decision-rules.js`、`task-signature.js`、`tool-usage.js`、`decision-policy.js`；`suggestPlan` 尚未返回 `suggestionId`。因此 20 个变更单元全部为「未开始」，没有可删除的已完成项。
 
+2026-12-15 启动记录：按用户明确要求完成 P0（D0-1 至 D0-5），P1 及以后仍暂缓；`decision_events` 已在 2.6.0 中作为 `decision-event` 实体集合存在，本次在其上扩展，不重复建表。新增只读查询接口与开关/保留期说明见 `docs/api-contract.md`。
+
+2026-12-15 P1 启动记录：按用户明确确认启动 D1-1 至 D1-7，只完成 P1，不铺 P2/P3；规则复用 `entities` 的 `decision-rule` 集合，不新增 SQLite 表。默认仍由 `LAGENT_DECISION_LOG=1` 关闭/开启；开启后只做影子评估与建议/偏好参考，不自动执行、不代签审批、不写提示词全文或密钥。
+
+2026-12-15 P2 启动记录：按用户明确确认启动 D2-1 至 D2-5，只完成 P2，不启动 P3；工具统计、项目级自动开关与撤销均复用 `entities` 集合（`tool-usage`、`decision-setting`、`decision-event`、`decision-rule`、`work-audit`），不新增 SQLite 表；撤销模块独立为 `server/work/decision-undo.js`，`engine.js` 严格保持 4215 行棘轮上限。P2 默认全部关闭（`LAGENT_DECISION_LOG=1` 且 `LAGENT_DECISION_AUTO` 默认 `0`）；auto 模式需项目级二次确认。撤销只影响未启动工单，已启动提示撤销太晚且不杀进程。guardrail 只读、样本不足只报告不 gate，不加入 `npm run check:changed`。
+
+2026-12-15 P3 启动记录：按用户明确确认完成 D3-1 至 D3-3，决策记忆 20/20；新增 `server/work/decision-mcp.js` 承载只读决策与结果反馈，复用 `decision-event`/`decision-rule` 集合，不新增 SQLite 表；`LAGENT_MCP_DECISION=1` 显式开启后 `work_decide`/`work_decision_feedback` 才出现在 MCP 工具列表。`work_decision_feedback` 列入只读令牌禁用的写工具，按 owner/分钟限流（`LAGENT_DECISION_FEEDBACK_LIMIT` 默认 20），只调整规则置信度与事件反馈字段，不修改规则内容、不接收提示词原文/文件内容/密钥；`work_decide` 只读且无规则返回 `ask:true`。D2 待办补齐：`applyPlanSuggestion` 拒绝替换 `window` 首步并拒绝无首步/`window` action，回退 `ask`；本地浏览器已检查 D2-4 运行详情与协作面板在 1280/390 浅色深色下无横向溢出、对比度与 3.0 令牌一致。
+
 每完成一项，在这里补一行一句话总结。状态以第 3 节总表为准。
 
 | 编号 | 一句话总结 | 完成日期 | 提交 |
 | --- | --- | --- | --- |
-| （暂无已完成项） | - | - | - |
+| D0-1 | 复用 `entities` 的 `decision-event` 集合实现决策事件读写（`record/list/get/update/cleanup`），新增只读路由 `GET /api/work/decisions` 并按 owner/项目/kind 隔离 | 2026-12-15 | 2.7.0 发布提交 |
+| D0-2 | `suggestPlan` 返回 `suggestionId`，`startPlan` 校验并关联同一事件回填 `final/user_action/outcome`，计划取消/终态回填；老客户端不传时降级 `source:'user'`；跨项目/owner 返回 403 | 2026-12-15 | 2.7.0 发布提交 |
+| D0-3 | `diffPlanSteps` 记录步骤增删、执行器/文本/scope/依赖变更与顺序变化，按结构化摘要脱敏后写入事件 `diff` | 2026-12-15 | 2.7.0 发布提交 |
+| D0-4 | 工单详情 `decisionBasis` 只读返回建议执行器、步骤数、依据与置信度，工单视图展示「建议依据」；无数据时不渲染 | 2026-12-15 | 2.7.0 发布提交 |
+| D0-5 | `LAGENT_DECISION_LOG=1` 默认关闭，`LAGENT_DECISION_RETENTION_DAYS` 默认 90、0 不清理；清理并入 `recover()` 并只记数量；关闭时读取返回空、行为不变 | 2026-12-15 | 2.7.0 发布提交 |
+| D1-1 | 新建 `server/work/task-signature.js`：纯本地任务指纹（category/verbs/scopes/needs/projectId/risk/size/templateId）、同义动词归一、脱敏与相似度；远程项目只记 projectId 不访问路径 | 2026-12-15 | 2.7.0 发布提交 |
+| D1-2 | 新建 `server/work/decision-rules.js`，规则复用 `entities` 的 `decision-rule` 集合；实现候选→确认→退役、去重合并、跨 owner 拒绝、默认关闭与 4 条 `/api/work/decision-rules` 路由 | 2026-12-15 | 2.7.0 发布提交 |
+| D1-3 | `induce` 按任务指纹聚类三次相同修正生成 `candidate`（两次/冲突/重复不生成），`settlePlan` 异步触发且失败不影响收尾；不自动确认 | 2026-12-15 | 2.7.0 发布提交 |
+| D1-4 | 已确认规则经 `preferencesFor` 注入 planner `decisionPreferences` 与 `brain.think`；无规则时 planner prompt 保持完全不变，偏好只作参考不改变安全策略 | 2026-12-15 | 2.7.0 发布提交 |
+| D1-5 | 编排器与路由读取已确认执行器规则生成 preferred，覆盖硬编码顺序；规则指向不可用执行器时回退，无规则/legacy 路径行为不变 | 2026-12-15 | 2.7.0 发布提交 |
+| D1-6 | 计划编辑界面按开关显示「记住这个选择」（仅这个项目/所有项目/仅这次），显式记住创建 confirmed 规则；协作面板展示已记住规则并可停用；仅这次不落规则 | 2026-12-15 | 2.7.0 发布提交 |
+| D1-7 | 新建 `scripts/eval-decision.mjs` 与 `npm run eval:decision`，只读回放事件并隐藏 `final` 统计 top-1/ask/按类型分组，无数据输出 0 样本，不访问网络 | 2026-12-15 | 2.7.0 发布提交 |
+| D2-1 | 新建 `server/work/tool-usage.js`，随 `task.activity` 按 owner/项目/天聚合工具调用、成功/失败并落 `tool-usage` 实体，不存参数/内容/提示词，保留期同 D0-5，跨 owner 不可见 | 2026-12-15 | 2.7.0 发布提交 |
+| D2-2 | `rankTools` 增加可选 `preferred`/`usage` 小权重（≤0.5），`executors/model.js` 传入同项目偏好；无偏好/工具数≤top-k 排序不变，核心工具始终保留，不改变权限与审批 | 2026-12-15 | 2.7.0 发布提交 |
+| D2-3 | 新建 `server/work/decision-policy.js`，`LAGENT_DECISION_AUTO=0\|suggest\|auto` 默认 0；仅 confirmed 同项目、置信度/连续成功/每日上限、low/medium 风险、三类决策且项目二次确认通过时自动应用首步执行器，否则回退 `ask`；写 `decision-event` 与 audit；关闭时行为不变 | 2026-12-15 | 2.7.0 发布提交 |
+| D2-4 | `decision-log.js` 记录 `applied`/`cancelled`，工单详情返回 `autoDecision`；新增 `POST /api/work/tickets/:id/actions {action:'undo_auto'}`，未启动改回 `awaiting_review` 并降规则置信度+写审计，已启动 409「撤销太晚」不杀进程；运行详情加撤销按钮复用 3.0 组件与 `.sa-v3` 令牌 | 2026-12-15 | 2.7.0 发布提交 |
+| D2-5 | `scripts/eval-decision.mjs` 增加 `--guardrail` 与 `npm run eval:decision:guardrail`：固定 fixture 指标稳定、误自动率/任务成功率阈值、样本不足只报告、失败退出码 1；只读不联网，不默认挂入 `check:changed` | 2026-12-15 | 2.7.0 发布提交 |
+| D3-1 | 新增 `work_decide` 只读 MCP 工具（`server/work/decision-mcp.js` + `mcp.js` 接入），输入 `type/task/projectId/candidates`，返回 `action/confidence/evidence/ask`；默认关闭，需 `LAGENT_MCP_DECISION=1` 显式可见；遵守 owner、工具白名单与绑定项目，无规则返回 `ask:true`，不执行操作 | 2026-12-15 | 2.7.0 发布提交 |
+| D3-2 | 新增 `work_decision_feedback`（同开关），只接受 `decisionId/outcome/note`，非法 id 404、跨 owner/跨项目 403、写工具只读令牌拒绝、按 owner 限流 429；反馈只调整规则置信度（成功 +0.05、失败类 -0.1）并写脱敏短备注，不改规则内容 | 2026-12-15 | 2.7.0 发布提交 |
+| D3-3 | 更新 `docs/api-contract.md`、`README.md` 开关段、本文件与 `AGENTS.md`：列清决策记忆 API、环境变量、默认关闭、回退方式、保留期与 MCP 工具；示例不含密钥/令牌/真实用户数据 | 2026-12-15 | 2.7.0 发布提交 |
 
 ## 7. 完成记录
 
 | 日期 | 编号 | 结果 | 提交 | 备注 |
 | --- | --- | --- | --- | --- |
-| - | - | - | - | - |
+| 2026-12-15 | D0-1 ~ D0-5 | 已完成 | 2.7.0 发布提交 | 新建 `server/work/decision-memory.js`，扩展 `decision-log.js`、`engine.js`（保持 4215 行棘轮）、`routes.js`、`src/api.ts`、`src/superagent.ts`、`SuperAgentShell.tsx`、`v3.css`；测试 `server/decision-memory.test.js` 9/9 通过；关闭开关时计划事件不写入、读取接口返回空数组且路由日志兼容。实现差异：未新建独立 SQLite 表，复用 `entities` 存储与既有 `decision_events_scope` 索引，避免重复建表；P0 只记录建议/最终计划与只读展示，不自动执行任何决策。 |
+| 2026-12-15 | D1-1 | 已完成 | 2.7.0 发布提交 | 新建 `server/work/task-signature.js`；纯本地指纹与相似度，脱敏敏感值，远程项目不访问路径；`server/task-signature.test.js` 覆盖同义动词、项目区分、远程与脱敏。 |
+| 2026-12-15 | D1-2 | 已完成 | 2.7.0 发布提交 | 新建 `server/work/decision-rules.js` 并复用 `entities` 的 `decision-rule` 集合（不新增 SQLite 表）；实现候选→确认→退役、去重、跨 owner 拒绝与 4 条路由；系统不自动确认规则；`server/decision-rules.test.js` 覆盖关闭/生命周期/路由。 |
+| 2026-12-15 | D1-3 | 已完成 | 2.7.0 发布提交 | `induce` 按任务指纹聚类生成 `candidate`，三次相同修正才生成、两次/冲突/重复不生成；`decision-memory.settlePlan` 异步触发且异常不影响收尾。 |
+| 2026-12-15 | D1-4 | 已完成 | 2.7.0 发布提交 | `preferencesFor` 只取已确认规则，注入 planner `decisionPreferences` 与 `brain.think`；无规则时 planner prompt 完全不变，偏好不得违反安全策略。 |
+| 2026-12-15 | D1-5 | 已完成 | 2.7.0 发布提交 | 编排器 `preferredFor`、路由 `learnedPreferred` 读取已确认执行器规则；无规则与 legacy 路径行为不变，规则指向不可用执行器时回退；`router.js` 行为有测试覆盖。 |
+| 2026-12-15 | D1-6 | 已完成 | 2.7.0 发布提交 | 计划编辑界面按开关显示「记住这个选择」（仅这个项目/所有项目/仅这次），显式记住写 confirmed 规则；协作面板展示已记住偏好并可停用；仅这次不落规则；`src/decision-remember.test.mjs` 与 `tsc --noEmit` 通过。 |
+| 2026-12-15 | D1-7 | 已完成 | 2.7.0 发布提交 | 新建 `scripts/eval-decision.mjs` 与 `npm run eval:decision`；只读回放并隐藏 `final` 统计 top-1/ask/按类型分组；fixture 4 样本/top1 0.75/ask 0.25，无数据 0 样本，不联网。 |
+| 2026-12-15 | D2-1 | 已完成 | 2.7.0 发布提交 | 新建 `server/work/tool-usage.js` 并接入 `decision-memory.js`/`executors/model.js`/`recover()` 清理；按天聚合且 owner 隔离；`server/tool-usage.test.js` 3/3、`server/model-tool-usage.test.js` 3/3 通过。 |
+| 2026-12-15 | D2-2 | 已完成 | 2.7.0 发布提交 | `server/work/tool-ranking.js` 支持可选 `preferred`/`usage`（权重上限 0.5），`server/work/executors/model.js` 与项目上下文传入；`server/work-tool-ranking.test.js` 7/7 通过。 |
+| 2026-12-15 | D2-3 | 已完成 | 2.7.0 发布提交 | 新建 `server/work/decision-policy.js`，接入 `engine.suggestPlan`、`routes.js` 的 `GET/PUT /api/work/decision-policy` 与 `decision-memory.js` 事件记录；阈值默认 0.75/2/5，auto 需项目二次确认；`server/decision-policy.test.js` 6/6、`server/decision-routes.test.js` 1/1 通过。 |
+| 2026-12-15 | D2-4 | 已完成 | 2.7.0 发布提交 | 新建 `server/work/decision-undo.js` 并扩展 `decision-log.js`/`decision-rules.js(adjustConfidence)`/`routes.js`/`engine.js`/`SuperAgentShell.tsx`/`WorkOpsPanel.tsx`/`superagent.ts`/`api.ts`；`server/decision-undo.test.js` 3/3、路由测试 1/1 通过，未改 3.0 色板与受保护 CSS。 |
+| 2026-12-15 | D2-5 | 已完成 | 2.7.0 发布提交 | `scripts/eval-decision.mjs` 增加 guardrail 模式与导出，`package.json` 增加 `eval:decision:guardrail`；固定指标 misAutoRate 0.2 / taskSuccessRate 0.8；`server/eval-decision-guardrail.test.js` 4/4 通过，不加入 `check:changed`。 |
+| 2026-12-15 | D2 待办 | 已完成 | 2.7.0 发布提交 | `decision-policy.js` 增加 `window` 首步不可替换、`window` action 与无首步保护；`server/decision-policy.test.js` 7/7 通过；本地浏览器检查 D2-4 运行详情与协作面板 1280/390 浅色/深色，无横向溢出，文本对比度 ≥5.1:1（浅）/≥6.2:1（深），撤销与项目自动开关点击可达；未改 3.0 色板与受保护 CSS。 |
+| 2026-12-15 | D3-1 | 已完成 | 2.7.0 发布提交 | 新建 `server/work/decision-mcp.js`，在 `mcp.js` 增加 `work_decide` 与 `LAGENT_MCP_DECISION` 显式开关，engine 在保持 4215 行的前提下接入；`server/decision-mcp.test.js` 5/5 通过。 |
+| 2026-12-15 | D3-2 | 已完成 | 2.7.0 发布提交 | `work_decision_feedback` 接入 `mcp.js`、`mcp-tokens.js`（写工具集）、`decision-log.js`（feedbackAt/feedbackNote 字段），只改置信度且限流/owner/项目/只读校验齐全；`server/decision-mcp.test.js` 5/5 通过。 |
+| 2026-12-15 | D3-3 | 已完成 | 2.7.0 发布提交 | 同步 `docs/api-contract.md`、`README.md`、`AGENTS.md`、本文件，补齐开关、默认值、回退、保留期、限流与 MCP 契约示例；文档不含密钥或用户数据。 |
+| 2026-12-15 | D2-4 验收补记 | 已完成 | 2.7.0 发布提交 | 本地 Playwright 轮询确认点击「撤销这次自动选择」后页面 toast「已撤销自动选择。」可见（约 3.1s 出现，4.6s 后不可见），结果记录在 `artifacts/d2-ui/toast-verification.json`；`artifacts/d2-ui/` 为本地验收证据（已被 `.gitignore` 忽略，不进入待提交改动）。 |
 
 ## 8. 维护约定
 

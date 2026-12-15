@@ -13,6 +13,7 @@ import { createRunStore, RUN_STATUS, isTerminal } from './runs.js';
 import { artifactGap, describeGap, missingFiles } from '../artifacts.js';
 import { applyArtifactDependencies, artifactDigests, inputDigestOf, producedPaths, resetForResume, staleArtifacts } from './checkpoints.js';
 import { applyScopeConflicts, runDag } from './dag.js';
+import { createDecisionRules } from '../decision-rules.js';
 
 const TERMINAL_TICKET = new Set(['completed', 'failed', 'blocked', 'cancelled']);
 const DEFAULT_STEP_TIMEOUT_MS = 30 * 60 * 1000;
@@ -29,6 +30,7 @@ export function createOrchestrator({
   engine,
   store,
   emit = () => {},
+  ownerId = 'local',
   listAgents = () => engine.bootstrap().agents || [],
   storageUrl = null,
   stepTimeoutMs = DEFAULT_STEP_TIMEOUT_MS,
@@ -37,6 +39,7 @@ export function createOrchestrator({
   now = () => new Date().toISOString()
 }) {
   const runs = createRunStore({ store, clock: now });
+  const decisionRules = createDecisionRules({ store, env: process.env, ownerId });
   const publish = event => { try { emit({ ...event, scope: 'run' }); } catch { /* 事件失败不能影响执行 */ } };
 
   // 编排挑人必须和引擎的 guard 用同一份策略，否则会挑到未获允许的执行器，
@@ -56,6 +59,11 @@ export function createOrchestrator({
       .filter(agent => agent.status === 'available' || agent.available === true)
       .map(agent => agent.id)
       .filter(id => !allowed || allowed.has(id));
+  }
+
+  function preferredFor(goal, projectId) {
+    if (!decisionRules.enabled) return null;
+    try { return decisionRules.preferredExecutors({ goal: goal || '', projectId: projectId || '', available: agentsUsable() }); } catch { return null; }
   }
 
   // 项目根目录：产出校验要拿它当基准。
@@ -416,7 +424,7 @@ export function createOrchestrator({
           const fix = {
             ...repairStep(run.goal, `验收未通过：${receipt?.command || verify.command}`.slice(0, 1200)),
             index: run.steps.length,
-            executorId: pickExecutor(agentsUsable(), { reads: true, writes: true }),
+            executorId: pickExecutor(agentsUsable(), { reads: true, writes: true }, preferredFor(run.goal, run.projectId)),
             ticketId: null,
             status: 'pending',
             summary: '',
@@ -483,7 +491,7 @@ export function createOrchestrator({
 
       // 没有可执行验收的模板（例如调研）保留模型兜底，但结论仍要说明证据。
       if (!step.executorId) {
-        step.executorId = pickExecutor(agentsUsable(), step.need);
+        step.executorId = pickExecutor(agentsUsable(), step.need, preferredFor(run.goal, run.projectId));
       }
       let result = await dispatch(run, step);
       let round = 0;
@@ -495,7 +503,7 @@ export function createOrchestrator({
         const fix = {
           ...repairStep(run.goal, String(result.summary || '验证步骤失败').slice(0, 1200)),
           index: run.steps.length,
-          executorId: pickExecutor(agentsUsable(), { reads: true, writes: true }),
+          executorId: pickExecutor(agentsUsable(), { reads: true, writes: true }, preferredFor(run.goal, run.projectId)),
           ticketId: null,
           status: 'pending',
           summary: '',

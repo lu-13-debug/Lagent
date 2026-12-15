@@ -1,9 +1,9 @@
 # 代码 / 办公 Agent 分工与定时任务：修改计划
 
-状态：进行中（24 / 26；P0 15 / P1 6 / P2 9；R2-5 真实站点联调待补）
-基线：2.5.0，`main` HEAD `a166570`（2026-12-12）
+状态：已完成 24 项、已取消 2 项（P0 14/15、P1 5/6、P2 5/5；R2-5 已完成本地 fixture 联调，真实外部站点联调待提供测试环境，未访问外部站点；2026-12-15 用户确认取消 R0-9 与 R1-3，随 2.7.0 提交）
+基线：2.5.0，`main` HEAD `a166570`（2026-12-12）；2026-12-15 发布 2.7.0
 关联调研：`D:\workspace\knowledge-base\wiki\outputs\Lagent 代码与办公 Agent 分工调研.md`
-与决策记忆的关系：`docs/decision-memory-proposal.md` 仍为暂缓，本计划**不修改**该文件；两者只共用一张决策事件表，见第 2 节。
+与决策记忆的关系：`docs/decision-memory-proposal.md` 已完成 P0–P3（20/20，2026-12-15），决策事件、规则与工具统计等同样复用 `entities` 集合，不新增 SQLite 表；两者共用决策事件存储约定（见第 2 节）。
 多 Agent 执行链：2026-12-13 并入 R0-10–R0-15（原 20 个单元扩为 26 个）。这 6 个单元与 R0-2 / R0-3 / R0-4 同一条主链，解决「计划里写了 A/B 分工，实际只派 claude-code」的问题。
 
 ## 0. 目标与非目标
@@ -47,8 +47,8 @@
 统一表：`decision_events`
 
 - `kind`：`routing | plan | tool | approval`；本计划只写 `routing`。
-- 本计划定义的字段是 D0-1 的子集；将来启动决策记忆时只扩展枚举和读取逻辑，不迁移表。
-- 如果决策记忆一直暂缓，这张表仍然独立可用，不影响路由。
+- 本计划定义的字段是 D0-1 的子集；决策记忆已按同一约定扩展枚举和读取逻辑，不迁移表、不新增 SQLite 表。
+- 决策记忆开关默认关闭，不影响路由独立可用性。
 - 不存原始提示词：`taskHash` + `taskLabel`（≤80 字）+ 结构化字段；脱敏复用 `server/work/memory-capture.js` 的规则。
 
 ## 3. 变更单元总表
@@ -65,7 +65,7 @@
 | R0-6 | 办公 Workspace Profile | P0 | 已完成 | R0-2 |
 | R0-7 | routines 调度语义：时区 / cron / 幂等 / 历史 / 预算 | P0 | 已完成 | R0-1 |
 | R0-8 | 内置联网搜索执行器 | P0 | 已完成 | R0-2 |
-| R0-9 | 豆包 Ark provider 预设 | P0 | 待联调 | - |
+| R0-9 | 豆包 Ark provider 预设 | P0 | 已取消 | - |
 | R0-10 | 计划步骤落单：multi 模式按计划建工单 | P0 | 已完成 | R0-3、R0-4 |
 | R0-11 | 路由覆盖与多样性：补全能力表、禁止默认 claude-code | P0 | 已完成 | R0-2、R0-4 |
 | R0-12 | 自动组队与单执行器降级 | P0 | 已完成 | R0-11 |
@@ -74,7 +74,7 @@
 | R0-15 | 多 Agent 回归与评测：四档任务固定对照 | P0 | 已完成 | R0-10–R0-14 |
 | R1-1 | 节点感知派发：工作区匹配 / 离线策略 / 立即运行 | P1 | 已完成 | R0-7 |
 | R1-2 | 手机通知与审批闭环 | P1 | 已完成 | R0-7 |
-| R1-3 | Coze Bot 执行器适配 | P1 | 待联调 | R0-2 |
+| R1-3 | Coze Bot 执行器适配 | P1 | 已取消 | R0-2 |
 | R1-4 | 路由学习：项目级成功率与置信度校准 | P1 | 已完成 | R0-1、R0-4 |
 | R1-5 | 办公交付物验收：渲染 / 页数 / 溢出 | P1 | 已完成 | R0-6 |
 | R1-6 | 自定义 CLI 配置 | P1 | 已完成 | R0-2 |
@@ -227,6 +227,8 @@
 - 连续 10 次查询不泄漏 Key；缓存命中率可观测。
 
 ### R0-9 豆包 Ark provider 预设
+
+**状态：已取消（2026-12-15）**。用户确认短期不需要豆包 Ark 的真实联调，取消该方向；保留编号与历史设计记录，不删除条目，已有模型自定义接口能力不受影响。
 
 **目标**：豆包作为模型可直接选，不需要用户手填完整 URL。
 
@@ -393,6 +395,8 @@
 
 ### R1-3 Coze Bot 执行器
 
+**状态：已取消（2026-12-15）**。用户确认短期不需要 Coze Bot 的真实联调，取消该方向；保留编号、既有 mock 测试与历史设计记录，不删除条目。
+
 **目标**：把已经配好技能与连接器的办公 Bot 当成执行器。
 
 **改动**：
@@ -409,7 +413,7 @@
 
 配置：`LAGENT_COZE_BOT_ID` + `LAGENT_COZE_TOKEN`，或把凭据存进凭据库并用 `LAGENT_COZE_CREDENTIAL_ID` 引用；`LAGENT_COZE_BASE_URL` 可指向其它部署。mock 测试已通过，真实 Bot 调用（含文件下载）尚未联调。
 
-当前状态：9 条 mock/脱敏测试通过（`server/coze-executor.test.js`），真实 Bot 需要 API Token 后联调。
+当前状态：9 条 mock/脱敏测试通过（`server/coze-executor.test.js`）；真实 Bot 联调已按用户确认取消（2026-12-15），不再作为待联调项。
 
 ### R1-4 路由学习
 
@@ -539,6 +543,22 @@
 - 提交前必须出现审批；未审批不产生外部副作用。
 - 验证码场景正确停止，不尝试绕过。
 
+**完成记录（2026-12-15）**：
+
+- 本地 fixture 站点 `scripts/browser-site-fixture.mjs` 提供 `/search`、`/results`、`/form`、`/submitted`、`/list?page=1..3` 三个场景，只监听 `127.0.0.1` 随机端口。
+- 三个站点脚本在 `examples/interactive-browser/`：`search.json`（搜索）、`form.json`（表单填写）、`paginate.json`（分页读取），说明见同目录 `README.md`。
+- 真实浏览器联调测试 `server/interactive-browser-local.test.js`：使用本机 Chrome（`executablePath`，缺失时 skip）和注入执行器的 Playwright，在 `LAGENT_INTERACTIVE_BROWSER=1` 下跑通三个脚本；验证提交前无 `/results` 或 `POST /submitted` 外部副作用、批准后才提交并读到结果、分页最终到达第 3 页 `PAGE-3-END`。
+- 联调修复：等待审批期间保留浏览器页面会话，批准后在同一页面同一步续跑（保留已填内容且不重复 `goto`）；服务重启导致会话丢失时返回明确错误「浏览器会话已失效，请停止任务后重新运行」，不假装回到原页面。
+- 验证：`node --test server/interactive-browser.test.js server/interactive-browser-local.test.js` 8/8 通过；`node --test server/decision-memory.test.js server/decision-log.test.js server/work-routing.test.js` 通过。
+- 仍保留的缺口（未伪造）：未访问任意外部网站，真实外部站点需用户提供允许的测试环境与凭据后另行联调。2026-12-15 补记：本项外部真实站点联调仍为未完成/未勾，所需条件为实际测试 URL、允许域名白名单、临时凭据环境变量名；不访问其他外部站点、不绕过验证码/支付/二次验证。
+
+**完成记录补充（2026-12-15，R2-5 两个代码缺口）**：
+
+- 动作补齐：`interactive-browser.js` 的 `ACTIONS` 增加 `extract` 与 `screenshot`。`extract` 只读提取 `selector` 或整页文本，按 `maxChars` 截断后写入 `artifacts.interactive.extracts[]`；`screenshot` 用 `page.screenshot` 保存 PNG 到项目 `.lagent/artifacts/interactive/<taskId>/`（无项目路径时落到数据目录下 `interactive-artifacts/<taskId>/`），产物只记录相对路径、字节数和当前 URL。提交前审批、未审批无外部副作用、验证码/支付/二次验证立即停、`task.allowedDomains` 域名白名单、默认关闭按项目开启均保持不变。
+- 会话加密持久化：暂停等待审批时用仓库主密钥（`app.js` 复用 `configuredMasterKey`，AES-256-GCM + 随机 nonce + AAD 绑定任务 id）把 `context.storageState()` 加密写入 `config` 的 `interactive-browser-session-v1:<taskId>`，不落明文 cookie/密码，密钥不写日志；任务完成、失败、取消时清理。进程重启后凭密文恢复浏览器上下文与暂停 URL；无密文或解密失败仍明确失败「浏览器会话已失效，请停止任务后重新运行」。不新增依赖，复用 Node 标准库。
+- 测试：`server/interactive-browser.test.js` 补 `extract/screenshot` 输入校验与产物断言、暂停时密文不含明文 cookie、重启恢复 `storageState` 后只执行待审批步骤、无密文明确失败，共 10/10 通过；`server/interactive-browser-local.test.js` 增本地 fixture 脚本 `examples/interactive-browser/extract-screenshot.json`，真实浏览器跑通提取与截图落盘且结果不含本机绝对路径；本地 fixture 与真实浏览器联调 1/1 通过，不访问外网。
+- 文档同步：`docs/api-contract.md` 更新可交互浏览器步骤、产物与加密会话存储说明。
+
 ## 5. 建议实施顺序
 
 1. **R0-2 → R0-3 → R0-1 → R0-4 → R0-11**：先把「画像 → 理解 → 日志 → 路由 → 多执行器覆盖」跑通。
@@ -576,8 +596,9 @@
 
 ## 9. 修改简要
 
-计划变更：2026-12-13 并入 R0-10–R0-15（多 Agent 执行链），总数 20 → 26；决策记忆仍暂缓，不并入。
+计划变更：2026-12-13 并入 R0-10–R0-15（多 Agent 执行链），总数 20 → 26；决策记忆后于 2026-12-15 完成 P0–P3（20/20）并与本计划共用 `entities` 存储，不新增 SQLite 表。2026-12-15 按用户确认将 R0-9（豆包 Ark）与 R1-3（Coze Bot）标为「已取消」，保留编号与历史记录。
 
 | 编号 | 一句话总结 | 完成日期 | 提交 |
 |---|---|---|---|
-| （暂无已完成项） | - | - | - |
+| 24 个已完成单元（详见第 3 节与各单元完成记录） | 2026-12-15 核对：R2-5 本地 fixture 联调两个代码缺口已补齐；随 2.7.0 发布提交 | 2026-12-15 | 2.7.0 发布提交 |
+| R0-9 / R1-3 | 用户确认取消豆包 Ark 与 Coze Bot 真实联调方向，状态改为「已取消」，保留编号与历史记录 | 2026-12-15 | 2.7.0 发布提交 |

@@ -1,29 +1,30 @@
 /* All rules are opt-in: the standard workspace keeps its existing appearance. */
 html[data-view="concise"][data-theme="light"] {
   color-scheme: light;
-  --surface-0: #f3f1ea; --surface-1: #ffffff; --surface-2: #f7f5ef; --surface-3: #ece8de;
-  --line: #e3dfd4; --line-strong: #c9c3b5;
-  --text-1: #1c1a16; --text-2: #5a554b; --text-3: #6b655a;
-  --accent: #a8492b; --accent-hover: #c2653f; --accent-on: #ffffff; --accent-soft: #f7e9e2;
-  --primary-bg: #a8492b; --primary-text: #ffffff; --primary-hover: #c2653f;
-  --success: #36704b; --warning: #7f5616; --danger: #a53d33;
-  --success-soft: #e7f0e9; --warning-soft: #f6edda; --danger-soft: #f8e7e4;
-  --chart-grid: #e3dfd4; --chart-axis: #c9c3b5; --chart-1: #a8492b; --chart-2: #5a554b; --chart-3: #6b655a;
-  --chart-1-soft: rgb(168 73 43 / .12); --chart-2-soft: rgb(90 85 75 / .14); --chart-3-soft: rgb(107 101 90 / .16);
-  --shadow-float: 0 18px 44px -28px rgb(30 26 20 / .35); --scrollbar: #c9c3b5; --selection: #ece8de;
+  --surface-0: #edf0f2; --surface-1: #ffffff; --surface-2: #f4f6f7; --surface-3: #e8ecef;
+  --line: #dfe4e8; --line-strong: #c4cdd4;
+  --text-1: #12171b; --text-2: #525e68; --text-3: #5f6a74;
+  --accent: #0f766e; --accent-hover: #0b5f59; --accent-on: #ffffff; --accent-soft: #e4f2f0;
+  --primary-bg: #12171b; --primary-text: #ffffff; --primary-hover: #2a343b;
+  --success: #157a4a; --warning: #925a06; --danger: #b42318;
+  --success-soft: #e7f4ec; --warning-soft: #fbf3e2; --danger-soft: #fbe9e7;
+  --chart-grid: #dfe4e8; --chart-axis: #c4cdd4; --chart-1: #0f766e; --chart-2: #525e68; --chart-3: #5f6a74;
+  --chart-1-soft: rgb(15 118 110 / .12); --chart-2-soft: rgb(82 94 104 / .14); --chart-3-soft: rgb(113 125 135 / .16);
+  --shadow-float: 0 16px 40px -24px rgb(18 23 27 / .3); --scrollbar: #c4cdd4; --selection: #d7e8e5;
 }
 html[data-view="concise"][data-theme="dark"] {
   color-scheme: dark;
-  --surface-0: #0b0d0c; --surface-1: #121513; --surface-2: #181c19; --surface-3: #20251f;
-  --line: #2a302b; --line-strong: #414a42;
-  --text-1: #e8ebe4; --text-2: #a5aca1; --text-3: #8a9287;
-  --accent: #d9a441; --accent-hover: #f0c877; --accent-on: #141008; --accent-soft: #2a2316;
-  --primary-bg: #d9a441; --primary-text: #141008; --primary-hover: #f0c877;
-  --success: #7fae83; --warning: #d9a441; --danger: #d97b6c;
-  --success-soft: #1a241c; --warning-soft: #2a2316; --danger-soft: #2a1a18;
-  --chart-grid: #2a302b; --chart-axis: #414a42; --chart-1: #d9a441; --chart-2: #a5aca1; --chart-3: #8a9287;
-  --chart-1-soft: rgb(217 164 65 / .16); --chart-2-soft: rgb(165 172 161 / .14); --chart-3-soft: rgb(138 146 135 / .16);
-  --shadow-float: 0 24px 60px -36px rgb(0 0 0 / .85); --scrollbar: #414a42; --selection: #2a2316;
+  /* 与 appearance.css 的纯黑夜间保持一致。 */
+  --surface-0: #000000; --surface-1: #0b0e11; --surface-2: #12171b; --surface-3: #1a2126;
+  --line: #26323a; --line-strong: #394a55;
+  --text-1: #e9eef1; --text-2: #a7b3bb; --text-3: #8d9aa3;
+  --accent: #2dd4bf; --accent-hover: #5eead4; --accent-on: #042f2b; --accent-soft: #0f2f2c;
+  --primary-bg: #e9eef1; --primary-text: #0b0f12; --primary-hover: #ffffff;
+  --success: #4ade80; --warning: #fbbf24; --danger: #f87171;
+  --success-soft: #13281c; --warning-soft: #2a2316; --danger-soft: #2a1717;
+  --chart-grid: #26323a; --chart-axis: #394a55; --chart-1: #2dd4bf; --chart-2: #a7b3bb; --chart-3: #8d9aa3;
+  --chart-1-soft: rgb(45 212 191 / .16); --chart-2-soft: rgb(167 179 187 / .14); --chart-3-soft: rgb(126 140 149 / .16);
+  --shadow-float: 0 20px 50px -28px rgb(0 0 0 / .85); --scrollbar: #394a55; --selection: #10302e;
 }
 html[data-view="concise"] {
   --control-h: 36px; --row-h: 36px;

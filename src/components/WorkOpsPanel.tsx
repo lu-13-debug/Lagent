@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Activity, BookOpen, Bot, GitBranch, MessageSquare, Package, Play, RefreshCw, ShieldCheck, Sparkles, Square, Users } from 'lucide-react';
 import { api } from '../api';
-import type { WorkAgentBundle, WorkEval, WorkImChannel, WorkImConfig, WorkLibraryPreview, WorkLibrarySync, WorkLiveSession, WorkMarketRemote, WorkMcpResource, WorkMcpResourceRead, WorkMcpServer, WorkProject, WorkRoutine, WorkRoutineKind, WorkRoutineSchedule, WorkRouting, WorkTaskAnalysis, WorkTeamRoom, WorkWorkflow, WorkWorkflowStep } from '../superagent';
+import type { WorkAgentBundle, WorkDecisionRule, WorkEval, WorkImChannel, WorkImConfig, WorkLibraryPreview, WorkLibrarySync, WorkLiveSession, WorkMarketRemote, WorkMcpResource, WorkMcpResourceRead, WorkMcpServer, WorkProject, WorkRoutine, WorkRoutineKind, WorkRoutineSchedule, WorkRouting, WorkTaskAnalysis, WorkTeamRoom, WorkWorkflow, WorkWorkflowStep } from '../superagent';
 import { RoutingCard } from '../RoutingCard';
 import { Modal, Spinner } from './ui';
 import { AsyncRegion } from './AsyncRegion';
@@ -62,6 +62,7 @@ export function WorkOpsPanel({ projects, executors, windows, notify }: { project
     {panelError && <p className="sa-error-text sa-ops-banner" role="alert"><span>{panelError}</span><button type="button" className="sa-link" onClick={() => setPanelError('')}>关闭</button></p>}
     <div className="sa-ops-tabs" role="tablist">{TABS.map(item => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={tab === item.id ? 'is-on' : ''} onClick={() => setTab(item.id)}><item.icon size={14} />{item.label}</button>)}</div>
     {projects.length > 1 && <label className="sa-ops-project">项目<select value={projectId} onChange={event => setProjectId(event.target.value)}>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>}
+    <DecisionRulesBar projectId={projectId} notify={notifyPanel} />
     <div className="sa-ops-body">
       {tab === 'library' && <LibraryPanel projectId={projectId} notify={notifyPanel} />}
       {tab === 'routines' && <RoutinesPanel projectId={projectId} projects={projects} executors={executors} notify={notifyPanel} />}
@@ -74,6 +75,37 @@ export function WorkOpsPanel({ projects, executors, windows, notify }: { project
       {tab === 'live' && <LivePanel windows={windows} notify={notifyPanel} />}
     </div>
   </article>;
+}
+
+function DecisionRulesBar({ projectId, notify }: { projectId: string; notify: Notify }) {
+  const [enabled, setEnabled] = useState(false);
+  const [rules, setRules] = useState<WorkDecisionRule[]>([]);
+  const [policy, setPolicy] = useState<{ enabled: boolean; active: boolean; mode: string; projectAuto: boolean; minConfidence: number; minStreak: number; dailyLimit: number; dailyCount: number } | null>(null);
+  const load = async () => {
+    try {
+      const [result, policyResult] = await Promise.all([
+        api.workDecisionRules(projectId || undefined),
+        api.workDecisionPolicy(projectId || undefined)
+      ]);
+      setEnabled(result.enabled);
+      setRules(result.rules || []);
+      setPolicy(policyResult.policy || null);
+    } catch { /* 关闭或不可用时隐藏入口，不影响其余操作。 */ }
+  };
+  useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [projectId]);
+  if (!enabled || (!rules.length && !(policy?.active && policy.mode === 'auto'))) return null;
+  const autoMode = policy?.active && policy.mode === 'auto';
+  return <div className="sa-ops-list sa-decision-rules" aria-label="决策偏好规则">
+    <div className="sa-section-head"><h3>已记住的决策偏好</h3></div>
+    {autoMode && <div className="sa-ops-row">
+      <div><strong>本项目自动应用低风险规则</strong><span>{policy.projectAuto ? '已开启（二次确认）' : '未开启'} · 同项目已确认规则 · 置信度≥{Math.round(policy.minConfidence * 100)}% · 连续成功≥{policy.minStreak} · 每日≤{policy.dailyLimit}（今日 {policy.dailyCount}）</span></div>
+      <div className="sa-ops-row-actions"><button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.workSetDecisionProjectAuto(projectId, !policy.projectAuto); await load(); })}>{policy.projectAuto ? '关闭' : '开启'}</button></div>
+    </div>}
+    {rules.map(rule => <div className="sa-ops-row" key={rule.id}>
+      <div><strong>{rule.action}</strong><span>{rule.type} · {rule.status === 'confirmed' ? '已确认' : rule.status === 'candidate' ? '候选' : '已停用'} · 置信度 {Math.round((rule.confidence || 0) * 100)}% · 依据 {rule.support}</span></div>
+      <div className="sa-ops-row-actions">{rule.status === 'confirmed' && <button type="button" className="sa-link" onClick={() => void attempt(notify, async () => { await api.workRetireDecisionRule(rule.id); await load(); })}>停用</button>}</div>
+    </div>)}
+  </div>;
 }
 
 function MarketPanel({ executors, notify }: { executors: string[]; notify: Notify }) {
@@ -324,7 +356,7 @@ function LibraryPanel({ projectId, notify }: { projectId: string; notify: Notify
   </div>;
 }
 
-function RoutinesPanel({ projectId, projects, executors, notify }: { projectId: string; projects: WorkProject[]; executors: string[]; notify: Notify }) {
+export function RoutinesPanel({ projectId, projects, executors, notify }: { projectId: string; projects: WorkProject[]; executors: string[]; notify: Notify }) {
   const [routines, setRoutines] = useState<WorkRoutine[]>([]);
   const [busy, setBusy] = useState('');
   const [loading, setLoading] = useState(true);

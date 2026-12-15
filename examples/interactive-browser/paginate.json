@@ -1,0 +1,10 @@
+{
+  "name": "分页读取：连续翻到第三页",
+  "url": "{BASE}/list?page=1",
+  "steps": [
+    { "action": "click", "selector": "#next" },
+    { "action": "wait", "ms": 150 },
+    { "action": "click", "selector": "#next" },
+    { "action": "wait", "ms": 150 }
+  ]
+}

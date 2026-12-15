@@ -1,32 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 与电脑端 build/icon.svg 同源：墨色底 + 纸白分叉轨迹。 -->
+<!-- 与电脑端 build/icon.svg 同源：石墨底 + 青绿信号节点的一分三结构，留在自适应安全区内。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <group
-        android:translateX="14.576"
-        android:translateY="14.576"
-        android:scaleX="0.154"
-        android:scaleY="0.154">
+        android:translateX="20.72"
+        android:translateY="20.72"
+        android:scaleX="0.13"
+        android:scaleY="0.13">
         <path
-            android:pathData="M168,260h76M244,260L352,142M244,260h108M244,260L352,378"
+            android:pathData="M126,256h120M246,256L402,132M246,256h156M246,256L402,380"
             android:fillColor="#00000000"
-            android:strokeColor="#FBFAF8"
-            android:strokeWidth="22"
-            android:strokeLineCap="square" />
+            android:strokeColor="#E9EEF1"
+            android:strokeWidth="30"
+            android:strokeLineCap="round" />
         <path
-            android:pathData="M96,224h72v72h-72z"
-            android:fillColor="#FBFAF8" />
+            android:pathData="M126,198a58,58 0,1 0,0 116a58,58 0,1 0,0 -116z"
+            android:fillColor="#2DD4BF" />
         <path
-            android:pathData="M352,114h56v56h-56z"
-            android:fillColor="#A8A49B" />
+            android:pathData="M402,90a42,42 0,1 0,0 84a42,42 0,1 0,0 -84z"
+            android:fillColor="#8D9AA3" />
         <path
-            android:pathData="M352,232h56v56h-56z"
-            android:fillColor="#FBFAF8" />
+            android:pathData="M402,214a42,42 0,1 0,0 84a42,42 0,1 0,0 -84z"
+            android:fillColor="#E9EEF1" />
         <path
-            android:pathData="M352,350h56v56h-56z"
-            android:fillColor="#A8A49B" />
+            android:pathData="M402,338a42,42 0,1 0,0 84a42,42 0,1 0,0 -84z"
+            android:fillColor="#8D9AA3" />
     </group>
 </vector>

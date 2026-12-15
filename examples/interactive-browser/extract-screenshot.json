@@ -1,0 +1,10 @@
+{
+  "name": "提取与截图：读取列表第一项并保存页面截图",
+  "url": "{BASE}/list?page=1",
+  "steps": [
+    { "action": "extract", "selector": "#item-1", "name": "第一项" },
+    { "action": "screenshot", "name": "list-page-1" },
+    { "action": "click", "selector": "#next" },
+    { "action": "wait", "ms": 100 }
+  ]
+}
