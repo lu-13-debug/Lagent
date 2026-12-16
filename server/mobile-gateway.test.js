@@ -668,7 +668,7 @@ test('手机例行任务：列表不下发提示词，暂停、创建与立即�
 
   const createdResponse = await request(base, '/api/mobile/routines', {
     method: 'POST', token,
-    body: { name: '手机巡检', projectId: 'p1', executorId: 'codex', promptTemplate: '  检查项目状态  ', schedule: { kind: 'daily', at: '09:00', tz: 'Asia/Shanghai' }, kind: 'task', mode: 'suggest', webhookToken: 'ignored' }
+    body: { name: '手机巡检', projectId: 'p1', executorId: 'codex', promptTemplate: '  检查项目状态  ', schedule: { kind: 'date', at: '2026-12-17T09:30', tz: 'America/New_York' }, kind: 'task', mode: 'suggest', webhookToken: 'ignored' }
   });
   assert.equal(createdResponse.status, 201, await createdResponse.clone().text());
   const created = await createdResponse.json();
@@ -679,16 +679,18 @@ test('手机例行任务：列表不下发提示词，暂停、创建与立即�
   assert.equal(createCall.kind, 'task');
   assert.equal(createCall.mode, 'suggest');
   assert.equal(createCall.enabled, true);
-  assert.deepEqual(createCall.schedule, { kind: 'daily', at: '09:00', tz: 'Asia/Shanghai' });
+  assert.deepEqual(createCall.schedule, { kind: 'date', at: '2026-12-17T09:30', tz: 'Asia/Shanghai' });
 
-  const missing = await request(base, '/api/mobile/routines', { method: 'POST', token, body: { name: '缺项目', projectId: 'p-none', promptTemplate: '检查', schedule: { kind: 'manual' } } });
+  const missing = await request(base, '/api/mobile/routines', { method: 'POST', token, body: { name: '缺项目', projectId: 'p-none', promptTemplate: '检查', schedule: { kind: 'date', at: '2026-12-17T09:30' } } });
   assert.equal(missing.status, 404);
-  const disabledExecutor = await request(base, '/api/mobile/routines', { method: 'POST', token, body: { name: '离线', projectId: 'p1', executorId: 'offline', promptTemplate: '检查', schedule: { kind: 'manual' } } });
+  const disabledExecutor = await request(base, '/api/mobile/routines', { method: 'POST', token, body: { name: '离线', projectId: 'p1', executorId: 'offline', promptTemplate: '检查', schedule: { kind: 'date', at: '2026-12-17T09:30' } } });
   assert.equal(disabledExecutor.status, 403);
-  const auto = await request(base, '/api/mobile/routines', { method: 'POST', token, body: { name: '自动', projectId: 'p1', promptTemplate: '检查', schedule: { kind: 'manual' }, mode: 'auto' } });
+  const auto = await request(base, '/api/mobile/routines', { method: 'POST', token, body: { name: '自动', projectId: 'p1', promptTemplate: '检查', schedule: { kind: 'date', at: '2026-12-17T09:30' }, mode: 'auto' } });
   assert.equal(auto.status, 400);
   const webhook = await request(base, '/api/mobile/routines', { method: 'POST', token, body: { name: '钩子', projectId: 'p1', promptTemplate: '检查', schedule: { kind: 'webhook' } } });
   assert.equal(webhook.status, 400);
+  const legacyDaily = await request(base, '/api/mobile/routines', { method: 'POST', token, body: { name: '每日', projectId: 'p1', promptTemplate: '检查', schedule: { kind: 'daily', at: '09:00' } } });
+  assert.equal(legacyDaily.status, 400);
   assert.deepEqual(calls.map(item => item[0]), ['save', 'run', 'save']);
 });
 

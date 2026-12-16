@@ -3,9 +3,9 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { workError } from './domain.js';
-import { nextScheduleAt, normalizeMisfire, normalizeTimeZone, parseCron, DEFAULT_ROUTINE_TZ } from './routine-schedule.js';
+import { nextScheduleAt, normalizeMisfire, normalizeTimeZone, parseCron, localDateTimeToInstant, DEFAULT_ROUTINE_TZ } from './routine-schedule.js';
 
-// 例行任务：按间隔/每日时间/cron/手动/Webhook 触发，默认只创建「建议工单」，
+// 例行任务：支持固定日期（北京时间，触发一次）与固定间隔，并兼容旧的每日/cron/手动/Webhook 触发；默认只创建「建议工单」，
 // 进入全局收件箱等待人工批准；只有显式开启 auto 且策略允许时才自动执行。
 export const ROUTINE_KINDS = Object.freeze(['task', 'daily-brief', 'stall-followup']);
 export const ROUTINE_KIND = 'work-routine';
@@ -31,11 +31,16 @@ const text = (value, label, max) => {
 
 export function normalizeSchedule(value = {}) {
   const kind = typeof value.kind === 'string' ? value.kind.trim() : 'manual';
-  if (!['interval', 'daily', 'cron', 'manual', 'webhook', 'git', 'file'].includes(kind)) throw workError('routine.schedule.kind 仅支持 interval/daily/cron/manual/webhook/git/file', 400);
+  if (!['interval', 'date', 'daily', 'cron', 'manual', 'webhook', 'git', 'file'].includes(kind)) throw workError('routine.schedule.kind 仅支持 interval/date/daily/cron/manual/webhook/git/file', 400);
   if (kind === 'interval') {
     const intervalMs = Number(value.intervalMs);
     if (!Number.isFinite(intervalMs) || intervalMs < MIN_INTERVAL_MS || intervalMs > MAX_INTERVAL_MS) throw workError('间隔必须在 5 分钟到 30 天之间', 400);
     return { kind, intervalMs: Math.round(intervalMs), misfire: normalizeMisfire(value.misfire) };
+  }
+  if (kind === 'date') {
+    const at = typeof value.at === 'string' ? value.at.trim() : '';
+    localDateTimeToInstant(at, DEFAULT_ROUTINE_TZ);
+    return { kind, at, tz: DEFAULT_ROUTINE_TZ, misfire: normalizeMisfire(value.misfire) };
   }
   if (kind === 'daily') {
     const at = typeof value.at === 'string' ? value.at.trim() : '';
@@ -199,6 +204,8 @@ export function createRoutineService({ store, engine, now = Date.now, tickMs = 3
     }
     if (schedule.kind !== 'webhook') webhookHash = '';
     const eventDriven = schedule.kind === 'git' || schedule.kind === 'file';
+    const nextAt = enabled && !eventDriven ? nextAtFor(schedule, stamp) : null;
+    if (schedule.kind === 'date' && enabled && nextAt === null) throw workError('固定日期时间已过，请重新选择将来的北京时间', 400);
     const row = {
       id: current?.id || randomUUID(),
       name,
@@ -214,7 +221,7 @@ export function createRoutineService({ store, engine, now = Date.now, tickMs = 3
       stallMs,
       enabled,
       webhookHash,
-      nextAt: enabled && !eventDriven ? nextAtFor(schedule, stamp) : null,
+      nextAt,
       failures: Number(current?.failures) || 0,
       ...(eventDriven ? { watchHash: watchSignature(project.path, schedule), watchPendingSince: null } : {}),
       lastRunAt: current?.lastRunAt || null,
@@ -537,14 +544,19 @@ export function createRoutineService({ store, engine, now = Date.now, tickMs = 3
           const policy = row.schedule?.misfire || { mode: 'once', count: 1 };
           if (policy.mode === 'skip' && (stamp - first > MISFIRE_GRACE_MS || backlog.length > 1)) {
             writeSkipped(advanced, new Date(first).toISOString(), 'misfire-skip');
+            if (row.schedule?.kind === 'date') mutateRoutine(row.id, { enabled: false, nextAt: null });
             ran++;
             continue;
           }
           const slots = policy.mode === 'catchup-n' ? backlog.slice(0, policy.count) : [first];
+          let dateDeferred = false;
           for (const slot of slots) {
             const result = recordRun(advanced, new Date(slot).toISOString());
             if (!result.busy && !result.duplicate) ran++;
+            if (row.schedule?.kind === 'date' && (result.waitingNode || result.busy)) dateDeferred = true;
           }
+          // 固定日期只触发一次：执行（或跳过/重复确认）后自动停用；目标节点离线时保留等待。
+          if (row.schedule?.kind === 'date' && !dateDeferred) mutateRoutine(row.id, { enabled: false, nextAt: null });
         } catch (error) {
           try { store.put(ROUTINE_KIND, { ...row, lastError: String(error?.message || error).slice(0, 200), updatedAt: nowIso(now) }); } catch { /* 记录失败也要继续下一行。 */ }
         }

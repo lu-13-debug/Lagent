@@ -1145,12 +1145,10 @@ export function registerMobileWorkRoutes(app, gateway, { engine, executors, owne
     const promptTemplate = readText(body.promptTemplate, 4000, '请填写任务说明（最多 4000 字）');
     const raw = body.schedule && typeof body.schedule === 'object' && !Array.isArray(body.schedule) ? body.schedule : null;
     const scheduleKind = raw && typeof raw.kind === 'string' ? raw.kind : '';
-    if (!['interval', 'daily', 'cron', 'manual'].includes(scheduleKind)) throw mobileError('手机端仅支持每天定时、固定间隔、cron 或仅手动触发', 400);
+    if (!['interval', 'date'].includes(scheduleKind)) throw mobileError('手机端仅支持固定日期或固定间隔触发', 400);
     const schedule = scheduleKind === 'interval'
       ? { kind: 'interval', intervalMs: raw.intervalMs }
-      : scheduleKind === 'daily' ? { kind: 'daily', at: raw.at, ...(typeof raw.tz === 'string' && raw.tz.trim() ? { tz: raw.tz.trim() } : {}) }
-        : scheduleKind === 'cron' ? { kind: 'cron', expression: raw.expression, ...(typeof raw.tz === 'string' && raw.tz.trim() ? { tz: raw.tz.trim() } : {}) }
-          : { kind: 'manual' };
+      : { kind: 'date', at: raw.at, tz: 'Asia/Shanghai' };
     if (typeof engine.getProject === 'function') {
       let project = null;
       try { project = engine.getProject(projectId); }

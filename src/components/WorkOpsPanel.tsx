@@ -6,6 +6,7 @@ import { RoutingCard } from '../RoutingCard';
 import { Modal, Spinner } from './ui';
 import { AsyncRegion } from './AsyncRegion';
 import { STATUS_LABELS } from '../status';
+import { buildBeijingDateSchedule, defaultRoutineDate, formatWallClock } from '../routine-time';
 
 type Tab = 'library' | 'routines' | 'workflows' | 'evals' | 'market' | 'mcp' | 'im' | 'rooms' | 'live';
 type Notify = (message: string, error?: boolean) => void;
@@ -34,6 +35,7 @@ function projectName(projects: WorkProject[], id: string | null) {
 
 function scheduleText(schedule: WorkRoutineSchedule) {
   if (schedule.kind === 'interval') return `每 ${Math.round(schedule.intervalMs / 60000)} 分钟`;
+  if (schedule.kind === 'date') return `固定日期 ${formatWallClock(schedule.at)}`;
   if (schedule.kind === 'daily') return `每天 ${schedule.at}`;
   if (schedule.kind === 'cron') return `cron ${schedule.expression}`;
   if (schedule.kind === 'webhook') return 'Webhook';
@@ -365,7 +367,7 @@ export function RoutinesPanel({ projectId, projects, executors, notify }: { proj
   const [preview, setPreview] = useState<{ routing: WorkRouting; analysis: WorkTaskAnalysis } | null>(null);
   const [detail, setDetail] = useState<WorkRoutine | null>(null);
   const [detailPreview, setDetailPreview] = useState<{ routing: WorkRouting; analysis: WorkTaskAnalysis } | null>(null);
-  const [draft, setDraft] = useState({ name: '', executorId: executors[0] || '', kind: 'task' as WorkRoutineKind, prompt: '', schedule: 'interval' as WorkRoutineSchedule['kind'], intervalMinutes: 60, at: '09:00', cron: '0 9 * * 1-5', tz: 'Asia/Shanghai', filePath: '', debounceMinutes: 1, mode: 'suggest', projectId: '' });
+  const [draft, setDraft] = useState(() => { const initial = defaultRoutineDate(); return { name: '', executorId: executors[0] || '', kind: 'task' as WorkRoutineKind, prompt: '', schedule: 'date' as 'interval' | 'date', intervalMinutes: 60, month: initial.month, day: initial.day, at: initial.time, mode: 'suggest', projectId: '' }; });
   const targetProject = draft.projectId || projectId;
   const load = async () => {
     setLoading(true);
@@ -375,24 +377,21 @@ export function RoutinesPanel({ projectId, projects, executors, notify }: { proj
     finally { setLoading(false); }
   };
   useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+  const dateSchedule = draft.schedule === 'date' ? buildBeijingDateSchedule(draft.month, draft.day, draft.at) : null;
   const schedule: WorkRoutineSchedule = draft.schedule === 'interval'
     ? { kind: 'interval', intervalMs: Math.max(5, draft.intervalMinutes) * 60000 }
-    : draft.schedule === 'daily' ? { kind: 'daily', at: draft.at, tz: draft.tz.trim() || 'Asia/Shanghai' }
-      : draft.schedule === 'cron' ? { kind: 'cron', expression: draft.cron.trim(), tz: draft.tz.trim() || 'Asia/Shanghai' }
-        : draft.schedule === 'webhook' ? { kind: 'webhook' }
-        : draft.schedule === 'git' ? { kind: 'git' }
-          : draft.schedule === 'file' ? { kind: 'file', path: draft.filePath.trim(), debounceMs: Math.max(0, draft.debounceMinutes) * 60000 }
-            : { kind: 'manual' };
-  const scheduleReady = (draft.schedule !== 'file' || Boolean(draft.filePath.trim())) && (draft.schedule !== 'cron' || Boolean(draft.cron.trim()));
+    : dateSchedule?.ok ? { kind: 'date', at: dateSchedule.at, tz: dateSchedule.tz } : { kind: 'date', at: '', tz: 'Asia/Shanghai' };
+  const scheduleReady = draft.schedule === 'interval' ? Number.isFinite(draft.intervalMinutes) && draft.intervalMinutes >= 5 : Boolean(dateSchedule?.ok);
   return <div className="sa-ops-section">
-    <dl className="sa-ops-facts"><div><dt>默认行为</dt><dd>只创建「待确认」建议工单，不会自动执行</dd></div><div><dt>可用触发</dt><dd>固定间隔、每天定时、手动、签名 Webhook、Git 提交、文件变化</dd></div></dl>
+    <dl className="sa-ops-facts"><div><dt>默认行为</dt><dd>只创建「待确认」建议工单，不会自动执行</dd></div><div><dt>可用触发</dt><dd>固定日期（北京时间，触发一次）、固定间隔</dd></div></dl>
     <div className="sa-ops-form">
-      <label>名称<input value={draft.name} maxLength={80} placeholder="例如：每日项目巡检" onChange={event => setDraft({ ...draft, name: event.target.value })} /></label>
+      <label>名称<input value={draft.name} maxLength={80} placeholder="例如：项目巡检" onChange={event => setDraft({ ...draft, name: event.target.value })} /></label>
       <label>项目<select value={targetProject} onChange={event => setDraft({ ...draft, projectId: event.target.value })}>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
       <label>执行器<select value={draft.executorId} onChange={event => setDraft({ ...draft, executorId: event.target.value })}>{executors.map(id => <option key={id} value={id}>{id}</option>)}</select></label>
       <label>类型<select value={draft.kind} onChange={event => setDraft({ ...draft, kind: event.target.value as WorkRoutineKind })}><option value="task">通用任务</option><option value="daily-brief">每日简报</option><option value="stall-followup">停滞跟进</option></select></label>
-      <label>触发<select value={draft.schedule} onChange={event => setDraft({ ...draft, schedule: event.target.value as WorkRoutineSchedule['kind'] })}><option value="interval">固定间隔</option><option value="daily">每天定时</option><option value="cron">cron 表达式</option><option value="manual">仅手动</option><option value="webhook">Webhook</option><option value="git">Git 提交</option><option value="file">文件变化</option></select></label>
-      {draft.schedule === 'interval' ? <label>间隔（分钟，至少 5）<input type="number" min={5} value={draft.intervalMinutes} onChange={event => setDraft({ ...draft, intervalMinutes: event.target.valueAsNumber })} /></label> : draft.schedule === 'daily' ? <><label>每天时间<input type="time" value={draft.at} onChange={event => setDraft({ ...draft, at: event.target.value })} /></label><label>时区<input value={draft.tz} maxLength={60} placeholder="Asia/Shanghai" onChange={event => setDraft({ ...draft, tz: event.target.value })} /></label></> : draft.schedule === 'cron' ? <><label>cron（5 段，分 时 日 月 周）<input value={draft.cron} maxLength={120} placeholder="0 9 * * 1-5" onChange={event => setDraft({ ...draft, cron: event.target.value })} /></label><label>时区<input value={draft.tz} maxLength={60} placeholder="Asia/Shanghai" onChange={event => setDraft({ ...draft, tz: event.target.value })} /></label></> : draft.schedule === 'file' ? <><label>监视文件（项目内相对路径）<input value={draft.filePath} maxLength={300} placeholder="例如：docs/status.md" onChange={event => setDraft({ ...draft, filePath: event.target.value })} /></label><label>防抖（分钟）<input type="number" min={0} max={1} value={draft.debounceMinutes} onChange={event => setDraft({ ...draft, debounceMinutes: event.target.valueAsNumber || 0 })} /></label></> : <span />}
+      <label>触发<select value={draft.schedule} onChange={event => setDraft({ ...draft, schedule: event.target.value as 'interval' | 'date' })}><option value="date">固定日期（北京时间）</option><option value="interval">固定间隔</option></select></label>
+      {draft.schedule === 'interval' ? <label>间隔（分钟，至少 5）<input type="number" min={5} value={draft.intervalMinutes} onChange={event => setDraft({ ...draft, intervalMinutes: event.target.valueAsNumber })} /></label> : <><label>月份<select aria-label="月份" value={draft.month} onChange={event => setDraft({ ...draft, month: Number(event.target.value) || 1 })}>{Array.from({ length: 12 }, (_, index) => index + 1).map(month => <option key={month} value={month}>{month} 月</option>)}</select></label><label>日期<select aria-label="日期" value={draft.day} onChange={event => setDraft({ ...draft, day: Number(event.target.value) || 1 })}>{Array.from({ length: 31 }, (_, index) => index + 1).map(day => <option key={day} value={day}>{day} 日</option>)}</select></label><label>时间（时:分）<input aria-label="时间" type="time" value={draft.at} onChange={event => setDraft({ ...draft, at: event.target.value })} /></label></>}
+      {draft.schedule === 'date' && <p className={`sa-inline-note ${dateSchedule?.ok ? '' : 'sa-error-text'}`}>{dateSchedule?.ok ? `将于 ${formatWallClock(dateSchedule.at)} 触发一次，到点后自动停用` : dateSchedule?.error}</p>}
       <label>模式<select value={draft.mode} onChange={event => setDraft({ ...draft, mode: event.target.value })}><option value="suggest">建议后人工批准</option><option value="auto">低风险时自动执行</option></select></label>
       {draft.kind !== 'stall-followup' && <label className="sa-ops-wide">任务说明<textarea rows={3} value={draft.prompt} maxLength={3000} placeholder="支持 {{project}}、{{date}}、{{time}} 占位符" onChange={event => setDraft({ ...draft, prompt: event.target.value })} /></label>}
     </div>

@@ -315,6 +315,21 @@ test('Routine 校验间隔与必填字段', t => {
   assert.throws(() => f.routines.save({ name: 'x', projectId: f.project.id, executorId: 'codex', kind: 'task', schedule: { kind: 'manual' } }), { status: 400 });
 });
 
+test('固定日期按北京时间触发一次后自动停用', t => {
+  const f = fixture(t);
+  const saved = f.routines.save({ name: '单次触发', projectId: f.project.id, executorId: 'codex', kind: 'task', promptTemplate: '到点检查', enabled: true, schedule: { kind: 'date', at: '2026-11-15T09:30', tz: 'America/New_York' } });
+  assert.equal(saved.routine.schedule.tz, 'Asia/Shanghai');
+  assert.equal(new Date(saved.routine.nextAt).toISOString(), '2026-11-15T01:30:00.000Z');
+  f.advanceTo(Date.parse('2026-11-15T01:30:00.000Z'));
+  assert.equal(f.routines.tick().ran, 1);
+  const routine = f.routines.get(saved.routine.id);
+  assert.equal(routine.enabled, false);
+  assert.equal(routine.nextAt, null);
+  assert.ok(routine.lastTicketId);
+  assert.equal(f.routines.tick().ran, 0);
+  assert.throws(() => f.routines.save({ name: '过期', projectId: f.project.id, executorId: 'codex', kind: 'task', promptTemplate: 'x', enabled: true, schedule: { kind: 'date', at: '2026-11-15T09:30' } }), { status: 400 });
+});
+
 test('文件与 Git 触发只在变化时创建一次建议', t => {
   const f = fixture(t);
   writeFileSync(join(f.dir, 'notes.md'), 'v1');

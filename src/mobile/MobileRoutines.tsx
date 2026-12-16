@@ -3,23 +3,20 @@ import { Pause, Play, Plus, RefreshCw, X } from 'lucide-react';
 import { mobileApi } from './mobile-api';
 import { time } from './display';
 import type { MobileProject, MobileRoutine, MobileRoutineSchedule } from './types';
+import { buildBeijingDateSchedule, defaultRoutineDate, formatWallClock } from '../routine-time';
 
 export type RoutineExecutor = { id: string; name: string };
 const DEFAULT_EXECUTORS: RoutineExecutor[] = [{ id: 'model', name: 'Lagent' }];
 
 function scheduleText(schedule: MobileRoutine['schedule']) {
   if (schedule.kind === 'interval') return `每 ${Math.max(5, Math.round(Number(schedule.intervalMs) / 60000))} 分钟`;
+  if (schedule.kind === 'date') return `固定日期 ${formatWallClock(String(schedule.at || ''))}`;
   if (schedule.kind === 'daily') return `每天 ${String(schedule.at || '')}`;
   if (schedule.kind === 'cron') return `cron ${String(schedule.expression || '')}`;
   if (schedule.kind === 'webhook') return 'Webhook';
   if (schedule.kind === 'git') return 'Git 提交';
   if (schedule.kind === 'file') return '文件变化';
   return '仅手动';
-}
-
-function localTimeZone() {
-  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai'; }
-  catch { return 'Asia/Shanghai'; }
 }
 
 export function MobileRoutines({ token, projects, executors, onToast }: {
@@ -36,9 +33,13 @@ export function MobileRoutines({ token, projects, executors, onToast }: {
   const [projectId, setProjectId] = useState(projects[0]?.id || '');
   const [executorId, setExecutorId] = useState(executorOptions[0].id);
   const [prompt, setPrompt] = useState('');
-  const [scheduleKind, setScheduleKind] = useState<'daily' | 'interval' | 'manual'>('daily');
-  const [at, setAt] = useState('09:00');
+  const [scheduleKind, setScheduleKind] = useState<'date' | 'interval'>('date');
+  const initialDate = useState(() => defaultRoutineDate())[0];
+  const [month, setMonth] = useState(initialDate.month);
+  const [day, setDay] = useState(initialDate.day);
+  const [at, setAt] = useState(initialDate.time);
   const [intervalMinutes, setIntervalMinutes] = useState(60);
+  const dateSchedule = scheduleKind === 'date' ? buildBeijingDateSchedule(month, day, at) : null;
 
   useEffect(() => {
     if (!projects.some(project => project.id === projectId)) setProjectId(projects[0]?.id || '');
@@ -75,16 +76,15 @@ export function MobileRoutines({ token, projects, executors, onToast }: {
   };
 
   const canPublish = Boolean(name.trim() && projectId && executorId && prompt.trim()
-    && (scheduleKind !== 'interval' || (Number.isFinite(intervalMinutes) && intervalMinutes >= 5)));
+    && (scheduleKind === 'interval' ? Number.isFinite(intervalMinutes) && intervalMinutes >= 5 : dateSchedule?.ok));
   const publish = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!canPublish || saving) return;
     setSaving(true);
     try {
-      const schedule: MobileRoutineSchedule = scheduleKind === 'daily'
-        ? { kind: 'daily', at: at || '09:00', tz: localTimeZone() }
-        : scheduleKind === 'interval' ? { kind: 'interval', intervalMs: Math.max(5, Math.round(intervalMinutes)) * 60000 }
-          : { kind: 'manual' };
+      const schedule: MobileRoutineSchedule = scheduleKind === 'date'
+        ? (dateSchedule?.ok ? { kind: 'date', at: dateSchedule.at, tz: dateSchedule.tz } : { kind: 'date', at: '', tz: 'Asia/Shanghai' })
+        : { kind: 'interval', intervalMs: Math.max(5, Math.round(intervalMinutes)) * 60000 };
       const result = await mobileApi.createRoutine(token, {
         name: name.trim(), projectId, executorId, promptTemplate: prompt.trim(), schedule
       });
@@ -109,12 +109,13 @@ export function MobileRoutines({ token, projects, executors, onToast }: {
         <label className="wide">名称<input value={name} maxLength={80} placeholder="例如：每日项目巡检" onChange={event => setName(event.target.value)} /></label>
         <label>项目<select value={projectId} onChange={event => setProjectId(event.target.value)}>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
         <label>执行者<select value={executorId} onChange={event => setExecutorId(event.target.value)}>{executorOptions.map(executor => <option key={executor.id} value={executor.id}>{executor.name}</option>)}</select></label>
-        <label>触发<select value={scheduleKind} onChange={event => setScheduleKind(event.target.value as 'daily' | 'interval' | 'manual')}><option value="daily">每天定时</option><option value="interval">固定间隔</option><option value="manual">仅手动</option></select></label>
-        {scheduleKind === 'daily' && <label>时间<input type="time" value={at} required onChange={event => setAt(event.target.value)} /></label>}
+        <label>触发<select value={scheduleKind} onChange={event => setScheduleKind(event.target.value as 'date' | 'interval')}><option value="date">固定日期（北京时间）</option><option value="interval">固定间隔</option></select></label>
+        {scheduleKind === 'date' && <><label>月份<select aria-label="月份" value={month} onChange={event => setMonth(Number(event.target.value) || 1)}>{Array.from({ length: 12 }, (_, index) => index + 1).map(value => <option key={value} value={value}>{value} 月</option>)}</select></label><label>日期<select aria-label="日期" value={day} onChange={event => setDay(Number(event.target.value) || 1)}>{Array.from({ length: 31 }, (_, index) => index + 1).map(value => <option key={value} value={value}>{value} 日</option>)}</select></label><label>时间（时:分）<input aria-label="时间" type="time" value={at} required onChange={event => setAt(event.target.value)} /></label></>}
         {scheduleKind === 'interval' && <label>间隔（分钟，至少 5）<input type="number" min={5} max={43200} value={intervalMinutes} onChange={event => setIntervalMinutes(event.target.valueAsNumber)} /></label>}
         <label className="wide">任务说明<textarea rows={3} maxLength={4000} value={prompt} placeholder="要检查什么、输出什么；支持 {{project}}、{{date}}" onChange={event => setPrompt(event.target.value)} /></label>
       </div>
-      <p className="mob-hint">发布后只创建建议工单，批准后才执行；cron、Webhook 等高级触发在电脑端配置。</p>
+      {scheduleKind === 'date' && <p className={`mob-hint ${dateSchedule?.ok ? '' : 'is-error'}`}>{dateSchedule?.ok ? `将于 ${formatWallClock(dateSchedule.at)} 触发一次，到点后自动停用` : dateSchedule?.error}</p>}
+      <p className="mob-hint">发布后只创建建议工单，批准后才执行；固定日期按北京时间选择，跟随电脑时钟。</p>
       <div className="mob-routine-form-actions">
         <button type="button" className="mob-secondary" onClick={() => setCreating(false)}>取消</button>
         <button type="submit" className="mob-primary" disabled={!canPublish || saving}>{saving ? '发布中…' : '发布任务'}</button>

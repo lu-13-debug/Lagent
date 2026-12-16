@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { nextCronAt, nextDailyAt, normalizeTimeZone, parseCron } from './work/routine-schedule.js';
+import { nextCronAt, nextDailyAt, nextScheduleAt, localDateTimeToInstant, normalizeTimeZone, parseCron } from './work/routine-schedule.js';
 
 const iso = ms => new Date(ms).toISOString();
 
@@ -32,4 +32,15 @@ test('每日时间跨 DST 仍落在当地 09:00', () => {
   assert.equal(iso(first), '2026-03-07T14:00:00.000Z'); // 09:00 EST
   const second = nextDailyAt('09:00', 'America/New_York', first);
   assert.equal(iso(second), '2026-03-08T13:00:00.000Z'); // 09:00 EDT，偏移少 1 小时
+});
+
+test('固定日期按北京时间计算，只返回将来的时间', () => {
+  const from = Date.parse('2026-12-16T01:00:00.000Z'); // 上海 2026-12-16 09:00
+  assert.equal(iso(nextScheduleAt({ kind: 'date', at: '2026-12-16T09:30' }, from)), '2026-12-16T01:30:00.000Z');
+  assert.equal(iso(localDateTimeToInstant('2026-12-16T09:30')), '2026-12-16T01:30:00.000Z');
+  // 已经过去的固定日期不再安排下一次。
+  assert.equal(nextScheduleAt({ kind: 'date', at: '2026-12-16T08:59' }, from), null);
+  assert.equal(nextScheduleAt({ kind: 'date', at: '2026-12-16T09:00' }, from), null);
+  assert.throws(() => localDateTimeToInstant('2026-02-30T09:00'), { status: 400 });
+  assert.throws(() => localDateTimeToInstant('2026-12-16 09:30'), { status: 400 });
 });

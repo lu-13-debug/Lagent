@@ -793,7 +793,7 @@ export interface WorkLibrarySyncFile { target: string; path: string; changed: bo
 export interface WorkLibrarySync { id: string; projectId: string; createdAt: string; changed: number; changedFiles: string[]; files: WorkLibrarySyncFile[]; rolledBackAt?: string; rolledBackFiles?: string[] }
 export type WorkRoutineKind = 'task' | 'daily-brief' | 'stall-followup';
 export type WorkRoutineMisfire = { mode: 'skip' | 'once' | 'catchup-n'; count?: number };
-export type WorkRoutineSchedule = { kind: 'interval'; intervalMs: number; misfire?: WorkRoutineMisfire } | { kind: 'daily'; at: string; tz?: string; misfire?: WorkRoutineMisfire } | { kind: 'cron'; expression: string; tz?: string; misfire?: WorkRoutineMisfire } | { kind: 'manual' } | { kind: 'webhook' } | { kind: 'git' } | { kind: 'file'; path: string; debounceMs?: number };
+export type WorkRoutineSchedule = { kind: 'interval'; intervalMs: number; misfire?: WorkRoutineMisfire } | { kind: 'date'; at: string; tz?: string; misfire?: WorkRoutineMisfire } | { kind: 'daily'; at: string; tz?: string; misfire?: WorkRoutineMisfire } | { kind: 'cron'; expression: string; tz?: string; misfire?: WorkRoutineMisfire } | { kind: 'manual' } | { kind: 'webhook' } | { kind: 'git' } | { kind: 'file'; path: string; debounceMs?: number };
 export interface WorkRoutine {
   id: string; name: string; enabled: boolean; kind: WorkRoutineKind; projectId: string; projectChatId: string;
   executorId: string; schedule: WorkRoutineSchedule; promptTemplate: string; question: string;

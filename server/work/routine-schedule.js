@@ -111,9 +111,23 @@ export function nextCronAt(expression, timeZone, from) {
   return null;
 }
 
+export function localDateTimeToInstant(value, timeZone = DEFAULT_ROUTINE_TZ) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(String(value || '').trim());
+  if (!match) throw workError('固定日期格式应为 YYYY-MM-DDTHH:mm', 400);
+  const ts = instantOf(Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4]), Number(match[5]), timeZone);
+  if (ts === null) throw workError('固定日期不存在，请检查日期与时间', 400);
+  return ts;
+}
+
+export function nextDateAt(at, timeZone, from) {
+  const ts = localDateTimeToInstant(at, timeZone);
+  return ts > from ? ts : null;
+}
+
 export function nextScheduleAt(schedule, from) {
   if (!schedule || typeof schedule !== 'object') return null;
   if (schedule.kind === 'interval') return from + schedule.intervalMs;
+  if (schedule.kind === 'date') return nextDateAt(schedule.at, schedule.tz || DEFAULT_ROUTINE_TZ, from);
   if (schedule.kind === 'daily') return nextDailyAt(schedule.at, schedule.tz || DEFAULT_ROUTINE_TZ, from);
   if (schedule.kind === 'cron') return nextCronAt(schedule.expression, schedule.tz || DEFAULT_ROUTINE_TZ, from);
   return null;
