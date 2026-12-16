@@ -80,6 +80,35 @@ test('E2 执行器并发上限可由策略动态下发', t => {
   executor.stop(store.get('task', second.id));
 });
 
+test('CLI 主进程退出后，后台同步进程占着 stdout 管道也能按退出码结算', async t => {
+  const { dir, binary, store } = fixture(t);
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  child.kill = () => true;
+  const executor = createCliExecutor({
+    id: 'fake-cli', name: 'Fake CLI', kind: 'cli', store, cwd: dir, binary,
+    spawnImpl: () => {
+      queueMicrotask(() => {
+        child.stdout.emit('data', Buffer.from('done\n'));
+        child.emit('exit', 0, null);
+        // 模拟后台 git fetch 继承管道：不发 close。
+      });
+      return child;
+    },
+    validateInput: input => ({ prompt: String(input.prompt || '').trim(), maxTurns: 1 }),
+    buildArgs: () => [],
+    parseOutput: ({ stdout }) => ({ summary: stdout.trim(), usage: {}, artifacts: [], stats: {} })
+  });
+  const task = executor.start(
+    { id: 'ticket-pipe', command: '验收' },
+    { id: 'assignment-pipe', ticketId: 'ticket-pipe', executor: 'fake-cli' },
+    { prompt: '验收' }
+  );
+  await waitFor(() => store.get('task', task.id)?.status === 'completed', '主进程退出后应按退出码结算');
+  assert.equal(store.get('task', task.id).artifacts.cli.summary, 'done');
+});
+
 test('E2 CLI 可用性只接受显式可执行文件并校验输入边界', t => {
   const { dir, binary, store } = fixture(t);
   const missing = codexExecutor({ store, cwd: dir, binary: join(dir, 'missing.exe'), spawnImpl: () => fakeCliChild() });

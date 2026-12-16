@@ -177,3 +177,53 @@ test('outbox 模式下服务重启会把僵尸 working 任务结算为中断失�
   assert.equal(second.getPlan(plan.id).status, 'failed');
   assert.equal(store.list('work-ticket').filter(ticket => ticket.status === 'working').length, 0, '重启后不能留下僵尸 working 工单');
 });
+
+test('交叉验收中断自动续跑期间，汇总步骤保持等待不提前执行', async t => {
+  const dir = createTempDir('lagent-verify-continue-');
+  const store = new Store(dir);
+  const starts = { step: 0, verify: 0, synthesis: 0 };
+  const executor = {
+    id: 'terminal', name: '测试执行器', kind: 'tool', available: true, capabilities: ['commands'], validateInput: value => value,
+    start(ticket, assignment) {
+      const role = ticket.role || 'step';
+      starts[role] = (starts[role] || 0) + 1;
+      if (role === 'verify' && starts.verify === 1) {
+        return { id: assignment.id, ticketId: ticket.id, status: 'failed', error: '服务已重启，上次任务已中断' };
+      }
+      if (role === 'verify') {
+        const task = { id: assignment.id, ticketId: ticket.id, status: 'running' };
+        store.put('task', task);
+        return task;
+      }
+      return { id: assignment.id, ticketId: ticket.id, status: 'completed', report: { summary: 'done' }, artifacts: { terminal: { command: 'pwd', exitCode: 0 } } };
+    },
+    get: id => store.get('task', id),
+    resume() {},
+    stop() {}
+  };
+  const engine = createWorkEngine(store, createExecutorRegistry([executor]), () => {}, {
+    workspace: dir,
+    autoContinue: true,
+    policy: { allowedExecutors: ['terminal'], requireApproval: false }
+  });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
+  const plan = engine.plan({
+    goal: '验收中断续跑',
+    autoRun: true,
+    steps: [
+      { executorId: 'terminal', text: '协作执行', role: 'step' },
+      { executorId: 'terminal', text: '交叉验收', role: 'verify', dependsOn: [0] },
+      { executorId: 'terminal', text: '汇总', role: 'synthesis', dependsOn: [1] }
+    ]
+  });
+  const [worker, verify, synthesis] = plan.steps.map(step => step.ticketId);
+  await waitFor(() => engine.detail(worker).ticket.status === 'completed', '协作步骤未完成');
+  await waitFor(() => engine.detail(verify).ticket.continuations === 1 && engine.detail(verify).ticket.status === 'working', '验收未进入自动续跑');
+  assert.equal(starts.synthesis, 0, '验收续跑期间汇总不能提前启动');
+  assert.equal(engine.detail(synthesis).ticket.status, 'waiting', '汇总应继续等待验收结果');
+  const retryAssignment = engine.detail(verify).assignments.find(item => item.status === 'working');
+  store.put('task', { ...store.get('task', retryAssignment.sessionId), status: 'completed', report: { summary: '复核通过' }, artifacts: { terminal: { command: 'pwd', exitCode: 0 } } });
+  await waitFor(() => engine.detail(synthesis).ticket.status === 'completed', '验收续跑完成后应继续汇总');
+  assert.equal(starts.synthesis, 1);
+  assert.equal(engine.getPlan(plan.id).status, 'completed');
+});

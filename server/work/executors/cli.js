@@ -342,6 +342,7 @@ export function createCliExecutor({
     if (controller.done) return task;
     controller.done = true;
     clearTimeout(controller.timer);
+    clearTimeout(controller.exitFallback);
     if (controller.ticker) clearInterval(controller.ticker);
     if (controller.flusher) clearInterval(controller.flusher);
     controllers.delete(task.id);
@@ -448,7 +449,17 @@ export function createCliExecutor({
     });
     child.stderr?.on('data', chunk => addOutput(controller, controller.stderr, chunk, 'stderr'));
     child.once('error', error => finalize(task, controller, { error }));
-    child.once('close', (code, signal) => finalize(task, controller, { code, signal }));
+    // 外部 CLI 可能拉起后台同步进程（例如 Codex 的 git fetch）并继承 stdout 管道：
+    // 主进程已经退出，close 却要等后台进程关闭管道才触发，工单会一直停在执行中。
+    // 以 exit 为准给输出留一点排空时间再结算；close 先到时清除定时器，finalize 本身幂等。
+    child.once('exit', (code, signal) => {
+      controller.exitFallback = setTimeout(() => finalize(task, controller, { code, signal }), 800);
+      controller.exitFallback.unref?.();
+    });
+    child.once('close', (code, signal) => {
+      clearTimeout(controller.exitFallback);
+      finalize(task, controller, { code, signal });
+    });
     controller.timer = setTimeout(() => {
       if (controller.done) return;
       controller.timedOut = true;

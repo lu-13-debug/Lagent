@@ -1603,6 +1603,11 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
           && step.role !== 'verify' && !ticket.acceptance;
         if (ticket.status !== 'waiting' && !blockedRecovery) continue;
         const deps = (step.dependsOn || []).map(index => tickets[index]);
+        // 失败步骤马上会自动续跑时先别推进下游：否则交叉验收一中断，汇总就会被当成
+        // 「部分完成」提前放出去，续跑的验收和汇总同时写同一批产物。
+        const retryingDep = dep => dep && dep.status === 'failed' && autoContinueEnabled() && !dep.interrupted
+          && Number(dep.continuations || 0) < 2 && AUTO_CONTINUE_RE.test(String(dep.summary || ''));
+        if (deps.some(retryingDep)) continue;
         // 验收还在异步跑时，不能把依赖它的下游当成「已完成」。
         const depsTerminal = deps.length > 0 && deps.every(dep => dep && !verifyingTickets.has(dep.id) && ['completed', 'failed', 'blocked', 'cancelled'].includes(dep.status));
         // 审批没完成、凭据/授权缺失属于硬停：这种时候不该让汇总假装已经收尾；
