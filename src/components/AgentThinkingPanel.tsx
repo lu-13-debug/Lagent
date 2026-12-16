@@ -3,12 +3,14 @@ import { AlertTriangle, Check, ChevronDown, ShieldCheck, Sparkles, Terminal, Wre
 import { STATUS_LABELS } from '../status';
 import { ResultMarkdown } from './ResultMarkdown';
 
-// 一轮对话里「谁在想什么」的呈现：主控先规划 → 分发 → 各路并行 → 完成后成结论。
-// 数据全部由调用方传入，标签行按数组 map，多一个 Agent 就多一个 chip，布局不用改。
+// 一轮对话里「谁在想什么」的呈现：主控先规划 → 分发 → 各路并行 → 完成后成回复。
+// 多 Agent 时采用 D2：左侧 Agent 名录，右侧显示选中一路的完整回复与可展开的思考过程；
+// 窄屏自动退化为逐路堆叠的回复卡。
 export type ThinkingStep = { kind: string; text: string; detail?: string; at?: string; requestId?: string; ticketId?: string; decided?: 'allow' | 'deny' };
 export type ThinkingBrand = { bg: string; icon?: string; text?: string; mono?: boolean } | null | undefined;
 export type ThinkingAgent = {
   id: string;
+  ticketId?: string;
   name: string;
   brand?: ThinkingBrand;
   status: string;
@@ -79,14 +81,27 @@ function StatusGlyph({ status }: { status: string }) {
 
 const flatten = (value: string) => value.replace(/\s*\n+\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
 
-// 最后一条 note 通常就是结论本身：结论块里已经原样显示，正文里再留一条就重复了。
-const tailDuplicates = (agent: ThinkingAgent) => {
-  const last = agent.steps.at(-1);
-  if (!last || !agent.output) return false;
-  return flatten(last.text) === flatten(agent.output);
+const statusLabel = (status: string) => STATUS_LABELS[status] || status;
+
+const pendingTextOf = (agent: ThinkingAgent) => {
+  if (DONE.includes(agent.status)) return '这一步没有留下过程记录。';
+  if (agent.status === 'awaiting_review') return '等待你确认后开始执行。';
+  if (agent.status === 'waiting' || agent.status === 'queued') return '排队中，等待开始…';
+  return 'Agent 正在思考…';
 };
 
-function Steps({ steps, pending, onPermission }: { steps: ThinkingStep[]; pending: string; onPermission?: (ticketId: string, requestId: string, decision: 'allow' | 'deny') => void }) {  if (!steps.length) return <p className="sa-tp-pending">{pending}</p>;
+const snippetOf = (agent: ThinkingAgent) => {
+  const line = flatten(agent.output || '')
+    .replace(/^[#>*\-\s]+/, '')
+    .replace(/[*`_]/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  if (!line) return '';
+  return line.length > 34 ? `${line.slice(0, 34)}…` : line;
+};
+
+function Steps({ steps, pending, onPermission }: { steps: ThinkingStep[]; pending: string; onPermission?: (ticketId: string, requestId: string, decision: 'allow' | 'deny') => void }) {
+  if (!steps.length) return <p className="sa-tp-pending">{pending}</p>;
   return <div className="sa-tp-steps">{steps.map((step, index) => {
     if (step.kind === 'thought') return <p className="sa-tp-thought" key={`${index}-${step.at || ''}`}>{step.text}</p>;
     if (step.kind === 'error') return <p className="sa-tp-error" key={`${index}-${step.at || ''}`}><AlertTriangle size={12} />{step.text}</p>;
@@ -122,18 +137,131 @@ function Steps({ steps, pending, onPermission }: { steps: ThinkingStep[]; pendin
   })}</div>;
 }
 
-export function AgentThinkingPanel({ orchestrator, agents, defaultOpen = true, dispatchNote = '并行执行 · 互不共享上下文', onPermission }: {
+function useNarrowAgents() {
+  const [narrow, setNarrow] = useState(() => (
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 760px)').matches
+      : false
+  ));
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia('(max-width: 760px)');
+    const sync = () => setNarrow(query.matches);
+    sync();
+    query.addEventListener?.('change', sync);
+    return () => query.removeEventListener?.('change', sync);
+  }, []);
+  return narrow;
+}
+
+function AgentActions({ agent, onOpen, onApprove }: {
+  agent: ThinkingAgent;
+  onOpen?: (ticketId: string) => void;
+  onApprove?: (ticketId: string) => void;
+}) {
+  const ticketId = agent.ticketId || agent.id;
+  return <>
+    {agent.status === 'awaiting_review' && onApprove
+      ? <button type="button" className="sa-button sa-primary sa-agents-action" onClick={() => onApprove(ticketId)}><Check size={12} />确认执行</button>
+      : null}
+    {onOpen
+      ? <button type="button" className="sa-link sa-agents-action-link" onClick={() => onOpen(ticketId)}>详情</button>
+      : null}
+  </>;
+}
+
+function ProcessFooter({ agent, pending, onPermission }: {
+  agent: ThinkingAgent;
+  pending: string;
+  onPermission?: (ticketId: string, requestId: string, decision: 'allow' | 'deny') => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return <div className={`sa-agents-process-wrap${open ? ' is-open' : ''}`}>
+    <button type="button" className="sa-agents-process-toggle" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+      <ChevronDown size={14} />
+      <span>思考过程</span>
+      {agent.steps.length > 0 ? <em>{agent.steps.length} 步</em> : null}
+      <small>{open ? '收起' : '展开'}</small>
+    </button>
+    {open ? <div className="sa-agents-process">
+      <Steps steps={agent.steps} pending={pending} onPermission={onPermission} />
+    </div> : null}
+  </div>;
+}
+
+// 右侧详情卡：一份完整回复 + 底部可展开的过程。
+function AgentDetail({ agent, onPermission, onOpen, onApprove }: {
+  agent: ThinkingAgent;
+  onPermission?: (ticketId: string, requestId: string, decision: 'allow' | 'deny') => void;
+  onOpen?: (ticketId: string) => void;
+  onApprove?: (ticketId: string) => void;
+}) {
+  const output = agent.output?.trim() || '';
+  const pending = pendingTextOf(agent);
+  const time = elapsedOf(agent.startedAt, agent.endedAt);
+  return <div className="sa-agents-detail" role="tabpanel" aria-label={`${agent.name} 的回复`}>
+    <header className="sa-agents-detail-head">
+      <BrandGlyph brand={agent.brand} size={28} />
+      <div className="sa-agents-detail-title">
+        <strong>{agent.name}</strong>
+        <span className={`sa-agents-state${DONE.includes(agent.status) ? ' is-done' : ''}`}>
+          <StatusGlyph status={agent.status} />
+          {statusLabel(agent.status)}{time ? ` · ${time}` : ''}
+        </span>
+      </div>
+      <div className="sa-agents-detail-actions"><AgentActions agent={agent} onOpen={onOpen} onApprove={onApprove} /></div>
+    </header>
+    <div className="sa-agents-detail-body">
+      {output ? <ResultMarkdown text={output} /> : <p className="sa-tp-pending">{pending}</p>}
+    </div>
+    <ProcessFooter agent={agent} pending={pending} onPermission={onPermission} />
+  </div>;
+}
+
+// 窄屏/单路回复卡：逐路纵向堆叠。
+function AgentCard({ agent, onPermission, onOpen, onApprove }: {
+  agent: ThinkingAgent;
+  onPermission?: (ticketId: string, requestId: string, decision: 'allow' | 'deny') => void;
+  onOpen?: (ticketId: string) => void;
+  onApprove?: (ticketId: string) => void;
+}) {
+  const output = agent.output?.trim() || '';
+  const pending = pendingTextOf(agent);
+  const time = elapsedOf(agent.startedAt, agent.endedAt);
+  return <article className={`sa-agents-card${DONE.includes(agent.status) ? ' is-done' : ''}`}>
+    <header className="sa-agents-card-head">
+      <BrandGlyph brand={agent.brand} size={24} />
+      <div className="sa-agents-card-title">
+        <strong>{agent.name}</strong>
+        <span className={`sa-agents-state${DONE.includes(agent.status) ? ' is-done' : ''}`}>
+          <StatusGlyph status={agent.status} />
+          {statusLabel(agent.status)}{time ? ` · ${time}` : ''}
+        </span>
+      </div>
+      <div className="sa-agents-detail-actions"><AgentActions agent={agent} onOpen={onOpen} onApprove={onApprove} /></div>
+    </header>
+    <div className="sa-agents-card-body">
+      {output ? <ResultMarkdown text={output} /> : <p className="sa-tp-pending">{pending}</p>}
+    </div>
+    <ProcessFooter agent={agent} pending={pending} onPermission={onPermission} />
+  </article>;
+}
+
+export function AgentThinkingPanel({ orchestrator, agents, defaultOpen = true, dispatchNote = '并行执行 · 互不共享上下文', onPermission, onOpen, onApprove }: {
   orchestrator?: ThinkingOrchestrator | null;
   agents: ThinkingAgent[];
   defaultOpen?: boolean;
   dispatchNote?: string;
   onPermission?: (ticketId: string, requestId: string, decision: 'allow' | 'deny') => void;
+  onOpen?: (ticketId: string) => void;
+  onApprove?: (ticketId: string) => void;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   // 主控规划默认压成一行，把正文留给正在思考的 Agent；点箭头再展开分发细节。
   const [orcheOpen, setOrcheOpen] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   const [, setTick] = useState(0);
+  const narrow = useNarrowAgents();
 
   const anyPending = agents.some(agent => !DONE.includes(agent.status));
   // 只有还在跑时才需要刷新耗时；每秒一次足够，标签页在后台时停掉。
@@ -148,38 +276,45 @@ export function AgentThinkingPanel({ orchestrator, agents, defaultOpen = true, d
     return () => { stop(); document.removeEventListener('visibilitychange', sync); };
   }, [anyPending]);
 
+  if (!orchestrator && agents.length === 0) return null;
+
+  const multi = agents.length > 1;
   const doneCount = agents.filter(agent => agent.status === 'completed').length;
   // 排队中的算「没结束」；失败、取消、阻断已经结束，不能再显示成「进行中」。
   const pendingCount = agents.filter(agent => !DONE.includes(agent.status)).length;
-  // 没手动点过标签时，跟随第一个正在思考的那一路，让正文始终有东西在动。
+  // 没手动点过时，跟随第一个正在思考的那一路，让详情始终有东西在动。
   const activeId = picked && agents.some(agent => agent.id === picked)
     ? picked
     : (agents.find(agent => !DONE.includes(agent.status) && agent.status !== 'waiting' && agent.status !== 'queued')?.id ?? agents[0]?.id);
   const active = agents.find(agent => agent.id === activeId) || agents[0] || null;
-  const shown = active && tailDuplicates(active) ? active.steps.slice(0, -1) : active?.steps || [];
   const meta = orchestrator && agents.every(agent => agent.status === 'waiting' || agent.status === 'queued')
     ? `${orchestrator.name} 正在规划`
     : agents.length === 0
       ? '等待开始'
-      : doneCount === agents.length
-        ? `${agents.length} 个 Agent 已完成`
-        : pendingCount === 0
-          ? `${agents.length} 个 Agent 已结束 · ${doneCount} 个完成`
-          : `${pendingCount} 路进行中 · ${doneCount}/${agents.length} 已完成`;
+      : agents.length === 1
+        ? (DONE.includes(agents[0].status) ? statusLabel(agents[0].status) : '进行中')
+        : doneCount === agents.length
+          ? `${agents.length} 个 Agent 已完成`
+          : pendingCount === 0
+            ? `${agents.length} 个 Agent 已结束 · ${doneCount} 个完成`
+            : `${pendingCount} 路进行中 · ${doneCount}/${agents.length} 已完成`;
+  const timer = orchestrator
+    ? elapsedOf(orchestrator.startedAt, orchestrator.endedAt)
+    : agents.length === 1 ? elapsedOf(agents[0].startedAt, agents[0].endedAt) : '';
 
-  return <section className={`sa-tp${open ? '' : ' is-closed'}`}>
-    <header className="sa-tp-head">
-      <span className="sa-tp-title">思考过程</span>
+  return <section className={`sa-tp sa-agents${open ? '' : ' is-closed'}${multi ? ' is-multi' : ''}${multi && narrow ? ' is-stacked' : ''}`}>
+    <header className="sa-tp-head sa-agents-head">
+      <span className="sa-tp-title">{multi ? 'Agent 回复' : '回复与过程'}</span>
       <span className="sa-tp-meta">{meta}</span>
-      {orchestrator ? <span className="sa-tp-timer">{elapsedOf(orchestrator.startedAt, orchestrator.endedAt)}</span> : <span className="sa-tp-timer" />}
-      <button type="button" className="sa-tp-icon" aria-expanded={open} aria-label={open ? '收起思考过程' : '展开思考过程'} onClick={() => setOpen(value => !value)}>
+      {timer ? <span className="sa-tp-timer">{timer}</span> : null}
+      <button type="button" className="sa-tp-icon" aria-expanded={open} aria-label={open ? '收起回复' : '展开回复'} onClick={() => setOpen(value => !value)}>
         <ChevronDown size={15} />
       </button>
     </header>
     {open && <>
       {orchestrator && <div className={`sa-tp-orch${orcheOpen ? '' : ' is-collapsed'}`}>
         <div className="sa-tp-orch-head">
-          <BrandGlyph brand={{ bg: '#4a3aff', text: 'L' }} />
+          <BrandGlyph brand={{ bg: 'var(--sa-accent)', text: orchestrator.name.slice(0, 1) || 'L' }} />
           <StatusGlyph status={orchestrator.endedAt ? 'completed' : 'working'} />
           <strong>{orchestrator.name}</strong>
           <span className="sa-tp-role">{orchestrator.role}</span>
@@ -208,70 +343,42 @@ export function AgentThinkingPanel({ orchestrator, agents, defaultOpen = true, d
           {orchestrator.summary ? <p className="sa-tp-thought">{orchestrator.summary}</p> : null}
         </div>
       </div>}
-      {agents.length > 0 && <div className="sa-tp-tabs" role="tablist" aria-label="切换 Agent 的思考过程">
-        {agents.map(agent => <button
-          key={agent.id}
-          type="button"
-          role="tab"
-          aria-selected={agent.id === activeId}
-          title={`${agent.name} · ${STATUS_LABELS[agent.status] || agent.status}`}
-          className={`sa-tp-chip${agent.id === activeId ? ' is-on' : ''}`}
-          onClick={() => setPicked(agent.id)}
-        >
-          <BrandGlyph brand={agent.brand} size={24} />
-          <StatusGlyph status={agent.status} />
-          <span className="sa-tp-chip-name">{agent.name}</span>
-          {DONE.includes(agent.status) && <span className="sa-tp-chip-time">{elapsedOf(agent.startedAt, agent.endedAt)}</span>}
-        </button>)}
-      </div>}
-      {active && <div className="sa-tp-body" role="tabpanel" aria-label={`${active.name} 的思考过程`}>
-        {shown.length > 0
-          ? <Steps steps={shown} pending="" onPermission={onPermission} />
-          : !active.output
-            ? <p className="sa-tp-pending">{DONE.includes(active.status) ? '这一步没有留下过程记录。' : active.status === 'awaiting_review' ? '等待你确认后开始执行。' : active.status === 'waiting' || active.status === 'queued' ? '排队中，等待开始…' : 'Agent 正在思考…'}</p>
-            : null}
-        {active.output ? <div className="sa-tp-output">
-          <div className="sa-tp-output-head"><Check size={12} />结论</div>
-          {/* 流式正文是逐片拼的，片与片之间带着换行，直接 pre-wrap 会变成一行一个词 */}
-          <p>{flatten(active.output)}</p>
-        </div> : null}
-      </div>}
+      {agents.length === 0
+        ? <p className="sa-agents-empty"><StatusGlyph status="waiting" />{orchestrator ? `${orchestrator.name} 正在准备下一步…` : '等待开始'}</p>
+        : multi && narrow
+          ? <div className="sa-agents-stack">
+            {agents.map(agent => <AgentCard key={agent.id} agent={agent} onPermission={onPermission} onOpen={onOpen} onApprove={onApprove} />)}
+          </div>
+          : multi
+            ? <div className="sa-agents-split">
+              <aside className="sa-agents-roster" aria-label="Agent 列表">
+                <div className="sa-agents-roster-head"><span>Agent</span><span>{doneCount}/{agents.length} 完成</span></div>
+                {agents.map(agent => {
+                  const on = agent.id === activeId;
+                  const time = elapsedOf(agent.startedAt, agent.endedAt);
+                  const snippet = snippetOf(agent);
+                  return <button
+                    type="button"
+                    key={agent.id}
+                    className={`sa-agents-row${on ? ' is-on' : ''}`}
+                    aria-pressed={on}
+                    title={`${agent.name} · ${statusLabel(agent.status)}`}
+                    onClick={() => setPicked(agent.id)}
+                  >
+                    <BrandGlyph brand={agent.brand} size={24} />
+                    <span className="sa-agents-row-main">
+                      <span className="sa-agents-row-name">
+                        <span className="sa-agents-row-label">{agent.name}</span>
+                        <StatusGlyph status={agent.status} />
+                      </span>
+                      <span className="sa-agents-row-sub">{statusLabel(agent.status)}{time ? ` · ${time}` : ''}{snippet ? ` · ${snippet}` : ''}</span>
+                    </span>
+                  </button>;
+                })}
+              </aside>
+              {active ? <AgentDetail key={active.id} agent={active} onPermission={onPermission} onOpen={onOpen} onApprove={onApprove} /> : null}
+            </div>
+            : active ? <AgentCard agent={active} onPermission={onPermission} onOpen={onOpen} onApprove={onApprove} /> : null}
     </>}
   </section>;
-}
-
-// 各 Agent 的结论清单：一行一个，动作按钮留在行尾，Agent 再多也只是多几行。
-export function AgentConclusionList({ rows, onOpen, onApprove }: {
-  rows: { id: string; name: string; brand?: ThinkingBrand; status: string; text: string; ticketId: string }[];
-  onOpen: (ticketId: string) => void;
-  onApprove: (ticketId: string) => void;
-}) {
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  if (!rows.length) return null;
-  const done = rows.filter(row => row.status === 'completed').length;
-  return <div className="sa-tp-res">
-    <div className="sa-tp-res-head"><strong>各 Agent 结论</strong><span>{done}/{rows.length} 已返回{done === rows.length ? '，可在上方回看思考过程' : '，其余仍在思考'}</span></div>
-    {rows.map(row => {
-      const text = row.text.trim() || '—';
-      // 短结论直接展开；长结论先收成几行，需要时再读全文。
-      const open = expanded[row.id] ?? text.length < 420;
-      return <article className={`sa-tp-res-row${row.status === 'completed' ? ' is-done' : ''}`} key={row.id}>
-        <header className="sa-tp-res-top">
-          <BrandGlyph brand={row.brand} size={18} />
-          <span className="sa-tp-res-name">{row.name}</span>
-          <StatusGlyph status={row.status} />
-          <span className="sa-tp-res-actions">
-            {row.status === 'awaiting_review' && <button type="button" className="sa-tp-link" onClick={() => onApprove(row.ticketId)}>确认执行</button>}
-            <button type="button" className="sa-tp-link" onClick={() => onOpen(row.ticketId)}>详情</button>
-          </span>
-        </header>
-        <div className={`sa-tp-res-body${open ? ' is-open' : ''}`}>
-          <ResultMarkdown text={text} />
-        </div>
-        {text.length >= 420 && <button type="button" className="sa-tp-res-toggle" aria-expanded={open} onClick={() => setExpanded(previous => ({ ...previous, [row.id]: !open }))}>
-          {open ? '收起结论' : '展开全文'}
-        </button>}
-      </article>;
-    })}
-  </div>;
 }

@@ -12,6 +12,7 @@ import {
   type ThinkingGroup
 } from './mobile-chat-model';
 import { effortLabel, isAgentKind, statusNames, time } from './display';
+import { mobileDraftKey, setDraftEntry } from '../composer-draft';
 import type {
   MobileAgent, MobileBootstrap, MobileChatSettings, MobileConversation, MobileEfforts, MobileEvent,
   MobileModelProfile, MobileProject, MobileReport, MobileThinkingStep, MobileTicketState, MobileTurn
@@ -20,6 +21,7 @@ import type {
 const SETTINGS_KEY = (id: string) => `lagent:mobile:chatmodel:v1:${id}`;
 const LAST_KEY = 'lagent:mobile:chatmodel:last:v1';
 const PROJECT_KEY = 'lagent:mobile:newproject:v1';
+const DRAFTS_KEY = 'lagent:mobile:drafts:v1';
 const MAX_LENGTH = 3000;
 
 function readJson<T>(key: string): T | null {
@@ -70,12 +72,27 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
   const [sheet, setSheet] = useState<'' | 'model' | 'agents' | 'project'>('');
   const [menuId, setMenuId] = useState('');
   const [tools, setTools] = useState(false);
-  const [draft, setDraft] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, string>>(() => {
+    const stored = readJson<Record<string, string>>(DRAFTS_KEY);
+    return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+  });
   const [mode, setMode] = useState<'auto' | 'multi'>('auto');
   const [collaborators, setCollaborators] = useState<string[]>([]);
   const [efforts, setEfforts] = useState<MobileEfforts>({});
   const [settings, setSettings] = useState<MobileChatSettings | null>(null);
   const [projectId, setProjectId] = useState('');
+  // 草稿按「会话 / 新会话+工作区」分桶并写入 localStorage：切换会话、进历史、切 tab 或重挂载都不丢。
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
+  const draftKey = mobileDraftKey(activeId, projectId);
+  const draft = drafts[draftKey] || '';
+  const setDraft = (value: string) => {
+    const next = setDraftEntry(draftsRef.current, draftKey, value);
+    if (next === draftsRef.current) return;
+    draftsRef.current = next;
+    setDrafts(next);
+    writeJson(DRAFTS_KEY, next);
+  };
   const [models, setModels] = useState<MobileModelProfile[]>([]);
   const [defaultProfileId, setDefaultProfileId] = useState<string | null>(null);
   const [modelNotice, setModelNotice] = useState('');
@@ -221,7 +238,7 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
     setMode('multi');
     setCollaborators([presetAgentId]);
     setActiveId(''); setConversation(null); setTicketStates({}); setLiveSteps({});
-    setDraft(''); setError('');
+    setError('');
     lastLoaded.current = '';
     window.requestAnimationFrame(() => inputRef.current?.focus());
     onPresetConsumed?.();
@@ -233,7 +250,7 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
     if (!chatRequest || chatRequest.id === lastChatRequest.current) return;
     lastChatRequest.current = chatRequest.id;
     setActiveId(''); setConversation(null); setTicketStates({}); setLiveSteps({});
-    setDraft(''); setError('');
+    setError('');
     lastLoaded.current = '';
     if (chatRequest.projectId !== undefined) {
       setProjectId(chatRequest.projectId);
@@ -463,7 +480,7 @@ export function MobileChat({ token, bootstrap, event, refreshKey, legacy = false
 
   const newConversation = () => {
     setActiveId(''); setConversation(null); setTicketStates({}); setLiveSteps({});
-    setDraft(''); setError(''); setMode('auto'); setCollaborators([]);
+    setError(''); setMode('auto'); setCollaborators([]);
     lastLoaded.current = '';
     setDrawer(false);
   };

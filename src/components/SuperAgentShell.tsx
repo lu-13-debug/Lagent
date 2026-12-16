@@ -10,7 +10,7 @@ import type { WorkAction, WorkApproval, WorkAttentionEventPayload, WorkAttention
 import { notifyDesktop, setDesktopAttention, subscribeDesktopOpenThread } from '../desktop-tray';
 import { checkMobileUpdate } from '../mobile/mobile-update';
 import { MemoryPanel } from './MemoryPanel';
-import { AgentConclusionList, AgentThinkingPanel } from './AgentThinkingPanel';
+import { AgentThinkingPanel } from './AgentThinkingPanel';
 import { ResultMarkdown } from './ResultMarkdown';
 import { ChatModelPicker, CliModelPicker, readChatModel, writeChatModel, type ChatModelChoice } from './ChatModelPicker';
 import { ProjectsPanel } from './ProjectsPanel';
@@ -33,6 +33,7 @@ import { SkillsPanel } from './SkillsPanel';
 import { PluginCommandPicker } from './PluginCommandPicker';
 import { SlashMenu } from './composer/SlashMenu';
 import { useCommandPalette } from './composer/useCommandPalette';
+import { composerDraftKey, setDraftEntry } from '../composer-draft';
 import { AttachmentDropOverlay, ComposerAttachments, type ComposerFile } from './composer/ComposerAttachments';
 import { ATTACHMENT_MAX_FILES, newAttachmentTaskId, uploadAttachment, validateAttachmentFile, type AttachmentSource } from '../attachments';
 import { filterCommandGroups, findCommand, findSlashTrigger, flattenCommandGroups, invocationOf, parseSlashInput, readRecentCommands, rememberRecentCommand, unescapeSlashes, withRecentGroup, type SlashTrigger } from '../commands/registry';
@@ -51,6 +52,7 @@ import { baseExecutorId, EXECUTOR_LABELS as executorNames } from '../executor-la
 import '../superagent.css';
 import '../ia-theme.css';
 import '../v3.css';
+import '../chat-refresh.css';
 
 type ShellView = 'command' | 'project' | 'projects' | 'agents' | 'runs' | 'routines' | 'reports' | 'tools' | 'skills' | 'memory' | 'diagnostics' | 'settings';
 type ShellNavItem = { id: ShellView; label: string; icon: typeof Terminal };
@@ -540,9 +542,13 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     window.history.replaceState(null, '', url);
   }, [view, projectChatId, folderState.chatId, folderState.projectId, activeTicketId, activeConversationId]);
   useEffect(() => { if (view !== 'command') setProjectChatId(null); }, [view]);
-  // 窄屏的工作坞是浮层：旧右栏在桌面以下收起；新工作台保持打开并降级为抽屉。
+  // 窄屏的工作坞是浮层：旧右栏在桌面以下收起；新工作台在中等宽度降级为抽屉，
+  // 缩到 C 方案（≤900px）时自动收起，让对话保持沉浸单列，可从侧边入口再打开。
   useEffect(() => {
-    const onResize = () => { if (!railWorkbench && window.innerWidth < 1180) setInspectorOpen(false); };
+    const onResize = () => {
+      const shouldClose = railWorkbench ? window.innerWidth <= 900 : window.innerWidth < 1180;
+      if (shouldClose) setInspectorOpen(false);
+    };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, [railWorkbench]);
@@ -652,12 +658,12 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const threadRef = useRef<HTMLDivElement | null>(null);
   const landingRef = useRef<HTMLDivElement | null>(null);
 
-  // 草稿按「会话」分桶：新对话、某个工单、某组交叉验证各存一份。
+  // 草稿按「目标线程」分桶：新对话、会话、工单、项目对话、交叉验证各存一份，切换不互相覆盖。
   const [drafts, setDrafts] = useState<Record<string, string>>(() => readJson<Record<string, string>>(DRAFTS_KEY, {}));
-  const draftKey = activeGroupId ? `group:${activeGroupId}` : activeTicketId ? `ticket:${activeTicketId}` : 'new';
+  const draftKey = composerDraftKey({ activeGroupId, activeConversationId, activeTicketId, projectChatId });
   const command = drafts[draftKey] || '';
   const setCommand = (value: string) => {
-    setDrafts(previous => (previous[draftKey] === value ? previous : { ...previous, [draftKey]: value }));
+    setDrafts(previous => setDraftEntry(previous, draftKey, value));
   };
   useEffect(() => { writeJson(DRAFTS_KEY, drafts); }, [drafts]);
   // 斜杠命令：面板数据按项目预取，输入 `/` 时只做本地过滤；关闭开关后完全不介入发送。
@@ -1814,7 +1820,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     setActiveConversation(null);
     // 新对话不继承上一张工单的展开态，否则卡片会以“已展开但无数据”出现。
     setCardOpen({});
-    setCommand('');
+    // 不在这里清空输入：上一条会话的草稿留着，切回来还能继续写；新对话走独立的 'new' 桶。
     // 新对话回到「只有 Lagent 主控」，不继承上一条会话的协作名单。
     setSelectedAgents(['model']);
     setComposeMode('single');
@@ -1825,7 +1831,6 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const startWindowChat = (window: { handle: number; process: string; title?: string }) => {
     newChat();
     setSelectedAgents([windowKey(window.handle)]);
-    setCommand('');
     requestAnimationFrame(() => document.getElementById('sa-command')?.focus());
   };
 
@@ -2848,6 +2853,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           }}
           agents={displayRuns.map(row => ({
             id: row.run.ticketId,
+            ticketId: row.run.ticketId,
             name: runName(row),
             brand: brandOf(row.run.agentId),
             status: row.status,
@@ -2857,26 +2863,11 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
             output: row.status === 'completed' ? row.output : ''
           }))}
           onPermission={decidePermission}
-        />
-      }
-    ];
-    if (displayRuns.length) {
-      rows.push({
-        key: `${turn.id}:conclusions`,
-        node: <AgentConclusionList
-          rows={displayRuns.map(row => ({
-            id: row.run.ticketId,
-            ticketId: row.run.ticketId,
-            name: runName(row),
-            brand: brandOf(row.run.agentId),
-            status: row.status,
-            text: row.output
-          }))}
           onOpen={ticketId => void open(ticketId)}
           onApprove={ticketId => void act(ticketId, 'approve')}
         />
-      });
-    }
+      }
+    ];
     if (turn.synthesisTicketId) {
       rows.push({
         key: `${turn.id}:synthesis`,
@@ -2957,7 +2948,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     </section>}
   </div>;
 
-  const conversationPage = <div className={`sa-workspace ${isLanding ? 'sa-workspace-landing' : ''}`}>
+  const conversationPage = <div className={`sa-workspace ${isLanding ? 'sa-workspace-landing' : ''}`} data-chat-page={chatPage}>
     {!isLanding && <div className="sa-chat-pages" role="tablist" aria-label="会话页面">
       {([
         { id: 'chat', label: '对话', count: 0 },
@@ -3113,7 +3104,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
             子会话「{childApprovals[0].fromThreadTitle || childApprovals[0].fromThreadId}」有 {childApprovals.length} 项待确认
           </button>}
         </p>}
-        <p className="sa-inline-note">一个任务一条会话；各 Agent 分 tab 展示过程，结论并列比较。</p>
+        <p className="sa-inline-note">一个任务一条会话；多 Agent 回复按左侧名录切换查看，结论与过程都在一处。</p>
         {activeConversation.turns.length > 0 && <VirtualRows rows={conversationRows} scrollRef={threadRef} resetKey={activeConversation.id} />}
         {!activeConversation.turns.length && <p className="sa-empty">还没有消息。在下面描述目标，Lagent 会在这个会话里派活。</p>}
       </div>
@@ -3141,6 +3132,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
             }}
             agents={groupRows.map(row => ({
               id: row.id,
+              ticketId: row.ticketId,
               name: agentLabel(row.id),
               brand: brandOf(row.id),
               status: row.status,
@@ -3150,16 +3142,6 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
               output: row.status === 'completed' ? row.output : ''
             }))}
             onPermission={decidePermission}
-          />
-          <AgentConclusionList
-            rows={groupRows.map(row => ({
-              id: row.id,
-              ticketId: row.ticketId,
-              name: agentLabel(row.id),
-              brand: brandOf(row.id),
-              status: row.status,
-              text: row.output
-            }))}
             onOpen={ticketId => void open(ticketId)}
             onApprove={ticketId => void act(ticketId, 'approve')}
           />
@@ -3930,7 +3912,18 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       onDragOver={event => { if (!attachmentDropEnabled) return; if (!Array.from(event.dataTransfer.types).includes('Files')) return; event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }}
       onDragLeave={event => { if (!attachmentDropEnabled) return; if (event.currentTarget.contains(event.relatedTarget as Node | null)) return; setFileDropActive(false); }}
       onDrop={event => { if (!attachmentDropEnabled) return; const files = Array.from(event.dataTransfer.files || []); if (!files.length) return; event.preventDefault(); setFileDropActive(false); addAttachmentFiles(files, 'drag'); }}
-    ><header className="sa-topbar"><div className="sa-breadcrumb"><button className="sa-icon sa-menu" aria-label="打开导航" onClick={() => setNavOpen(true)}><Menu size={19} /></button><span>{view === 'command' ? (activeGroup ? '交叉验证' : '个人 Agent') : '个人 Agent'}</span><ChevronRight size={12} /><strong>{view === 'command' ? activeGroup ? activeGroup.prompt : activeConversation?.title || activeTicket?.title || activeProjectChat?.title || '新对话' : current}</strong>{view === 'command' && activeGroup && <Status status={groupStatusOf(activeGroup)} />}{view === 'command' && !activeGroup && !activeTicket && activeConversation && <Status status={activeConversation.status || 'waiting'} />}{view === 'command' && activeTicket && <Status status={activeTicket.status} />}</div><div className="sa-topbar-right"><button type="button" className="sa-search-trigger" aria-label="搜索与命令" title="搜索与命令（Ctrl K）" onClick={() => setPaletteOpen(true)}><Search size={15} /><span>搜索</span><kbd>Ctrl K</kbd></button>{runningTickets > 0 && <button type="button" className="sa-topbar-run" title="查看正在运行的任务" onClick={() => { setView('runs'); setChatPage('run'); }}><i aria-hidden="true" />{runningTickets} 运行中</button>}<span className="sa-connection" role="status"><span className="online-dot" />{error ? '指挥服务未连接' : runtime.mode === 'cloud' ? '云端已连接' : '本地已连接'}</span><button className="sa-icon" aria-label={appearance.resolvedTheme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} title={appearance.resolvedTheme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} onClick={() => appearance.setTheme(appearance.resolvedTheme === 'dark' ? 'light' : 'dark')}><SunMoon size={17} /></button></div></header>
+    ><header className="sa-topbar"><div className="sa-breadcrumb"><button className="sa-icon sa-menu" aria-label="打开导航" onClick={() => setNavOpen(true)}><Menu size={19} /></button><span>{view === 'command' ? (activeGroup ? '交叉验证' : '个人 Agent') : '个人 Agent'}</span><ChevronRight size={12} /><strong>{view === 'command' ? activeGroup ? activeGroup.prompt : activeConversation?.title || activeTicket?.title || activeProjectChat?.title || '新对话' : current}</strong>{view === 'command' && activeGroup && <Status status={groupStatusOf(activeGroup)} />}{view === 'command' && !activeGroup && !activeTicket && activeConversation && <Status status={activeConversation.status || 'waiting'} />}{view === 'command' && activeTicket && <Status status={activeTicket.status} />}</div><div className="sa-topbar-right">{view === 'command' && <details className={`sa-c-pages${chatPage !== 'chat' ? ' is-active' : ''}`}>
+          <summary aria-label="切换会话页面" title="切换会话页面"><MoreHorizontal size={16} /></summary>
+          <div className="sa-c-pages-menu" role="menu">
+            {([
+              { id: 'chat', label: '对话', count: 0 },
+              { id: 'run', label: '运行', count: tickets.filter(ticket => ticket.status === 'working').length },
+              { id: 'timeline', label: '时间线', count: threadTimeline.length },
+              { id: 'changes', label: '本轮改动', count: checkpoints.length || roundFiles.length },
+            ] as const).map(tab => <button key={tab.id} type="button" role="menuitem" className={chatPage === tab.id ? 'active' : ''} onClick={event => { setChatPage(tab.id); const details = event.currentTarget.closest('details'); if (details) details.open = false; }}>{tab.label}{tab.count ? <span className="sa-tab-count">{tab.count}</span> : null}</button>)}
+            {showRail && <button type="button" role="menuitem" onClick={event => { const details = event.currentTarget.closest('details'); if (details) details.open = false; setInspectorOpen(true); }}>工作台</button>}
+          </div>
+        </details>}<button type="button" className="sa-search-trigger" aria-label="搜索与命令" title="搜索与命令（Ctrl K）" onClick={() => setPaletteOpen(true)}><Search size={15} /><span>搜索</span><kbd>Ctrl K</kbd></button>{runningTickets > 0 && <button type="button" className="sa-topbar-run" title="查看正在运行的任务" onClick={() => { setView('runs'); setChatPage('run'); }}><i aria-hidden="true" />{runningTickets} 运行中</button>}<span className="sa-connection" role="status"><span className="online-dot" />{error ? '指挥服务未连接' : runtime.mode === 'cloud' ? '云端已连接' : '本地已连接'}</span><button className="sa-icon" aria-label={appearance.resolvedTheme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} title={appearance.resolvedTheme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} onClick={() => appearance.setTheme(appearance.resolvedTheme === 'dark' ? 'light' : 'dark')}><SunMoon size={17} /></button></div></header>
       <main id="sa-main" className={`sa-content ${view === 'command' ? 'sa-content-chat' : ''}`}>{error && !loading ? <div className="sa-error"><AlertTriangle size={20} /><div><h2>指挥服务尚未连接</h2><p>{error}</p><button className="sa-button" onClick={() => void load()}><RefreshCw size={15} />重试</button></div></div> : loading && !work ? <div className="sa-loading"><RefreshCw size={20} className="sa-spin" /><span>正在载入指挥台…</span></div> : page}</main>
     </div>
     {showRail && (railWorkbench
