@@ -3862,7 +3862,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
           '并明确「下一步建议交给谁、做什么」，方便继续分派。只依据给定材料，不要编造。',
         ].filter(Boolean).join('\n'),...(profileId?{profileId}:{}),...(planFiles?{maxSteps:60}:{maxSteps:10}),role:'synthesis'}
       });
-      const plan=startPlan({goal,steps,managed:true,...scope,...(parentChatId?{parentChatId}:{}),autoRun:input?.autoRun===true,clientRequestId:typeof input?.clientRequestId==='string'?input.clientRequestId:''});
+      const plan=startPlan({goal,steps,managed:true,...scope,...(parentChatId?{parentChatId}:{}),autoRun:typeof input?.autoRun==='boolean'?input.autoRun:policy.requireApproval!==true,clientRequestId:typeof input?.clientRequestId==='string'?input.clientRequestId:''});
       // 一次协作只对应一个 Lagent 会话：所有步骤（含协调者与各 Agent）都挂在这一轮里。
       let conversationId='';
       try{

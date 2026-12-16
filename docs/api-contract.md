@@ -276,7 +276,7 @@ WorkBuddy 没有对外 CLI，`workbuddy` 执行器改用 Chromium 调试协议�
   1. **第 0 步 `model`**：理解并拆解（prompt 明确「这一步不要修改任何文件」），`profileId` 指定内置 Agent 用哪个模型配置；
   2. **中间每步一个外部 Agent**：`dependsOn:[0]`，因此彼此可并行；`models[executorId]` 会写进该步 `executorInput.model`，由 `claude-code`（`--model`）与 `codex`（`-m`）转成 CLI 参数，其它 CLI 没有这个开关、留空即用它们自己的配置；
   3. **最后一步 `model`**：汇总各步结果，写「每个人做了什么、是否达成、还差什么」，并给出「下一步建议交给谁、做什么」。
-- 计划与工单复用指挥台机制：`autoRun:false`（默认）时全部停在 `awaiting_review` 等你确认；步骤产出照常落盘到 `<项目>/.lagent/runs/<planId>/`，并在放行下一步时注入 `executorInput.prompt`。
+- 计划与工单复用指挥台机制：默认自动执行（`autoRun:true`，受策略 `requireApproval` 限制），显式 `autoRun:false` 或策略开启「先批准再执行」时全部停在 `awaiting_review` 等你确认；步骤产出照常落盘到 `<项目>/.lagent/runs/<planId>/`，并在放行下一步时注入 `executorInput.prompt`。
 - 内置 Agent 的模型来自 `profileId`（缺省用工作流默认模型）；未配置模型时 `model` 执行器不可用，接口按执行器校验返回 400/503，不会产生假运行。
 
 ### 深度编排（/api/work/runs）

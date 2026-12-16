@@ -20,7 +20,7 @@ async function waitFor(predicate, message = '等待条件超时', timeoutMs = 40
   throw new Error(message);
 }
 
-function harness(t, { fetchImpl } = {}) {
+function harness(t, { fetchImpl, requireApproval } = {}) {
   const root = createTempDir('lagent-collaborate-');
   const home = join(root, 'home');
   mkdirSync(home, { recursive: true });
@@ -35,7 +35,7 @@ function harness(t, { fetchImpl } = {}) {
   });
   const events = [];
   const engine = createWorkEngine(store, createExecutorRegistry([claude, codex, model]), event => events.push(event), {
-    policy: { allowedExecutors: ['claude-code', 'codex', 'model'] },
+    policy: { allowedExecutors: ['claude-code', 'codex', 'model'], ...(typeof requireApproval === 'boolean' ? { requireApproval } : {}) },
     env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1' },
     home
   });
@@ -591,4 +591,22 @@ test('项目内单 Agent 会话：派活复用文件夹入口，不再因取错�
   assert.equal(chats[0].role, 'host');
   assert.equal(chats[0].hidden, undefined, '入口需要在文件夹里可见');
   assert.ok(chats[0].id, '执行对话必须带 id，派发才能落到 projectChatId');
+});
+
+test('团队协作默认自动执行，显式关闭或策略要求审批时才逐步等确认', async t => {
+  const { engine, store } = harness(t);
+  const auto = await engine.collaborate({ goal: '修复列表排序并补测试', agentIds: ['claude-code'] });
+  assert.equal(auto.plan.autoRun, true, '省略 autoRun 时多 Agent 协作默认自动执行');
+  const autoFirst = engine.detail(auto.plan.steps[0].ticketId).ticket;
+  assert.notEqual(autoFirst.status, 'awaiting_review', '默认协作不需要逐步点批准');
+  await waitFor(() => ['completed', 'failed', 'cancelled'].includes(store.get('work-ticket', autoFirst.id)?.status), '默认协作首步应自行结算');
+
+  const manual = await engine.collaborate({ goal: '只读核对 README', agentIds: ['claude-code'], autoRun: false });
+  assert.equal(manual.plan.autoRun, false, '显式 autoRun:false 保持逐步确认');
+  assert.equal(engine.detail(manual.plan.steps[0].ticketId).ticket.status, 'awaiting_review');
+
+  const strict = harness(t, { requireApproval: true });
+  const gated = await strict.engine.collaborate({ goal: '先确认再执行', agentIds: ['claude-code'] });
+  assert.equal(gated.plan.autoRun, false, '策略开启先批准再执行时协作默认等确认');
+  assert.equal(strict.engine.detail(gated.plan.steps[0].ticketId).ticket.status, 'awaiting_review');
 });
