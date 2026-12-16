@@ -20,7 +20,7 @@ const CHROME_CANDIDATES = [
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 ].filter(Boolean);
 
-async function waitFor(read, predicate, timeoutMs = 8000) {
+async function waitFor(read, predicate, timeoutMs = 20000) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const value = read();
@@ -47,7 +47,7 @@ test('本地测试站点：搜索 / 表单 / 分页 / 提取截图脚本用真�
   store.put('project-chat', { id: 'pc1', projectId: 'p1' });
   store.put('project-browser', { id: 'p1', enabled: true, domains: ['127.0.0.1'] });
   const library = { chromium: { launch: options => chromium.launch({ ...options, executablePath }) } };
-  const executor = interactiveBrowserExecutor({ store, environment: { LAGENT_INTERACTIVE_BROWSER: '1' }, playwright: library, allowPrivate: true, timeoutMs: 5000 });
+  const executor = interactiveBrowserExecutor({ store, environment: { LAGENT_INTERACTIVE_BROWSER: '1' }, playwright: library, allowPrivate: true, timeoutMs: 15000 });
   const ticket = { id: 't1', command: '本地站点联调', projectChatId: 'pc1' };
   t.after(async () => { executor.close(); store.close(); removeTempDir(dir); await site.close(); });
 

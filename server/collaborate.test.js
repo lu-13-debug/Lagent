@@ -54,7 +54,9 @@ test('团队协作：内置模型先拆解，再分派外部 Agent，最后由�
   assert.equal(result.plan.status, 'active');
   const steps = result.plan.steps;
   assert.equal(steps[0].executorId, 'model', '第一步应由内置模型 Agent 理解与拆解');
+  assert.equal(steps[0].role, 'coordination', '拆解步骤带上协调者角色');
   assert.equal(steps.at(-1).executorId, 'model', '最后由内置模型 Agent 收拢');
+  assert.equal(steps.at(-1).role, 'synthesis', '收拢步骤带上汇总角色');
 
   const middle = steps.slice(1, -1);
   assert.ok(middle.length >= 1, '中间至少有一个外部 Agent 步骤');
@@ -73,8 +75,15 @@ test('团队协作：内置模型先拆解，再分派外部 Agent，最后由�
     const control = store.get('work-control', claudeStep.ticketId);
     assert.equal(control.executorInput.model, 'claude-sonnet-4-6', '指定的模型要传给该 CLI');
   }
+  for (const step of middle.filter(item => item.role !== 'verify')) {
+    const control = store.get('work-control', step.ticketId);
+    assert.match(control.executorInput.prompt, /以第 1 步协调者/, '协作方的任务书要以协调者分工为准');
+    assert.doesNotMatch(control.executorInput.prompt, /你负责的部分：/, '不能把预分析标题当成最终分工');
+    assert.match(step.title, /协作执行：/, '路由标签不能沿用容易误导的预分析标题');
+  }
   const modelControl = store.get('work-control', steps[0].ticketId);
   assert.match(modelControl.executorInput.prompt, /不要修改或创建任何文件/);
+  assert.match(modelControl.executorInput.prompt, /claude-code（协作执行 1）、codex（协作执行 2）/, '协调者看到的应交由中性路由标签');
 });
 
 test('团队协作：项目里的只读目标不建交付清单，也不要求协作方落盘', async t => {

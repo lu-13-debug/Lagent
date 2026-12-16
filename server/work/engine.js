@@ -18,8 +18,10 @@ import { createProjectFileAccess } from './project-file-access.js';
 import { createProjectMemory, deriveFailureLesson, summarizeExecution } from './project-memory.js';
 import { isKeyChange, normalizePrompts, refineLocal } from './prompt-refiner.js';
 import { buildPreview, previewQuestion } from './risk.js';
-import { coordinatorPrompt, crossTestPrompt, synthesisPrompt } from './managed-prompts.js';
+import { coordinatorPrompt, crossTestPrompt, isReadOnlyGoal, synthesisPrompt } from './managed-prompts.js';
 import { normalizeVerify, runVerify } from './verify.js';
+import { recoverInterruptedTickets } from './restart-recovery.js';
+import { cliWritable, projectModeOf } from './writable.js';
 import { cleanImageInputs } from './image-inputs.js';
 import { critiqueResult } from '../critic.js';
 import { contractBrief, missingDeliverables, normalizeContract } from './contract.js';
@@ -711,6 +713,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
   };
   const reviewQuestion = (id, projectMode) => projectMode === 'window' ? '请确认在该窗口的 Agent 会话中发送指令'
     : projectMode === 'write' ? '请确认让 Agent 读取并修改项目文件'
+    : projectMode === 'cli' ? '请确认 CLI 任务'
     : id === 'terminal' ? '请确认受控终端命令'
     : id === 'codex' || id === 'claude-code' || id === 'opencode' ? '请确认只读 CLI 任务'
     : id === 'browser' ? '请确认受控浏览器读取'
@@ -769,7 +772,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     ticketId:ticket.id,
     assignmentId:assignment?.id,
     kind,
-    summary:(kind==='ready'&&(ticket.executor==='model'||assignment?.executor==='model')&&typeof artifacts?.cli?.summary==='string'&&artifacts.cli.summary.trim()?artifacts.cli.summary.trim().slice(0,4000):summary),
+    summary:(kind==='ready'&&typeof artifacts?.cli?.summary==='string'&&artifacts.cli.summary.trim()?artifacts.cli.summary.trim().slice(0,4000):summary),
     artifacts,
     createdAt:now(),
     ...(ticket.conversationId?{conversationId:ticket.conversationId}:{}),
@@ -779,8 +782,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
   });
   const launchKey = assignment => `launch:${assignment.ticketId}:${assignment.id}`;
   const launchStage = (activeId, active) => activeId==='terminal'?'terminal':['cli','model'].includes(active.kind)?'cli':['tool','window'].includes(active.kind)?'tool':'terminal';
-  const launchLabel = (activeId, active) => activeId==='terminal'?'终端命令':activeId==='workbuddy'?'WorkBuddy':activeId==='model'?'Lagent':active.kind==='cli'?'只读 CLI':['tool','window'].includes(active.kind)?(activeId==='browser'?'浏览器':activeId==='github'?'GitHub':active.name):'Agent';
-  const queuedSummary = (activeId, active) => `${launchLabel(activeId, active)}等待启动`;
+  const launchLabel = (activeId, active, ticket) => activeId==='terminal'?'终端命令':activeId==='workbuddy'?'WorkBuddy':activeId==='model'?'Lagent':active.kind==='cli'?(cliWritable(ticket, db)?'CLI':'只读 CLI'):['tool','window'].includes(active.kind)?(activeId==='browser'?'浏览器':activeId==='github'?'GitHub':active.name):'Agent';
+  const queuedSummary = (activeId, active, ticket) => `${launchLabel(activeId, active, ticket)}等待启动`;
   const launchInput = ticket => ({
     ...(ticket.executorInput!==undefined?{executorInput:ticket.executorInput}:{})
   });
@@ -794,12 +797,13 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     const safe=sanitizeOutboxError(error);
     const ticket=db.get('ticket',effect.ticketId);
     if(!ticket)return;
+    const current=privateTicket(ticket.id);
     const assignment=db.get('assignment',effect.payload?.assignmentId);
     const activeId=assignment?.executor||ticket.executor||'terminal';
     const active=executors.resolve(activeId);
     const status=forcedStatus||'failed';
-    const summary=status==='blocked'?'执行器启动受阻，未进入执行':`${launchLabel(activeId,active||{name:'执行器',kind:'terminal'})}启动失败，已停止重试`;
-    const next={...privateTicket(ticket.id),status,stage:status==='blocked'?'launch':'result',attention:undefined,summary,updatedAt:now()};
+    const summary=status==='blocked'?'执行器启动受阻，未进入执行':`${launchLabel(activeId,active||{name:'执行器',kind:'terminal'},current)}启动失败，已停止重试`;
+    const next={...current,status,stage:status==='blocked'?'launch':'result',attention:undefined,summary,updatedAt:now()};
     const run=assignment?{...assignment,status,endedAt:now(),error:safe}:null;
     write(next,...(run?[['assignment',run],['report',makeReport(next,run,status,summary)]]:[]));
     if(next.planId&&Number.isSafeInteger(next.planStep))advancePlan(next.planId);
@@ -812,7 +816,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     if(!ticket||!assignment)return;
     const activeId=assignment.executor||ticket.executor||'terminal';
     const active=executors.resolve(activeId)||{name:'执行器',kind:'terminal'};
-    const queued={...privateTicket(ticket.id),status:'queued',stage:'launch',attention:undefined,summary:queuedSummary(activeId,active),updatedAt:now()};
+    const current=privateTicket(ticket.id);
+    const queued={...current,status:'queued',stage:'launch',attention:undefined,summary:queuedSummary(activeId,active,current),updatedAt:now()};
     write(queued,['assignment',{...assignment,status:'queued',error:safe}]);
     audit(ticket.id,'launch-retry',activeId,'queued',safe);
   }
@@ -845,7 +850,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     }
     const privateState=scopedTicket(privateTicket(ticket.id));
     const startedAt=assignment.startedAt||now();
-    const working={...privateState,executor:activeId,status:'working',stage:launchStage(activeId,active),attention:undefined,summary:`${launchLabel(activeId,active)}执行中`,updatedAt:now()};
+    const working={...privateState,executor:activeId,status:'working',stage:launchStage(activeId,active),attention:undefined,summary:`${launchLabel(activeId,active,privateState)}执行中`,updatedAt:now()};
     const run={...assignment,status:'working',startedAt,endedAt:undefined,error:undefined};
     try {
       write(working,['assignment',run]);
@@ -974,14 +979,6 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     const payload = { activity: list.slice(-40), status: task.status || null, ...(ticket.conversationId ? { conversationId: ticket.conversationId } : {}) };
     publish({ type: 'activity', ticketId: ticket.id, payload });
   }
-  // CLI 执行器在项目里的对话是否可写：决定摘要说「CLI」还是「只读 CLI」。
-  // 编排器给写步骤建的是可写子对话，摘要却一直写「只读」，看起来像没生效。
-  function cliWritable(ticket) {
-    if (ticket?.executorInput?.write === true) return true;
-    if (!ticket?.projectChatId) return false;
-    const chat = db.get('project-chat', ticket.projectChatId);
-    return chat?.writable === true;
-  }
   function sync(ticket, assignment, task) {
     if(!task)return;
     announceActivity(ticket, task);
@@ -1031,7 +1028,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     const missing = status === 'completed' ? missingDeliverables(ticket.contract, projectPathForTicket(ticket)) : [];
     if (missing.length) status = 'failed';
     const terminal=activeId==='terminal', cli=['cli','model'].includes(active.kind), tool=['tool','window'].includes(active.kind);
-    const label=terminal?'终端命令':cli?(activeId==='model'?'Lagent':activeId==='workbuddy'?'WorkBuddy':cliWritable(ticket)?'CLI':'只读 CLI'):tool?(activeId==='browser'?'浏览器':activeId==='github'?'GitHub':active.name):'分析';
+    const label=terminal?'终端命令':cli?(activeId==='model'?'Lagent':activeId==='workbuddy'?'WorkBuddy':cliWritable(ticket, db)?'CLI':'只读 CLI'):tool?(activeId==='browser'?'浏览器':activeId==='github'?'GitHub':active.name):'分析';
     const toolInfo=tool?(task.artifacts?.[activeId]||{}):null;
     const toolSummary=activeId==='github'
       ? (toolInfo?.action==='search'
@@ -1090,6 +1087,10 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     const run={...assignment,status,sessionId:task.id,...(status==='working'?{heartbeatAt:now()}:{}),...(finished?{endedAt:now()}: {})};
     const kind={awaiting_review:'waiting',completed:'ready',failed:'failed',cancelled:'dropped'}[status];
     const artifacts={taskId:task.id,...(status==='completed'&&task.report?{report:task.report}:{}),...(terminal&&task.artifacts?.terminal?{terminal:task.artifacts.terminal}:{}),...(cli&&task.artifacts?.cli?{cli:task.artifacts.cli}:{}),...(tool&&task.artifacts?.[activeId]?{[activeId]:task.artifacts[activeId]}:{})};
+    // 在落盘前登记待验收，write 触发的计划推进才会把这一步视作「还在验收」，
+    // 不会在并行协作方还没跑完、验收还没结束时提前把验收/汇总步骤放出去。
+    const verifyClaimed=finished&&status==='completed'&&autoVerify&&!next.verifyDeferred&&!next.acceptance&&Boolean(next.officeArtifacts?.length||next.verify||next.role==='verify');
+    if(verifyClaimed)verifyingTickets.add(next.id);
     write(next,['assignment',run],...(kind?[['report',makeReport(next,run,kind,summary,artifacts)]]:[]));
     if (finished && next.planId && Number.isSafeInteger(next.planStep)) {
       // ticket 的 summary 往往被压到 300 字，直接写进产物会让下一步只拿到开头。
@@ -1230,7 +1231,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
           }
         }
       } catch { /* 用量记录失败不影响工单状态。 */ }
-      if (status === 'completed') scheduleAutoVerify(next, task, assignment);
+      if (status === 'completed') scheduleAutoVerify(next, task, assignment, verifyClaimed);
     }
   }
   // 验收命令在 Lagent 侧执行，项目目录优先取工单绑定的工作文件夹。
@@ -1249,24 +1250,24 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       { task: ticket, verification: acceptance }
     );
   }
+  const finishVerify = (ticketId, apply) => { verifyingTickets.delete(ticketId); try { apply(); } catch (error) { audit(ticketId, 'verify:auto', 'engine', 'failed', String(error?.message || error).slice(0, 200)); } const saved = db.get('ticket', ticketId); if (saved?.planId && Number.isSafeInteger(saved.planStep)) advancePlan(saved.planId); };
   function markUnverified(ticket, reason) { const stored = db.get('ticket', ticket.id); if (!stored || stored.status !== 'completed' || stored.acceptance) return; const current = { ...stored, ...store.get('work-control', ticket.id) }; const acceptance = { status: 'unverified', passed: null, command: ticket.verify?.command || '', exitCode: null, outputDigest: null, at: now(), reason };
     const summary = `未被真实运行验证：${acceptance.command || '验收步骤没有命令回执'}`; write({ ...current, acceptance, stage: 'verify', summary, updatedAt: now() }); audit(ticket.id, 'verify:auto', ticket.executor, 'unverified', acceptance.command || reason); }
   function commitAcceptance(ticket, acceptance, { unexpected = [] } = {}) { const stored = db.get('ticket', ticket.id); if (!stored || stored.status !== 'completed') return; const current = { ...stored, ...store.get('work-control', ticket.id) }; const evidence = reviewAcceptance(current, acceptance); const failed = acceptance.status !== 'passed' || evidence.verdict === 'reject'; const extra = unexpected.length ? `；deliverables 下发现非办公文件：${unexpected.slice(0, 8).join('、')}` : ''; const summary = (acceptance.status !== 'passed' ? `验收未通过：${acceptance.command}` : evidence.verdict === 'reject' ? `评审未通过：${evidence.issues[0]?.message || acceptance.command}` : `验收通过：${acceptance.command}`) + extra;
     const next = { ...current, acceptance, review: evidence, stage: 'verify', summary, updatedAt: now(), ...(failed ? { status: 'blocked' } : {}), ...(failed || unexpected.length ? { attention: review(summary) } : { attention: undefined }) }; const assignment = latest(ticket.id); const report = assignment ? [['report', makeReport(next, assignment, failed ? 'failed' : 'ready', summary, { acceptance, review: evidence })]] : []; write(next, ...report);
-    audit(ticket.id, 'verify:auto', ticket.executor, failed ? 'failed' : 'passed', acceptance.command); if (failed && next.planId && Number.isSafeInteger(next.planStep)) advancePlan(next.planId); }
-  function scheduleAutoVerify(ticket, task, assignment) { try { watchOfficeDelivery({ ticket, project: projectContext(ticket.projectChatId)?.project, readTicket: id => db.get('ticket', id), readControl: id => store.get('work-control', id), writeTicket: value => write(value), review, now }); } catch { /* 复核入口失败不影响验收。 */ }
-    if (!autoVerify || ticket.verifyDeferred || verifyingTickets.has(ticket.id) || ticket.acceptance) return;
+    audit(ticket.id, 'verify:auto', ticket.executor, failed ? 'failed' : 'passed', acceptance.command); }
+  function scheduleAutoVerify(ticket, task, assignment, preclaimed = false) { try { watchOfficeDelivery({ ticket, project: projectContext(ticket.projectChatId)?.project, readTicket: id => db.get('ticket', id), readControl: id => store.get('work-control', id), writeTicket: value => write(value), review, now }); } catch { /* 复核入口失败不影响验收。 */ }
+    if (!autoVerify || ticket.verifyDeferred || ticket.acceptance) { if (preclaimed) verifyingTickets.delete(ticket.id); return; }
     if (ticket.officeArtifacts?.length) {
       const root = projectPathForTicket(ticket); const producer = ticket.role === 'document';
       const check = producer ? Promise.all([inspectOfficeAcceptance({ root, extensions: ticket.officeArtifacts, since: assignment?.startedAt, files: reportedFiles(task) }), unexpectedOfficeFiles({ root })]).then(([acceptance, unexpected]) => ({ acceptance, unexpected })) : inspectOfficeAcceptance({ root, extensions: ticket.officeArtifacts }).then(acceptance => ({ acceptance, unexpected: [] }));
-      verifyingTickets.add(ticket.id); void check.then(({ acceptance, unexpected }) => commitAcceptance(ticket, acceptance, { unexpected })).catch(() => markUnverified(ticket, 'artifact_check_failed')).finally(() => verifyingTickets.delete(ticket.id)); return;
+      verifyingTickets.add(ticket.id); void check.then(({ acceptance, unexpected }) => finishVerify(ticket.id, () => commitAcceptance(ticket, acceptance, { unexpected })), () => finishVerify(ticket.id, () => markUnverified(ticket, 'artifact_check_failed'))); return;
     }
-    if (ticket.role === 'verify' && !ticket.verify) { markUnverified(ticket, 'no_command'); return; } if (!ticket?.verify) return;
+    if (ticket.role === 'verify' && !ticket.verify) { verifyingTickets.delete(ticket.id); markUnverified(ticket, 'no_command'); const saved = db.get('ticket', ticket.id); if (saved?.planId && Number.isSafeInteger(saved.planStep)) advancePlan(saved.planId); return; }
+    if (!ticket?.verify) { if (preclaimed) verifyingTickets.delete(ticket.id); return; }
     verifyingTickets.add(ticket.id);
     void runVerify({ verify: ticket.verify, projectPath: projectPathForTicket(ticket) })
-      .then(acceptance => commitAcceptance(ticket, acceptance))
-      .catch(() => { if (ticket.role === 'verify') markUnverified(ticket, 'run_failed'); })
-      .finally(() => verifyingTickets.delete(ticket.id));
+      .then(acceptance => finishVerify(ticket.id, () => commitAcceptance(ticket, acceptance)), () => finishVerify(ticket.id, () => { if (ticket.role === 'verify') markUnverified(ticket, 'run_failed'); }));
   }
   // 可续跑的失败：回合/步数用尽、超时、服务重启、交付文件缺失。
   // 模型说「没做完」但原因是需求冲突之类，不会命中这些词，仍然直接失败，避免白烧预算。
@@ -1332,7 +1333,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     if(!budgetCheck.ok){audit(ticket.id,'start',activeId,'denied',`Token 预算已用 ${budgetCheck.used}/${budgetCheck.budget}`);throw workError(`Token 预算已用尽（已用 ${budgetCheck.used} / 上限 ${budgetCheck.budget}）`,429);}
     const assignment=existing||{id:randomUUID(),ticketId:ticket.id,executor:activeId,status:outboxEnabled?'queued':'working',...(outboxEnabled?{queuedAt:now()}:{startedAt:now(),heartbeatAt:now()})};
     if(outboxEnabled){
-      const queued={...ticket,executor:activeId,status:'queued',stage:'launch',attention:undefined,summary:queuedSummary(activeId,active),updatedAt:now()};
+      const queued={...ticket,executor:activeId,status:'queued',stage:'launch',attention:undefined,summary:queuedSummary(activeId,active,ticket),updatedAt:now()};
       write(queued,['assignment',{...assignment,status:'queued'}]);
       enqueue(store,{kind:WORK_EFFECT_KIND,key:launchKey(assignment),ticketId:ticket.id,priority:ticket.origin==='mcp'?1:0,payload:{assignmentId:assignment.id}},{now:Date.now()});
       audit(ticket.id,'enqueue',activeId,'queued');
@@ -1340,14 +1341,14 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     }
     const terminal=activeId==='terminal', cli=['cli','model'].includes(active.kind), tool=['tool','window'].includes(active.kind);
     const toolLabel=activeId==='browser'?'浏览器':activeId==='github'?'GitHub':active.name;
-    const working={...ticket,executor:activeId,status:'working',stage:terminal?'terminal':cli?'cli':tool?'tool':'terminal',attention:undefined,summary:terminal?'终端命令执行中':activeId==='workbuddy'?'WorkBuddy 执行中':activeId==='model'?'Lagent 执行中':cli?'只读 CLI 执行中':tool?`${toolLabel}执行中`:'执行中',updatedAt:now()};
+    const working={...ticket,executor:activeId,status:'working',stage:terminal?'terminal':cli?'cli':tool?'tool':'terminal',attention:undefined,summary:terminal?'终端命令执行中':activeId==='workbuddy'?'WorkBuddy 执行中':activeId==='model'?'Lagent 执行中':cli?(cliWritable(ticket, db)?'CLI 执行中':'只读 CLI 执行中'):tool?`${toolLabel}执行中`:'执行中',updatedAt:now()};
     write(working,['assignment',assignment]);
     try {
       const task=active.start(working,assignment,launchInput(working));
       sync(working,assignment,task);active.resume?.(task);
     } catch(error) {
       const status=error.status===400?'blocked':'failed';
-      const summary=error.status===400?error.message:(terminal?'终端命令启动失败':activeId==='workbuddy'?'WorkBuddy 启动失败':cli?'只读 CLI 启动失败':tool?`${toolLabel}启动失败`:'分析启动失败');
+      const summary=error.status===400?error.message:(terminal?'终端命令启动失败':activeId==='workbuddy'?'WorkBuddy 启动失败':activeId==='model'?'Lagent 启动失败':cli?(cliWritable(ticket, db)?'CLI 启动失败':'只读 CLI 启动失败'):tool?`${toolLabel}启动失败`:'分析启动失败');
       const failed={...working,status,summary,updatedAt:now()};
       write(failed,['assignment',{...assignment,status,endedAt:now(),error:summary}],['report',makeReport(failed,assignment,status,summary)]);
       if(failed.planId&&Number.isSafeInteger(failed.planStep))advancePlan(failed.planId);
@@ -1488,7 +1489,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         source: 'plan',
         executor: step.targetId,
         summary: ready ? (autoStart ? '自动计划待启动' : `请确认${step.target.name}计划步骤`) : `计划第 ${index + 1} 步，等待依赖步骤完成`,
-        ...(dmAuto && dmAuto.autoStepIndex===0 && step.targetId===dmAuto.autoAction ? { autoDecisionId: dmAuto.id, autoSelectedExecutor: dmAuto.autoAction } : {}), ...(ready && !autoStart ? { attention: review(step.preview?.risk === 'high' ? previewQuestion(step.target.name, step.preview) : reviewQuestion(step.targetId, step.chat ? (step.chat.executorId === 'window' ? 'window' : 'write') : undefined)) } : {}),
+        ...(dmAuto && dmAuto.autoStepIndex===0 && step.targetId===dmAuto.autoAction ? { autoDecisionId: dmAuto.id, autoSelectedExecutor: dmAuto.autoAction } : {}), ...(ready && !autoStart ? { attention: review(step.preview?.risk === 'high' ? previewQuestion(step.target.name, step.preview) : reviewQuestion(step.targetId, step.chat ? (step.chat.executorId === 'window' ? 'window' : (step.chat.writable === false || step.chat.permission === 'read' ? undefined : 'write')) : undefined)) } : {}),
         createdAt: stamp,
         updatedAt: stamp,
         command: step.text,
@@ -1598,15 +1599,15 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         const blockedRecovery = ticket.status === 'blocked'
           && (step.dependsOn || []).length > 0
           && recoveries < 2
-          && !cooling;
+          && !cooling
+          && step.role !== 'verify' && !ticket.acceptance;
         if (ticket.status !== 'waiting' && !blockedRecovery) continue;
         const deps = (step.dependsOn || []).map(index => tickets[index]);
-        // 汇总步骤不该因为一位协作方失败就什么也不产：只要还有人完成了，就让它带着
-        // 「哪些步骤没完成、原因是什么」跑一次，用户至少能拿到有效结论与失败交代。
-        // 全部失败、或还有步骤在跑时，仍按原来的等待/阻塞处理。
-        const depsTerminal = deps.length > 0 && deps.every(dep => dep && ['completed', 'failed', 'blocked', 'cancelled'].includes(dep.status));
-        // 审批没完成、凭据/授权缺失属于硬停：这种时候不该让汇总假装已经收尾。
-        const hardStop = deps.some(dep => dep && (dep.status === 'cancelled' || (dep.status === 'blocked'
+        // 验收还在异步跑时，不能把依赖它的下游当成「已完成」。
+        const depsTerminal = deps.length > 0 && deps.every(dep => dep && !verifyingTickets.has(dep.id) && ['completed', 'failed', 'blocked', 'cancelled'].includes(dep.status));
+        // 审批没完成、凭据/授权缺失属于硬停：这种时候不该让汇总假装已经收尾；
+        // 验收失败是带 acceptance 的 blocked，应保留下来交给汇总如实交代。
+        const hardStop = deps.some(dep => dep && (dep.status === 'cancelled' || (dep.status === 'blocked' && !dep.acceptance
           && (dep.attention || dep.approvalId || /审批|授权|凭据|credential|token|登录|密钥|连接器|未就绪/i.test(String(dep.summary || ''))))));
         const partialSynthesis = step.role === 'synthesis' && depsTerminal && !hardStop;
         const failedDep = deps.findIndex(dep => dep && ['failed', 'blocked', 'cancelled'].includes(dep.status));
@@ -1619,7 +1620,11 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
           audit(planId, 'plan/block', ticket.executor, 'blocked');
           continue;
         }
-        if (!deps.every(dep => dep?.status === 'completed') && !partialSynthesis) continue;
+        // 交叉验收必须等所有并行协作方都跑完、各自的自动验收也结束：验收方跑的是全量测试，
+        // 只等自己负责的那一位会在另一位还没改完时就误判不通过。
+        const workerBusy = other => { const row = tickets[other.index]; return other.index !== step.index && other.index > 0 && other.index < stored.steps.length - 1 && !['verify', 'synthesis', 'coordination'].includes(other.role) && (!row || !['completed', 'failed', 'blocked', 'cancelled'].includes(row.status) || verifyingTickets.has(row.id)); };
+        if (step.role === 'verify' && stored.steps.some(workerBusy)) continue;
+        if (!deps.every(dep => dep?.status === 'completed' && !verifyingTickets.has(dep.id)) && !partialSynthesis) continue;
         // 冲突控制：要改同一批文件的步骤，等前一个写文件的步骤跑完再上，避免互相覆盖。
         const scope = Array.isArray(step.scope) ? step.scope : [];
         if (scope.length) {
@@ -1666,7 +1671,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
           stage: 'approval',
           summary: needsReview ? `计划第 ${step.index + 1}/${stored.steps.length} 步，依赖已满足，等待确认` : '自动计划执行中',
           ...(preview ? { preview } : {}),
-          ...(needsReview ? { attention: review(preview?.risk === 'high' ? previewQuestion(target.name, preview) : reviewQuestion(ticket.executor)) } : { attention: undefined }),
+          ...(needsReview ? { attention: review(preview?.risk === 'high' ? previewQuestion(target.name, preview) : reviewQuestion(ticket.executor, projectModeOf(ticket, db))) } : { attention: undefined }),
           ...(blockedRecovery ? { recoveries: recoveries + 1 } : {}),
           updatedAt: now()
         };
@@ -1676,8 +1681,9 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         audit(planId, 'plan/advance', ticket.executor, 'advanced');
       }
       const activeStatuses = ['awaiting_review', 'working', 'queued', 'waiting'];
-      const anyActive = tickets.some(ticket => activeStatuses.includes(ticket?.status));
-      const allCompleted = tickets.every(ticket => ticket?.status === 'completed');
+      const anyPendingVerify = tickets.some(ticket => ticket && verifyingTickets.has(ticket.id));
+      const anyActive = anyPendingVerify || tickets.some(ticket => activeStatuses.includes(ticket?.status));
+      const allCompleted = tickets.every(ticket => ticket?.status === 'completed' && !verifyingTickets.has(ticket.id));
       const anyCancelled = tickets.some(ticket => ticket?.status === 'cancelled');
       let status = stored.status;
       if (allCompleted) status = 'completed';
@@ -1862,7 +1868,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     }
     return {plan:{id:plan.id,goal:plan.goal,status:plan.status},rows,completed,total:rows.length,markdown:lines.join('\n')};
   }
-  let closed=false;
+  let closed=false, startupRecoveryDone=false;
   const unsubscribe=store.subscribe(()=>queueMicrotask(()=>{if(!closed)reconcile();}));
   if(outboxEnabled){
     const pollMs=Number.isSafeInteger(options.outboxPollMs)&&options.outboxPollMs>=10?options.outboxPollMs:200;
@@ -1989,7 +1995,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     db.put('ticket', conversations.linkTicket(stored, { conversationId, turnId, agentId, role }));
   }
   // 目标里明确要求只读时，团队分工不能安排写文件或造交付物；这条判断优先于项目模板。
-  const readOnlyGoal = text => /(只读|不要修改|不许修改|不得修改|不要改动|禁止修改|不要写文件|不要创建文件|不运行构建|不要运行构建|不跑构建|不要跑构建|不执行构建|不要执行构建|不跑测试|不要运行测试|不要跑测试)/.test(String(text || ''));
+  const readOnlyGoal = isReadOnlyGoal;
   // 把模型/权限设置翻译成单个步骤的 executorInput；不同执行器只认识自己的字段。
   // efforts 是按 Agent 的强度映射：没有映射时沿用全局 effort，保持桌面旧行为。
   function managedExecutorInput(executorId, { settings, models, efforts, executorInputs, prompt, maxSteps = 6, role = '', noTools = false, deliverableOnly = false, allowedExtensions = [] }) {
@@ -3413,7 +3419,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       const auto=policy.requireApproval!==true&&effectiveRisk!=='high'&&!(origin==='mcp'&&effectiveRisk!=='low');
       // 内置模型 Agent 的能力取决于权限模式，文案不能说「只读」。
       const modelCopy=executorInput?.write===true?'执行中（会在项目目录内读写文件）':'执行中（只读项目文件）';
-      const confirmCopy=effectiveRisk==='high'?previewQuestion(active.name,{...preview,risk:'high'}):activeId==='browser'?'请确认受控浏览器读取后批准执行':activeId==='github'?'请确认 GitHub 只读查询后批准执行':activeId==='terminal'?'请确认终端命令后批准执行':activeId==='model'?modelCopy:cli?'请确认只读 CLI 任务后批准执行':'请确认执行此任务';
+      const confirmCopy=effectiveRisk==='high'?previewQuestion(active.name,{...preview,risk:'high'}):activeId==='browser'?'请确认受控浏览器读取后批准执行':activeId==='github'?'请确认 GitHub 只读查询后批准执行':activeId==='terminal'?'请确认终端命令后批准执行':activeId==='model'?modelCopy:cli?(cliWritable({executorInput,projectChatId:project?.chat.id}, db)?'请确认 CLI 任务后批准执行':'请确认只读 CLI 任务后批准执行'):'请确认执行此任务';
       // 标题只取第一行：把整段多行需求塞进标题会让侧栏和工单卡片变成一大坨。
       const headline=trigger.text.split('\n').map(line=>line.trim()).find(Boolean)||trigger.text;
       // 会话归属：一条命令属于哪个会话、哪一轮、由哪个 Agent 作答。
@@ -3422,7 +3428,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       const turnId=typeof input?.turnId==='string'&&input.turnId.trim()?input.turnId.trim().slice(0,120):'';
       const agentId=typeof input?.agentId==='string'&&input.agentId.trim()?input.agentId.trim().slice(0,60):activeId;
       const role=['synthesis','step','verify'].includes(input?.role)?input.role:'answer';
-      const record={id:randomUUID(),title:(typeof input?.title==='string'&&input.title.trim()?input.title.trim():headline).slice(0,60),status:auto?'queued':'awaiting_review',stage:auto?'launch':'approval',source:'manual',executor:activeId,summary:auto?(activeId==='model'?modelCopy:activeId==='terminal'?'终端命令执行中':cli?'CLI 执行中':'执行中'):confirmCopy,attention:auto?undefined:review(effectiveRisk==='high'?previewQuestion(active.name,{...preview,risk:'high'}):reviewQuestion(activeId,project?((projectChatView?.executorId||project.chat.executorId)==='window'?'window':'write'):undefined)),createdAt:stamp,updatedAt:stamp,command:trigger.text,clientRequestId:trigger.clientRequestId,origin,executorInput,preview:{...preview,...(effectiveRisk!==preview.risk?{risk:effectiveRisk}:{})},...(input?.command?{commandMeta:input.command}:{}),...(verify?{verify}:{}),...(input?.verifyDeferred===true?{verifyDeferred:true}:{}),...(contract?{contract}:{}),...(project?{projectChatId:project.chat.id}:{}),...(conversationId?{conversationId,turnId:turnId||null,agentId,role}:{})};
+      const record={id:randomUUID(),title:(typeof input?.title==='string'&&input.title.trim()?input.title.trim():headline).slice(0,60),status:auto?'queued':'awaiting_review',stage:auto?'launch':'approval',source:'manual',executor:activeId,summary:auto?(activeId==='model'?modelCopy:activeId==='terminal'?'终端命令执行中':cli?(cliWritable({executorInput,projectChatId:project?.chat.id}, db)?'CLI 执行中':'只读 CLI 执行中'):'执行中'):confirmCopy,attention:auto?undefined:review(effectiveRisk==='high'?previewQuestion(active.name,{...preview,risk:'high'}):reviewQuestion(activeId,project?((projectChatView?.executorId||project.chat.executorId)==='window'?'window':(cliWritable({executorInput,projectChatId:project.chat.id}, db)?'write':undefined)):undefined)),createdAt:stamp,updatedAt:stamp,command:trigger.text,clientRequestId:trigger.clientRequestId,origin,executorInput,preview:{...preview,...(effectiveRisk!==preview.risk?{risk:effectiveRisk}:{})},...(input?.command?{commandMeta:input.command}:{}),...(verify?{verify}:{}),...(input?.verifyDeferred===true?{verifyDeferred:true}:{}),...(contract?{contract}:{}),...(project?{projectChatId:project.chat.id}:{}),...(conversationId?{conversationId,turnId:turnId||null,agentId,role}:{})};
       // P0.2：需要人工确认的工单同时生成审批记录；失败不影响工单本身。
       if(!auto){
         const approval=requestApproval({
@@ -3728,7 +3734,9 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       // 项目协作的步骤会走 projectExecutorInput，那里已经按「执行器 + 范围」注入记忆与 Library；
       // 这里只补非项目场景，避免重复。
       const coordinatorLibrary=projectRecord?'':buildLibraryContext(activeLibrary(),{executorId:'model'});
-      const others=chosen.map(step=>`${step.executorId}（${step.title}）`).join('、');
+      // 预分析的标题只是路由提示，真正分工以协调者第 1 步的输出为准，不能写进任务书误导执行者。
+      const routeLabels=requested.map((id,index)=>`${id}（协作执行 ${index+1}）`);
+      const others=routeLabels.join('、');
       // 项目协作先把要求落成一份「交付清单.md」：后面的 Agent 都读它，而不是各自猜范围。
       // 非项目协作没有安全的落盘位置，仍然只做口头分工。
       const hasProject=Boolean(projectRecord);
@@ -3737,7 +3745,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       const planFiles=hasProject&&!readOnly;
       const checklistFile=planFiles?'交付清单.md':'';
       const steps=[{
-        executorId:'model',
+        executorId:'model',role:'coordination',
         text:`理解并拆解：${goal}`,
         executorInput:{prompt:[
           '你在一个多 Agent 团队里担任协调者，负责先把任务想清楚再分派。',
@@ -3773,11 +3781,12 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         // 记忆和配置档约定按「这个 Agent + 它负责的目录」裁剪，别把别人的约束塞给它。
         const agentLibrary=projectRecord?'':buildLibraryContext(activeLibrary(),{executorId:step.executorId});
         const prompt=[
-          `你是这次协作里的执行者之一，负责其中一部分。`,
+          `你是这次协作里的执行者之一，负责整个任务的一部分。`,
           `整个任务：${goal}`,
-          `你负责的部分：${step.title||'执行任务'}${Array.isArray(step.scope)&&step.scope.length?`（建议改动范围：${step.scope.join('、')}）`:''}${step.output?`\n期望产出：${step.output}`:''}`,
+          `你这一路的标识是「${step.executorId}（协作执行）」，只用于路由，不代表任务内容；你具体负责什么，以第 1 步协调者（model）在「前序步骤材料」里写给你的分工为准。完整执行协调者分给你的全部工作（包括要求你创建或修改的文件、验证命令）；路由标签或预分析即使听起来像只读/测试，也不能据此拒绝改文件。前序材料里若还没有明确写给你的分工，再按整个任务自行认领一个不与他人冲突的部分。`,
+          Array.isArray(step.scope)&&step.scope.length?`预分析建议的改动范围（仅作参考，冲突时以协调者分工为准）：${step.scope.join('、')}`:'',
           planFiles
-            ? `先读项目根目录的 ${checklistFile}（如果存在），只做清单里标给你的部分；清单把多组文件分给你时，按顺序全部完成。清单与建议范围冲突时，以清单为准。`
+            ? `先读项目根目录的 ${checklistFile}（如果存在），只做清单里标给你的部分；清单把多组文件分给你时，按顺序全部完成。清单、协调者分工与建议范围冲突时，以协调者分工和清单为准。`
             : '',
           readOnly
             ? '原始目标要求只读：不要创建或修改任何文件，也不要按分工里的文件清单落盘；独立完成检查并给出结论即可。'
@@ -3791,7 +3800,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         ].filter(Boolean).join('\n\n');
         steps.push({
           executorId:step.executorId,
-          text:step.title||'执行任务',
+          text:`协作执行：${step.executorId}`,
           ...(Array.isArray(step.scope)&&step.scope.length?{scope:step.scope}:{}),
           dependsOn:[0],
           ...(model?{executorInput:{prompt,model}}:{executorInput:{prompt}}),
@@ -3818,7 +3827,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       }
       const crossTested=verifyStepIndices.length>0;
       steps.push({
-        executorId:'model',
+        executorId:'model',role:'synthesis',
         text:'汇总结果与下一步',
         dependsOn:crossTested?verifyStepIndices:workStepIndices,
         executorInput:{prompt:[
@@ -3994,7 +4003,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
           source:'handoff',
           executor:targetId,
           summary:`已交接至${target.name}，等待人工确认`,
-          attention:review(reviewQuestion(targetId)),
+          attention:review(reviewQuestion(targetId, projectModeOf({ ...current, executorInput: frozenInput }, db))),
           createdAt:stamp,
           updatedAt:stamp,
           parentTicketId:current.id,
@@ -4110,7 +4119,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
           if(pending)approvals.expire(pending.id,'执行器已重启，审批请求已失效');
           throw workError('审批请求已失效，请先停止并重试这个工单',409);
         }
-        const continued=write({...next,status:'working',stage:activeId==='terminal'?'terminal':['cli','model'].includes(active.kind)?'cli':['tool','window'].includes(active.kind)?'tool':'terminal',approvalSnapshot:undefined,attention:undefined,summary:activeId==='terminal'?'终端命令执行中':activeId==='model'?'Lagent 已继续':active.kind==='cli'?'只读 CLI 执行中':['tool','window'].includes(active.kind)?(activeId==='browser'?'浏览器执行中':activeId==='github'?'GitHub 查询中' :`${active.name}执行中`):'已继续'});
+        const continued=write({...next,status:'working',stage:activeId==='terminal'?'terminal':['cli','model'].includes(active.kind)?'cli':['tool','window'].includes(active.kind)?'tool':'terminal',approvalSnapshot:undefined,attention:undefined,summary:activeId==='terminal'?'终端命令执行中':activeId==='model'?'Lagent 已继续':active.kind==='cli'?(cliWritable(ticket, db)?'CLI 执行中':'只读 CLI 执行中'):['tool','window'].includes(active.kind)?(activeId==='browser'?'浏览器执行中':activeId==='github'?'GitHub 查询中' :`${active.name}执行中`):'已继续'});
         approvals?.resolveForTicket(ticket.id,'allow_once','desktop');
         return continued;
       }
@@ -4148,7 +4157,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         approvals?.resolveForTicket(ticket.id,'deny','desktop');
         return rejected;
       }
-      return write({...next,status:'awaiting_review',attention:review(reviewQuestion(activeId))});
+      return write({...next,status:'awaiting_review',attention:review(reviewQuestion(activeId, projectModeOf(ticket, db)))});
     },
     listEffects(options){return listEffects(store,options);},
     retryEffect(id){return retryEffect(store,id,{now:Date.now()});},
@@ -4163,37 +4172,22 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     recover(){
       // 旧的「一个 Agent 一个对话」数据在启动时归并成会话；失败不阻塞服务启动。
       try{migrateConversations();}catch(error){audit(null,'conversation-migrate','engine','failed',String(error?.message||error).slice(0,200));} try{const dmRemoved=decisionMemory.cleanup(); if(dmRemoved)audit(null,'decision-cleanup','engine','removed',`events+usage:${dmRemoved}`);}catch(error){audit(null,'decision-cleanup','engine','failed',String(error?.message||error).slice(0,200));}
+      // 执行器可能已经不在了（本机节点离线、CLI 被卸载），恢复失败的收尾由 helper 吞掉，
+      // 不能因为一张工单让整个工作区建不起来。
+      const resume = () => { if (startupRecoveryDone) return; startupRecoveryDone = true; recoverInterruptedTickets({ db, store, now, latest, privateTicket, sync, start, settle: settleLaunchFailure, executorFor, audit }); };
       if(outboxEnabled){
         for(const effect of recoverRunningEffects(store)){
           if(effect.status==='failed')settleLaunchFailure(effect,{code:'RECOVERY_FAILED'},'failed');
           else requeueLaunch(effect,{code:'RECOVERY_REQUEUED'});
         }
         reconcile();
+        resume();
         drainOutbox();
         recoverPlans();
         return;
       }
-      for(const ticket of db.list('ticket').filter(t=>['working','awaiting_review'].includes(t.status))){
-        const assignment=latest(ticket.id);if(!assignment)continue;
-        // 中断的工单恢复时要重新拉起执行器，而执行器可能已经不在了（本机节点离线、
-        // CLI 被卸载）。这类失败只能收尾那一张工单，不能让 recover 抛出——
-        // 否则整个工作区都建不起来，该账号之后每个请求都只会看到这条错误。
-        try{
-          const active=executorFor(assignment);
-          const task=active?.get?.(assignment.sessionId);
-          if(task){
-            sync(privateTicket(ticket.id),assignment,task);
-            // resume 返回 false：执行器确认旧循环已丢失并让路，重新开跑原工单。
-            if(active.resume?.(task)===false&&ticket.status==='working')start(privateTicket(ticket.id),{},assignment);
-          }
-          else if(ticket.status==='working')start(privateTicket(ticket.id),{},assignment);
-        }catch(error){
-          try{
-            settleLaunchFailure({ticketId:ticket.id,payload:{assignmentId:assignment.id}},error,error?.status===400?'blocked':'failed');
-          }catch(inner){audit(ticket.id,'recover','engine','failed',String(inner?.message||inner).slice(0,200));}
-        }
-      }
       reconcile();
+      resume();
       recoverPlans();
     },
     drainOutbox,

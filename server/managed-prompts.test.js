@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { coordinatorPrompt, crossTestPrompt, synthesisPrompt } from './work/managed-prompts.js';
+import { coordinatorPrompt, crossTestPrompt, isReadOnlyGoal, synthesisPrompt } from './work/managed-prompts.js';
 
 test('拆解提示词：只输出分工文本，不创建文件或目标未要求的产物', () => {
   const prompt = coordinatorPrompt('修复 bug，不要生成实验报告或 PPT', ['codex', 'claude-code']);
@@ -41,4 +41,18 @@ test('交叉验收提示词：只读检查和验收命令，不改对方文件',
   assert.match(prompt, /不要替对方改文件，也不要创建文件/);
   assert.match(prompt, /没有实际运行就写“未验证”/);
   assert.match(prompt, /通过」「有条件通过」或「不通过/);
+});
+
+test('只读目标判定：整体只读才切只读，限制部分文件不误判', () => {
+  for (const text of ['只读检查这个项目', '请分析代码，不要修改任何文件', '不要修改项目里的文件', '不要写文件', '不要运行测试']) {
+    assert.equal(isReadOnlyGoal(text), true, text);
+  }
+  for (const text of [
+    '只修改 src/account.js，不要修改 README.md 或 test/，完成后运行 npm test',
+    'Codex 负责 src/scores.js，Claude Code 负责 src/ranking.js；各自只允许修改自己负责的 src 文件，不要修改 test/、README.md 或对方文件',
+    '修复 bug，不要生成实验报告、PPT、脚本或交付清单',
+    '只修 a.js，不要修改其他文件'
+  ]) {
+    assert.equal(isReadOnlyGoal(text), false, text);
+  }
 });
