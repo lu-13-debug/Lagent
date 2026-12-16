@@ -769,7 +769,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     ticketId:ticket.id,
     assignmentId:assignment?.id,
     kind,
-    summary,
+    summary:(kind==='ready'&&(ticket.executor==='model'||assignment?.executor==='model')&&typeof artifacts?.cli?.summary==='string'&&artifacts.cli.summary.trim()?artifacts.cli.summary.trim().slice(0,4000):summary),
     artifacts,
     createdAt:now(),
     ...(ticket.conversationId?{conversationId:ticket.conversationId}:{}),
