@@ -1,6 +1,6 @@
 /* ==========================================================================
    Lagent 3.0 · 控制面（Control Surface）
-   目标：冷灰石墨底 + 单一青绿信号色；用留白、1px 线和不等距的层级代替
+   目标：白天纯白画布 + 单一宝蓝信号色；用留白、1px 线和不等距的层级代替
    阴影、点阵与“每块都是卡片”。所有规则都挂在 .sa-v3 下，旧皮肤仍可回退。
    ========================================================================== */
 
@@ -14,9 +14,9 @@
   --sa-colgap: 28px;
   --sa-font: 'IBM Plex Sans', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
   --sa-font-mono: 'IBM Plex Mono', 'Cascadia Code', Consolas, monospace;
-  --sa-fs-xs: 12px;
-  --sa-fs-sm: 13px;
-  --sa-fs-base: 14px;
+  --sa-fs-xs: 13px;
+  --sa-fs-sm: 14px;
+  --sa-fs-base: 15px;
   --sa-fs-lg: 16px;
   --sa-fs-xl: 18px;
   letter-spacing: -.003em;
@@ -24,7 +24,7 @@
 
 .sa-v3 .sa-eyebrow {
   font-family: var(--sa-font);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: .04em;
   color: var(--sa-text-3);
@@ -43,7 +43,7 @@
 
 .sa-v3 .sa-side-title {
   font-family: var(--sa-font);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: .06em;
   color: var(--sa-text-3);
@@ -102,7 +102,7 @@
   border-radius: 999px;
   background: var(--sa-accent);
   color: var(--sa-on-accent);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 15px;
 }
@@ -127,7 +127,7 @@
   border: 1px solid var(--sa-line);
   border-radius: 9px;
   background: var(--sa-surface);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 /* 会话栏 */
@@ -152,7 +152,7 @@
 }
 
 .sa-v3 .sa-side-workspace {
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 600;
   letter-spacing: -.01em;
   color: var(--sa-text);
@@ -170,7 +170,7 @@
   padding: 0 10px;
   border-radius: 8px;
   color: var(--sa-text-2);
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 500;
   transition: background var(--sa-fast), color var(--sa-fast);
 }
@@ -199,7 +199,7 @@
   border-radius: 999px;
   background: var(--sa-accent);
   color: var(--sa-on-accent);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -208,15 +208,15 @@
   margin: 2px 0 8px;
   border: 1px solid transparent;
   border-radius: 9px;
-  background: var(--sa-text);
-  color: var(--sa-surface);
-  font-size: 13px;
+  background: var(--sa-accent);
+  color: var(--sa-on-accent);
+  font-size: 13.5px;
   font-weight: 600;
-  box-shadow: 0 1px 2px rgb(18 23 27 / .12);
+  box-shadow: 0 1px 2px rgb(33 24 16 / .12);
 }
 
 .sa-v3 .sa-side-panel .sa-newchat:hover {
-  background: var(--sa-accent);
+  background: var(--sa-accent-hover);
   color: var(--sa-on-accent);
   border-color: transparent;
 }
@@ -246,7 +246,7 @@
 }
 
 .sa-v3 .sa-conv-title {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 500;
   line-height: 1.4;
 }
@@ -257,9 +257,9 @@
 }
 
 .sa-v3 .sa-folder-row:hover { background: var(--sa-surface-2); }
-.sa-v3 .sa-folder-name { font-size: 13px; color: var(--sa-text-2); }
+.sa-v3 .sa-folder-name { font-size: 13.5px; color: var(--sa-text-2); }
 .sa-v3 .sa-folder.active .sa-folder-name { color: var(--sa-accent); }
-.sa-v3 .sa-folder-empty { padding: 6px 9px 10px; font-size: 12px; line-height: 1.6; }
+.sa-v3 .sa-folder-empty { padding: 6px 9px 10px; font-size: 12.5px; line-height: 1.6; }
 
 .sa-v3 .sa-sidebar-foot {
   padding: 8px 2px 2px;
@@ -272,11 +272,11 @@
   border-radius: 8px;
   background: var(--sa-accent-soft);
   color: var(--sa-accent);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
-.sa-v3 .sa-user strong { font-size: 13px; font-weight: 600; }
-.sa-v3 .sa-user small { font-size: 11px; color: var(--sa-text-3); }
+.sa-v3 .sa-user strong { font-size: 13.5px; font-weight: 600; }
+.sa-v3 .sa-user small { font-size: 12px; color: var(--sa-text-3); }
 
 /* 3. 顶栏与状态栏 ---------------------------------------------------------- */
 .sa-v3 .sa-topbar {
@@ -288,12 +288,12 @@
 
 .sa-v3 .sa-breadcrumb {
   gap: 7px;
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--sa-text-3);
 }
 
 .sa-v3 .sa-breadcrumb strong {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--sa-text);
   letter-spacing: -.01em;
@@ -308,7 +308,7 @@
   border-radius: 9px;
   background: var(--sa-surface-2);
   color: var(--sa-text-3);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .sa-v3 .sa-search-trigger:hover {
@@ -324,7 +324,7 @@
   border-radius: 5px;
   background: var(--sa-surface);
   color: var(--sa-text-3);
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 16px;
 }
 
@@ -338,7 +338,7 @@
   border-radius: 999px;
   background: var(--sa-accent-soft);
   color: var(--sa-accent);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -360,7 +360,7 @@
   border: 1px solid var(--sa-line);
   border-radius: 999px;
   background: var(--sa-surface);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--sa-text-2);
 }
 
@@ -386,7 +386,7 @@
   background: var(--sa-surface);
   color: var(--sa-text-3);
   font-family: var(--sa-font);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: .01em;
 }
 
@@ -420,7 +420,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
   color: var(--sa-text-3);
 }
@@ -443,7 +443,7 @@
 
 .sa-v3 .sa-deck-sub {
   max-width: 62ch;
-  font-size: 13px;
+  font-size: 13.5px;
   line-height: 1.65;
   color: var(--sa-text-2);
   text-wrap: pretty;
@@ -455,7 +455,7 @@
   align-items: center;
   gap: 16px;
   padding-bottom: 3px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--sa-text-3);
   white-space: nowrap;
 }
@@ -489,7 +489,7 @@
 }
 
 .sa-v3 .sa-landing-templates .sa-starter-icon { display: none; }
-.sa-v3 .sa-landing-templates .sa-starter-text strong { font-size: 12px; font-weight: 500; color: inherit; }
+.sa-v3 .sa-landing-templates .sa-starter-text strong { font-size: 12.5px; font-weight: 500; color: inherit; }
 
 .sa-v3 .sa-landing-needs,
 .sa-v3 .sa-landing-recent { display: flex; flex-direction: column; gap: 10px; }
@@ -503,12 +503,12 @@
 }
 
 .sa-v3 .sa-deck-section-head strong {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--sa-text);
 }
 
-.sa-v3 .sa-deck-section-head span { font-size: 11.5px; color: var(--sa-text-3); }
+.sa-v3 .sa-deck-section-head span { font-size: 12px; color: var(--sa-text-3); }
 
 .sa-v3 .sa-recent-list {
   border: 1px solid var(--sa-line);
@@ -529,7 +529,7 @@
 .sa-v3 .sa-recent-item:hover { background: var(--sa-surface-2); }
 
 .sa-v3 .sa-recent-title {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 500;
   color: var(--sa-text);
 }
@@ -538,7 +538,7 @@
   width: 72px;
   text-align: right;
   font-family: var(--sa-font);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--sa-text-3);
 }
 
@@ -564,7 +564,7 @@
   padding: 0 12px;
   border-radius: 7px 7px 0 0;
   color: var(--sa-text-3);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -584,7 +584,7 @@
   border-radius: 999px;
   background: var(--sa-surface-2);
   color: var(--sa-text-3);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 17px;
 }
@@ -622,7 +622,7 @@
   border: 1px solid var(--sa-line);
   border-radius: 9px;
   background: var(--sa-surface);
-  font-size: 11.5px;
+  font-size: 12px;
   gap: 9px;
 }
 
@@ -665,7 +665,7 @@
   width: 24px;
   height: 16px;
   font-family: var(--sa-font-mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 16px;
   text-align: left;
@@ -685,7 +685,7 @@
   border: 0;
   border-radius: 0;
   background: transparent;
-  font-size: 15.5px;
+  font-size: 16px;
   font-weight: 500;
   line-height: 1.6;
   letter-spacing: -.012em;
@@ -695,7 +695,7 @@
 .sa-v3 .sa-bubble-user.is-prompt::before {
   content: "任务";
   margin-bottom: 5px;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: .08em;
   color: var(--sa-text-3);
@@ -704,7 +704,7 @@
 .sa-v3 .sa-turn-usage {
   align-self: flex-start;
   font-family: var(--sa-font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--sa-text-3);
 }
 
@@ -727,14 +727,14 @@
   height: 28px;
   border-radius: 8px;
 }
-.sa-v3 .sa-agent-name strong { font-size: 13.5px; font-weight: 600; }
-.sa-v3 .sa-agent-name span { font-family: var(--sa-font); font-size: 11.5px; color: var(--sa-text-3); }
+.sa-v3 .sa-agent-name strong { font-size: 14px; font-weight: 600; }
+.sa-v3 .sa-agent-name span { font-family: var(--sa-font); font-size: 12px; color: var(--sa-text-3); }
 
 .sa-v3 .sa-agent-run .sa-result,
-.sa-v3 .sa-result-text { font-size: 14px; line-height: 1.72; }
+.sa-v3 .sa-result-text { font-size: 14.5px; line-height: 1.72; }
 
-.sa-v3 .sa-live-step p { font-size: 12.5px; line-height: 1.6; }
-.sa-v3 .sa-live-detail { font-size: 11.5px; }
+.sa-v3 .sa-live-step p { font-size: 13px; line-height: 1.6; }
+.sa-v3 .sa-live-detail { font-size: 12px; }
 
 .sa-v3 .sa-status {
   gap: 6px;
@@ -742,7 +742,7 @@
   padding: 0;
   border-radius: 0;
   background: transparent;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -771,25 +771,25 @@
   overflow-wrap: anywhere;
 }
 
-.sa-v3 .sa-attention-head strong { font-size: 13px; font-weight: 600; line-height: 1.45; }
-.sa-v3 .sa-attention-head p { margin-top: 3px; font-size: 12px; line-height: 1.55; color: var(--sa-text-2); }
+.sa-v3 .sa-attention-head strong { font-size: 13.5px; font-weight: 600; line-height: 1.45; }
+.sa-v3 .sa-attention-head p { margin-top: 3px; font-size: 12.5px; line-height: 1.55; color: var(--sa-text-2); }
 .sa-v3 .sa-attention-head .sa-attention-path {
   margin-top: 4px;
   padding: 3px 6px;
   border-radius: 5px;
   background: color-mix(in srgb, var(--sa-warning) 8%, transparent);
   font-family: var(--sa-font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.55;
   color: var(--sa-text-2);
 }
 .sa-v3 .sa-attention-head .sa-inline-note {
   margin-top: 3px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--sa-text-3);
   -webkit-line-clamp: 1;
 }
-.sa-v3 .sa-attention-head time { flex: none; font-family: var(--sa-font); font-size: 11px; color: var(--sa-text-3); }
+.sa-v3 .sa-attention-head time { flex: none; font-family: var(--sa-font); font-size: 12px; color: var(--sa-text-3); }
 
 .sa-v3 .sa-attention-evidence {
   gap: 0;
@@ -806,8 +806,8 @@
   border-bottom: 1px solid color-mix(in srgb, var(--sa-warning) 12%, var(--sa-line));
 }
 
-.sa-v3 .sa-attention-evidence dt { margin: 0; font-size: 10.5px; color: var(--sa-text-3); }
-.sa-v3 .sa-attention-evidence dd { margin: 0; font-size: 11.5px; line-height: 1.55; color: var(--sa-text-2); }
+.sa-v3 .sa-attention-evidence dt { margin: 0; font-size: 12px; color: var(--sa-text-3); }
+.sa-v3 .sa-attention-evidence dd { margin: 0; font-size: 12px; line-height: 1.55; color: var(--sa-text-2); }
 
 .sa-v3 .sa-attention-evidence code {
   display: -webkit-box;
@@ -816,14 +816,14 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   font-family: var(--sa-font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
 
 .sa-v3 .sa-attention-actions { gap: 7px; margin-top: 2px; }
 .sa-v3 .sa-attention-actions .sa-button,
-.sa-v3 .sa-attention-actions .sa-link { font-size: 12px; }
+.sa-v3 .sa-attention-actions .sa-link { font-size: 12.5px; }
 
 .sa-v3 .sa-tp-res {
   margin-top: 12px;
@@ -838,11 +838,11 @@
   border-bottom: 1px solid var(--sa-line);
 }
 
-.sa-v3 .sa-tp-res-head strong { font-size: 12.5px; font-weight: 600; }
-.sa-v3 .sa-tp-res-head span { font-size: 11.5px; color: var(--sa-text-3); }
+.sa-v3 .sa-tp-res-head strong { font-size: 13px; font-weight: 600; }
+.sa-v3 .sa-tp-res-head span { font-size: 12px; color: var(--sa-text-3); }
 .sa-v3 .sa-tp-res-row { padding: 12px 14px; }
-.sa-v3 .sa-tp-res-name { font-size: 12.5px; }
-.sa-v3 .sa-tp-res-body { font-size: 13px; line-height: 1.7; }
+.sa-v3 .sa-tp-res-name { font-size: 13px; }
+.sa-v3 .sa-tp-res-body { font-size: 13.5px; line-height: 1.7; }
 
 /* 6. 输入区：像一块仪表，不像聊天软件 -------------------------------- */
 .sa-v3 .sa-composer-dock {
@@ -871,7 +871,7 @@
   border: 0;
   background: transparent;
   box-shadow: none;
-  font-size: 14.5px;
+  font-size: 15px;
   line-height: 1.65;
   color: var(--sa-text);
 }
@@ -899,7 +899,7 @@
   padding: 0 10px;
   border-radius: 6px;
   color: var(--sa-text-3);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -922,7 +922,7 @@
   border-radius: 8px;
   background: var(--sa-surface);
   color: var(--sa-text-2);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .sa-v3 .sa-chip:hover,
@@ -944,7 +944,7 @@
   box-shadow: none;
   color: inherit;
   font-family: var(--sa-font);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 20px;
 }
 
@@ -962,7 +962,7 @@
   border-radius: 9px;
   background: var(--sa-text);
   color: var(--sa-surface);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   box-shadow: none;
 }
@@ -974,7 +974,7 @@
   max-width: 872px;
   margin: 0 auto;
   padding: 0 2px;
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--sa-text-3);
 }
@@ -997,7 +997,7 @@
 
 .sa-v3 .sa-inspector-head h2 {
   margin: 0;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
   letter-spacing: -.01em;
 }
@@ -1015,7 +1015,7 @@
 .sa-v3 .sa-workbench-current {
   padding-left: 8px;
   border-left: 1px solid var(--sa-line);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--sa-text-3);
 }
 
@@ -1035,7 +1035,7 @@
   border-radius: 6px 6px 0 0;
   background: transparent;
   color: var(--sa-text-3);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   box-shadow: none;
 }
@@ -1056,14 +1056,14 @@
   border-radius: 999px;
   background: var(--sa-surface-2);
   color: var(--sa-text-3);
-  font-size: 9.5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 16px;
 }
 
 .sa-v3 .sa-inspector-list { padding: 12px 12px 20px; gap: 8px; }
 
-.sa-v3 .sa-inspector-empty { font-size: 12px; line-height: 1.65; color: var(--sa-text-3); }
+.sa-v3 .sa-inspector-empty { font-size: 12.5px; line-height: 1.65; color: var(--sa-text-3); }
 
 .sa-v3 .sa-rail-row,
 .sa-v3 .sa-rail-change {
@@ -1091,7 +1091,7 @@
   border-top: 1px solid var(--sa-line);
   background: var(--sa-surface);
   font-family: var(--sa-font);
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--sa-text-3);
 }
 
@@ -1115,7 +1115,7 @@
 }
 
 .sa-v3 .sa-page-head p:not(.sa-eyebrow) {
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.6;
   color: var(--sa-text-3);
 }
@@ -1127,22 +1127,22 @@
   border-radius: 8px;
   background: var(--sa-surface);
   color: var(--sa-text);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
 }
 
 .sa-v3 .sa-button:hover:not(:disabled) { background: var(--sa-surface-2); border-color: var(--sa-text-3); }
 
 .sa-v3 .sa-button.sa-primary {
-  border-color: var(--sa-text);
-  background: var(--sa-text);
-  color: var(--sa-surface);
+  border-color: var(--sa-accent);
+  background: var(--sa-accent);
+  color: var(--sa-on-accent);
   font-weight: 600;
 }
 
 .sa-v3 .sa-button.sa-primary:hover:not(:disabled) {
-  border-color: var(--sa-accent);
-  background: var(--sa-accent);
+  border-color: var(--sa-accent-hover);
+  background: var(--sa-accent-hover);
   color: var(--sa-on-accent);
 }
 
@@ -1155,7 +1155,7 @@
 
 .sa-v3 .sa-link {
   color: var(--sa-accent);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
 }
 
@@ -1187,7 +1187,7 @@
   padding: 0 10px;
   border-radius: 8px;
   color: var(--sa-text-2);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .sa-v3 .sa-settings-nav button.active {
@@ -1199,7 +1199,7 @@
 
 .sa-v3 .sa-settings-head { padding-bottom: 14px; margin-bottom: 16px; border-bottom: 1px solid var(--sa-line); }
 .sa-v3 .sa-settings-head h1 { font-size: 24px; }
-.sa-v3 .sa-settings-head p { font-size: 12.5px; color: var(--sa-text-3); }
+.sa-v3 .sa-settings-head p { font-size: 13px; color: var(--sa-text-3); }
 
 .sa-v3 .sa-report-item { border-radius: 9px; box-shadow: none; }
 .sa-v3 .sa-report-preview { border-radius: var(--sa-r-lg); box-shadow: none; }
@@ -1216,7 +1216,7 @@
   color: var(--sa-text);
   padding: 7px 10px;
   font-family: var(--sa-font);
-  font-size: 13px;
+  font-size: 13.5px;
   line-height: 1.5;
 }
 
@@ -1244,12 +1244,12 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 15px;
+  font-size: 15.5px;
   font-weight: 600;
 }
 
 .sa-v3 .sa-settings-panel > .sa-card > p {
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.65;
   color: var(--sa-text-2);
 }
@@ -1299,7 +1299,7 @@
     border-radius: 8px 0 0 8px;
     border-right: 0;
     writing-mode: horizontal-tb;
-    font-size: 11.5px;
+    font-size: 12px;
     letter-spacing: 0;
     box-shadow: -6px 0 16px -12px rgb(18 23 27 / .35);
   }
@@ -1337,7 +1337,7 @@
   border-radius: 8px;
   background: var(--sa-surface-2);
   color: var(--sa-text-3);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.5;
 }
 

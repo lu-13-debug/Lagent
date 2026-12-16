@@ -13,6 +13,7 @@ import { rankTools } from '../tool-ranking.js';
 import { createToolUsage } from '../tool-usage.js';
 import { toolErrorText, toolOfficeResultText, toolResultText } from '../tool-result.js';
 import { createUntrustedGuard, wrapUntrusted } from '../untrusted.js';
+import { cleanImageInputs } from '../image-inputs.js';
 
 // Lagent：用已经接入的模型自己推理 + 调工具，把一个任务在项目目录里做完。
 // 与 CLI 执行器不同，它的每一步都写进 task.activity，界面因此能像看 dsh 一样看到过程。
@@ -23,6 +24,8 @@ const MAX_STEPS = 60;
 // 同一工具 + 同一参数在状态未变化时最多执行一次；被拦截三次就停止任务。
 // 写操作会推进 stateVersion，所以「改完文件再读一遍」仍然允许。
 const MAX_DUPLICATE_TOOL_CALLS = 3;
+// 图片以多模态输入附带：单张不超过 4MB，数量和格式由 cleanImageInputs 限制。
+const MAX_IMAGE_INPUT_BYTES = 4 * 1024 * 1024;
 // MCP 工具超过这个数量时按任务做 top-k；基础工具始终全部保留。
 const MCP_TOOL_TOP_K = 16;
 // read_file 一次默认读 240 行、最多 800 行：模型不需要也不该整篇吞下大文件。
@@ -159,10 +162,13 @@ export function normalizeModelInput(input, { maxPromptBytes = 16 * 1024 } = {}) 
     seenSkills.add(name);
     skills.push({ name, description: text(item?.description, 240), path: absolute });
   }
+  // 附件图片：只接受服务端本地绝对路径与常见视觉格式，去重后最多 6 张。
+  const images = cleanImageInputs(input.images);
   return {
     prompt,
     maxSteps: steps,
     permission,
+    ...(images.length ? { images } : {}),
     // 汇总/拆解这类「只根据材料写报告」的步骤可以显式关掉工具：
     // 项目文件在另一台电脑上时，模型看不到文件，放任它列目录只会耗尽步数。
     ...(input.noTools === true ? { noTools: true } : {}),
@@ -563,7 +569,9 @@ export const CONTEXT_BUDGET_BYTES = 60 * 1024;
 const CONTEXT_KEEP_RECENT = 8;
 
 const messageBytes = message => Buffer.byteLength(
-  typeof message?.content === 'string' ? message.content : JSON.stringify(message?.content ?? ''),
+  typeof message?.content === 'string'
+    ? message.content
+    : JSON.stringify(message?.content ?? '', (key, value) => (key === 'url' && typeof value === 'string' && value.startsWith('data:image/') ? '[image]' : value)),
 ) + 64;
 
 const isObservation = message => Boolean(message) && (
@@ -947,6 +955,7 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
       .filter(item => item.function.name !== 'read_skill' || (Array.isArray(task.skills) && task.skills.length > 0))
       .filter(item => !task.officeMode || officeToolAllowed(item.function.name));
     const toolOptions = task.noTools ? {} : { tools: [...baseSchemas, ...declaredMcp] };
+    const hasImages = messages.some(message => Array.isArray(message?.content) && message.content.some(part => part?.type === 'image_url'));
     const protocolOf = settings => settings.protocol || (new URL(settings.baseUrl).hostname === 'api.anthropic.com' ? 'anthropic' : 'chat-completions');
     // 一次模型调用：单 Key 直接 fetch；Key 池由 pool.execute 逐 Key 切换并记录路由。
     const callOnce = async (settings, extra = {}, budgetValue = budget) => {
@@ -1018,6 +1027,10 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
       try {
         detail = (await response.text()).replace(/\s+/g, ' ').trim().slice(0, 300);
       } catch { /* 读取失败就只报状态码 */ }
+      // 当前模型不支持图片输入时给出明确结论，而不是回退成一段「看不到图片」的猜测。
+      if (hasImages && [400, 415, 422].includes(response.status) && /image|vision|multimodal|modalit|unknown variant/i.test(detail)) {
+        throw statusError(`当前模型不支持读取图片（${detail.slice(0, 160)}）。请在「设置 → 规划设置」切换到支持视觉输入的模型后再试。`, 422);
+      }
       // 有的兼容接口不认 tools 字段：退回纯文本 JSON 协议重试，别让整个任务因为一个可选能力失败。
       if (!task.noTools && [400, 422].includes(response.status) && /tool|function|unsupported|unknown (?:parameter|field)/i.test(detail)) {
         task.noTools = true;
@@ -1405,9 +1418,27 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
     if (allMcpSchemas.length > mcpSchemas.length) {
       pushActivity(task, { kind: 'note', text: `MCP 工具较多，已按任务选取 ${mcpSchemas.length}/${allMcpSchemas.length} 个` });
     }
+    // 附件图片作为多模态内容附在首条用户消息里；读不到的文件跳过，不阻塞任务。
+    const imageParts = [];
+    for (const image of Array.isArray(input.images) ? input.images : []) {
+      try {
+        const info = fs.statSync(image.path);
+        if (!info.isFile() || info.size <= 0 || info.size > MAX_IMAGE_INPUT_BYTES) continue;
+        const data = fs.readFileSync(image.path).toString('base64');
+        imageParts.push({ type: 'image_url', image_url: { url: `data:${image.mime};base64,${data}` } });
+      } catch { /* 图片文件缺失或不可读：忽略这一张。 */ }
+    }
+    const taskText = `任务：${input.prompt}\n\n工作目录：${runWorkspace}`;
+    const userContent = imageParts.length
+      ? [
+          { type: 'text', text: `${taskText}\n\n用户附带了 ${imageParts.length} 张图片，已作为图像随本消息提供；请直接查看图片内容分析，不要用 read_file 读取图片路径。` },
+          ...imageParts,
+        ]
+      : taskText;
+    if (imageParts.length) pushActivity(task, { kind: 'note', text: `已附带 ${imageParts.length} 张图片给模型查看` });
     const messages = [
       { role: 'system', content: modelSystemPrompt({ maxSteps: input.maxSteps, write: input.write, permission: input.permission, roots: guard.extras, mcpTools: mcpSchemas.map(row => row.function.name), skills: Array.isArray(task.skills) ? task.skills : [], noTools: task.noTools === true }) },
-      { role: 'user', content: `任务：${input.prompt}\n\n工作目录：${runWorkspace}` },
+      { role: 'user', content: userContent },
     ];
     const usage = {};
     let files = [];

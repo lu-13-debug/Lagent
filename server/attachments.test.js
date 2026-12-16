@@ -356,3 +356,15 @@ test('上传中途断开连接：服务端不崩溃，也不留下附件', async
   const dir = path.join(project.path, '.lagent', 'attachments', 'abort-1');
   assert.equal(existsSync(dir) ? readdirSync(dir).length : 0, 0);
 });
+
+test('图片附件以视觉输入提供给模型，而不是只给文件名', async t => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z4z8AAAAASUVORK5CYII=', 'base64');
+  const { attachments } = fixture(t);
+  const { attachment } = await attachments.add({ projectId: 'p1', taskId: 'photo-1', name: '截图.png', mime: 'image/png', buffer: png });
+  const ctx = await attachments.contextFor([attachment.id], { projectId: 'p1' });
+  assert.equal(ctx.images.length, 1);
+  assert.equal(ctx.images[0].name, '截图.png');
+  assert.match(ctx.images[0].mime, /^image\//);
+  assert.ok(existsSync(ctx.images[0].path), '图片文件必须真实存在，供模型执行器读取');
+  assert.match(ctx.block, /图像/);
+});

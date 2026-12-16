@@ -1,6 +1,6 @@
 import type {
   MobileBootstrap, MobileCapabilities, MobileChatSettings, MobileConversation, MobileConversationSummary, MobileDetail,
-  MobileEfforts, MobileModelProfile, MobileRoutine, MobileTicket, MobileTurn
+  MobileEfforts, MobileModelProfile, MobileRoutine, MobileRoutineInput, MobileTicket, MobileTurn
 } from './types';
 
 export class MobileApiError extends Error {
@@ -57,6 +57,8 @@ export const mobileApi = {
     mobileRequest<{ ticket: MobileTicket }>(`/tickets/${encodeURIComponent(ticketId)}/actions`, token, { method: 'POST', body: JSON.stringify(body) }),
   // P1-3：Web Push 订阅。公钥由服务端 VAPID 配置下发。
   routines: (token: string) => mobileRequest<{ routines: MobileRoutine[] }>('/routines', token),
+  createRoutine: (token: string, input: MobileRoutineInput) =>
+    mobileRequest<{ routine: MobileRoutine }>('/routines', token, { method: 'POST', body: JSON.stringify(input) }),
   setRoutineEnabled: (token: string, id: string, enabled: boolean) =>
     mobileRequest<{ routine: MobileRoutine }>(`/routines/${encodeURIComponent(id)}`, token, { method: 'PATCH', body: JSON.stringify({ enabled }) }),
   runRoutine: (token: string, id: string) =>

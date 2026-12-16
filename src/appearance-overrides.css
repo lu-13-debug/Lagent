@@ -16,9 +16,9 @@ html[data-theme="dark"] .data-table tbody tr:hover { background: var(--surface-2
 @media print {
   html[data-theme="dark"] {
     color-scheme: light;
-    --surface-0: #f2f4f3; --surface-1: #ffffff; --surface-2: #ffffff; --surface-3: #eaeef0;
-    --line: #e2e7e4; --line-strong: #cdd6d0; --text-1: #1c2422; --text-2: #56645c; --text-3: #606d65;
-    --accent: #1f7a52; --accent-on: #ffffff; --accent-soft: #e6f3ec;
+    --surface-0: #f6f4ef; --surface-1: #ffffff; --surface-2: #ffffff; --surface-3: #ece7de;
+    --line: #e6e0d5; --line-strong: #cfc6b7; --text-1: #1f1b17; --text-2: #585047; --text-3: #655c52;
+    --accent: #1d4ed8; --accent-on: #ffffff; --accent-soft: #e8eeff;
   }
 }
 html[data-theme="dark"] .project-select,

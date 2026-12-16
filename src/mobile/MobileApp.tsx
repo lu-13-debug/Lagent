@@ -20,8 +20,6 @@ type MobileTab = 'home' | 'runs' | 'agents' | 'me';
 type LegacyTab = 'chat' | 'inbox' | 'tickets' | 'settings';
 type ShellTab = MobileTab | LegacyTab;
 
-const TAB_TITLES: Record<MobileTab, string> = { home: '工作台', runs: '运行', agents: 'Agents', me: '我的' };
-
 function readDevice(): MobileDevice | null {
   try {
     const raw = localStorage.getItem(DEVICE_KEY);
@@ -70,7 +68,7 @@ function applyTheme(mode: ThemeMode) {
   document.documentElement.dataset.theme = theme;
   document.documentElement.dataset.themeFix = '';
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', theme === 'dark' ? '#000000' : '#edf0f2');
+  if (meta) meta.setAttribute('content', theme === 'dark' ? '#000000' : '#ffffff');
   try { localStorage.setItem(BOOT_APPEARANCE_KEY, JSON.stringify({ theme: mode, view: 'concise' })); } catch { /* 忽略。 */ }
   return theme;
 }
@@ -285,6 +283,7 @@ function MobileHome({ device, onSignOut, onExpired }: { device: MobileDevice; on
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [mePage, setMePage] = useState<MePage>(() => !legacy && initialTab(legacy, params) === 'me' ? readMePage(params) : '');
   const [historyOpen, setHistoryOpen] = useState(() => !legacy && initialTab(legacy, params) === 'home' && params.get('history') === '1');
+  const [runsSection, setRunsSection] = useState<'tasks' | 'routines'>(() => !legacy && params.get('section') === 'routines' ? 'routines' : 'tasks');
   const [chatProjectId, setChatProjectId] = useState('');
   const [chatRequest, setChatRequest] = useState<{ id: number; projectId?: string } | null>(null);
   const drawerOpenRef = useRef(false);
@@ -325,17 +324,19 @@ function MobileHome({ device, onSignOut, onExpired }: { device: MobileDevice; on
       url.searchParams.delete('conversation');
       url.searchParams.delete('page');
       url.searchParams.delete('history');
+      url.searchParams.delete('section');
     } else {
       if (tab === 'home') url.searchParams.delete('tab'); else url.searchParams.set('tab', tab);
       if (tab === 'home' && focusNeeds) url.searchParams.set('focus', 'needs'); else url.searchParams.delete('focus');
       if (tab === 'home' && conversationId && !historyOpen) url.searchParams.set('conversation', conversationId); else url.searchParams.delete('conversation');
       if (tab === 'me' && mePage) url.searchParams.set('page', mePage); else url.searchParams.delete('page');
       if (tab === 'home' && historyOpen) url.searchParams.set('history', '1'); else url.searchParams.delete('history');
+      if (tab === 'runs' && runsSection === 'routines') url.searchParams.set('section', 'routines'); else url.searchParams.delete('section');
     }
     if (detailId) url.searchParams.set('ticket', detailId); else url.searchParams.delete('ticket');
     // 保留 history.state：抽屉、「我的」子页和历史页用它标记返回栈。
     window.history.replaceState(window.history.state, '', url);
-  }, [tab, detailId, conversationId, focusNeeds, legacy, mePage, historyOpen]);
+  }, [tab, detailId, conversationId, focusNeeds, legacy, mePage, historyOpen, runsSection]);
 
   useEffect(() => {
     let alive = true;
@@ -431,6 +432,12 @@ function MobileHome({ device, onSignOut, onExpired }: { device: MobileDevice; on
   const attention = bootstrap?.attention || [];
   const agents = bootstrap?.agents || [];
   const allowed = bootstrap?.policy?.allowedExecutors || [];
+  const routineExecutors = [
+    { id: 'model', name: agents.find(agent => agent.id === 'model')?.name || bootstrap?.lagent?.name || 'Lagent' },
+    ...agents.filter(agent => agent.id !== 'model' && (agent.kind === 'cli' || agent.kind === 'model')
+      && agent.status === 'available' && (!allowed.length || allowed.includes(agent.id)))
+      .map(agent => ({ id: agent.id, name: agent.name || agent.id }))
+  ];
   const conversations = bootstrap?.conversations || [];
   const activeConversationProject = conversations.find(item => item.id === conversationId)?.projectId || '';
   const activeProjectId = conversationId ? activeConversationProject : chatProjectId;
@@ -447,8 +454,6 @@ function MobileHome({ device, onSignOut, onExpired }: { device: MobileDevice; on
   };
   const v2 = !legacy;
   const v2Tab = v2 && isMobileTab(tab) ? tab : null;
-  // 会话里顶栏标「对话」；会话名由聊天头显示，避免同名两行。
-  const pageTitle = v2Tab ? (v2Tab === 'home' && conversationId ? '对话' : TAB_TITLES[v2Tab]) : 'Lagent';
   const needsCount = attention.length || unread;
 
   const openTab = (next: MobileTab) => {
@@ -484,6 +489,7 @@ function MobileHome({ device, onSignOut, onExpired }: { device: MobileDevice; on
       const search = new URLSearchParams(window.location.search);
       setMePage(search.get('tab') === 'me' ? readMePage(search) : '');
       setHistoryOpen(!legacy && search.get('tab') !== 'me' && search.get('history') === '1');
+      setRunsSection(!legacy && search.get('tab') === 'runs' && search.get('section') === 'routines' ? 'routines' : 'tasks');
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
@@ -536,13 +542,18 @@ function MobileHome({ device, onSignOut, onExpired }: { device: MobileDevice; on
         : <SettingsView device={device} theme={theme} onTheme={toggle} onSignOut={onSignOut} token={device.deviceToken} onToast={setNotice} />;
 
   const v2Content = v2Tab === 'home' ? chat
-    : v2Tab === 'runs' ? <><MobileRoutines token={device.deviceToken} onToast={message => setNotice(message)} /><MobileRuns tickets={tickets} plans={bootstrap?.plans || []} loading={loading} onOpen={openTicket} onGoHome={() => openTab('home')} /></>
+    : v2Tab === 'runs' ? <RunsPage
+      token={device.deviceToken} section={runsSection} onSection={setRunsSection}
+      tickets={tickets} plans={bootstrap?.plans || []} loading={loading}
+      projects={bootstrap?.projects || []} executors={routineExecutors}
+      onOpen={openTicket} onGoHome={() => openTab('home')} onToast={message => setNotice(message)}
+    />
       : v2Tab === 'agents' ? <MobileAgents agents={agents} allowed={allowed} tickets={tickets} onOpenTicket={openTicket} onStart={id => { setPresetAgent(id); openTab('home'); }} />
         : <MeView device={device} mode={mode} onMode={setMode} onSignOut={onSignOut} token={device.deviceToken} onToast={setNotice} page={mePage} onOpenPage={openMePage} onBack={closeMePage} />;
 
   return <div className="mob-shell mob-ia">
     <header className="mob-topbar">
-      <div className="mob-brand">{v2 && v2Tab === 'home' && <button type="button" className="mob-icon mob-nav-trigger" aria-label="打开导航" onClick={openDrawer}><Menu size={19} /></button>}<span className="brand-dot" /><strong>Lagent</strong>{v2Tab && <span className="mob-topbar-page">{pageTitle}</span>}</div>
+      <div className="mob-brand">{v2 && v2Tab === 'home' && <button type="button" className="mob-icon mob-nav-trigger" aria-label="打开导航" onClick={openDrawer}><Menu size={19} /></button>}<span className="brand-dot" /><strong>Lagent</strong></div>
       <div className="mob-topbar-actions">
         <span className={`mob-online ${online ? 'is-online' : ''}`} role="status"><span className="online-dot" />{online ? '在线' : '重连中'}</span>
         {!v2 && <button type="button" className="mob-icon" onClick={toggle} aria-label={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>}
@@ -593,6 +604,25 @@ function MobileHome({ device, onSignOut, onExpired }: { device: MobileDevice; on
       <button type="button" className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}><Settings2 size={19} /><span>设置</span></button>
     </nav>}
   </div>;
+}
+
+function RunsPage({ token, section, onSection, tickets, plans, loading, projects, executors, onOpen, onGoHome, onToast }: {
+  token: string; section: 'tasks' | 'routines'; onSection: (section: 'tasks' | 'routines') => void;
+  tickets: MobileBootstrap['tickets']; plans: MobileBootstrap['plans']; loading: boolean;
+  projects: NonNullable<MobileBootstrap['projects']>; executors: { id: string; name: string }[];
+  onOpen: (id: string) => void; onGoHome: () => void; onToast: (message: string) => void;
+}) {
+  return <section className="mob-page mob-runs-page">
+    <div className="mob-runs-head">
+      <h1>运行</h1>
+      <div className="mob-seg mob-runs-seg" role="tablist" aria-label="运行分类">
+        <button type="button" role="tab" aria-selected={section === 'tasks'} className={section === 'tasks' ? 'active' : ''} onClick={() => onSection('tasks')}>任务</button>
+        <button type="button" role="tab" aria-selected={section === 'routines'} className={section === 'routines' ? 'active' : ''} onClick={() => onSection('routines')}>定时</button>
+      </div>
+    </div>
+    {section === 'tasks' ? <MobileRuns tickets={tickets} plans={plans || []} loading={loading} onOpen={onOpen} onGoHome={onGoHome} />
+      : <MobileRoutines token={token} projects={projects} executors={executors} onToast={onToast} />}
+  </section>;
 }
 
 function InboxView({ attention, tickets, notifications, unread, onOpen, onAct, onReadAll, onOpenNotification }: {
@@ -660,7 +690,7 @@ function MeView({ device, mode, onMode, onSignOut, token, onToast, page, onOpenP
   if (page) {
     return <section className="mob-page mob-me">
       <button type="button" className="mob-back" onClick={onBack}><ArrowLeft size={16} />返回</button>
-      <p className="mob-kicker">我的</p><h1>{titles[page]}</h1>
+      <h1>{titles[page]}</h1>
 
       {page === 'account' && <div className="mob-settings-card">
         <h2>{device.name || '我的手机'}</h2>
@@ -713,7 +743,7 @@ function MeView({ device, mode, onMode, onSignOut, token, onToast, page, onOpenP
     { page: 'signout', label: '退出登录', hint: '只清除本机凭证', icon: <LogOut size={18} /> }
   ];
   return <section className="mob-page mob-me">
-    <p className="mob-kicker">偏好</p><h1>我的</h1>
+    <h1>我的</h1>
     <div className="mob-me-list">{entries.map(entry => <button type="button" key={entry.page} className="mob-me-row" onClick={() => onOpenPage(entry.page)}>
       <span className="mob-me-icon" aria-hidden="true">{entry.icon}</span>
       <span className="mob-me-main"><strong>{entry.label}</strong><small>{entry.hint}</small></span>
@@ -730,7 +760,7 @@ function ConversationHistory({ conversations, projects, loading, onOpen, onBack 
   const groups = groupConversationsByWorkspace(conversations, projects);
   return <section className="mob-page mob-history">
     <button type="button" className="mob-back" onClick={onBack}><ArrowLeft size={16} />返回</button>
-    <p className="mob-kicker">历史</p><h1>全部对话</h1>
+    <h1>全部对话</h1>
     {loading && !conversations.length ? <p className="mob-loading"><RefreshCw size={16} className="mob-spin" />正在载入会话…</p>
       : groups.length ? groups.map(group => <section className="mob-history-group" key={group.label}>
         <p className="mob-drawer-group">{group.label}</p>

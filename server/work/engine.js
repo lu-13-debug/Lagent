@@ -20,6 +20,7 @@ import { isKeyChange, normalizePrompts, refineLocal } from './prompt-refiner.js'
 import { buildPreview, previewQuestion } from './risk.js';
 import { coordinatorPrompt, crossTestPrompt, synthesisPrompt } from './managed-prompts.js';
 import { normalizeVerify, runVerify } from './verify.js';
+import { cleanImageInputs } from './image-inputs.js';
 import { critiqueResult } from '../critic.js';
 import { contractBrief, missingDeliverables, normalizeContract } from './contract.js';
 import { buildRoster } from './roster.js'; import { buildTeam } from './team-builder.js'; import { watchOfficeDelivery } from './office-review.js'; import { learnedRoutingFor, routingLearningEnabled, settleRoutingOutcome } from './routing-learn.js';
@@ -551,8 +552,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       // 跨目录读写：策略里登记的额外目录直接放行，其余路径按权限模式处理（工作区模式下逐次弹窗）。
       ...(isModel && Array.isArray(policy.limits?.extraRoots) && policy.limits.extraRoots.length ? { roots: [...policy.limits.extraRoots] } : {}),
       ...(isModel ? { permission, confirmDanger: permission === 'workspace' && policy.limits?.confirmDanger !== false } : {}),
-      // 内置模型：只传已启用技能的索引，正文由 read_skill 工具按需读取。
-      ...(skillIndex.length ? { skills: skillIndex } : {}),
+      // 内置模型：只传已启用技能的索引，正文由 read_skill 工具按需读取；附件图片交给视觉模型查看，CLI 不认这个字段。
+      ...(skillIndex.length ? { skills: skillIndex } : {}), ...(isModel ? (items => items.length ? { images: items } : {})(cleanImageInputs(options?.images)) : {}),
       ...(resuming ? { resume: sessionId } : {})
     };
   };
@@ -2196,7 +2197,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     return steps;
   }
 
-  function startManagedTurn(conversation, { text, mode = 'auto', agentIds = [], settings = null, efforts = null, models = {}, executorInputs = {}, clientRequestId = '', autoRun = true, autoTeam = true, suggestedSteps = [], commandContext = '', commandRisk = '' } = {}) {
+  function startManagedTurn(conversation, { text, mode = 'auto', agentIds = [], settings = null, efforts = null, models = {}, executorInputs = {}, clientRequestId = '', autoRun = true, autoTeam = true, suggestedSteps = [], commandContext = '', commandRisk = '', commandImages = [] } = {}) {
     // 轮次级幂等：同一个 clientRequestId 已经落过轮次时直接复用，弱网重试不重复派活。
     const replay = clientRequestId ? conversations.turnByClientRequestId(conversation.id, clientRequestId) : null;
     if (replay) {
@@ -2205,6 +2206,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       return { conversation: conversationSummary(row), turn: replay, tickets, replayed: true };
     }
     assertLagentReady();
+    const managedImages=cleanImageInputs(commandImages); const lagentInput=executorInputs?.[LAGENT_EXECUTOR_ID]&&typeof executorInputs[LAGENT_EXECUTOR_ID]==='object'&&!Array.isArray(executorInputs[LAGENT_EXECUTOR_ID])?executorInputs[LAGENT_EXECUTOR_ID]:{}; const effectiveExecutorInputs=managedImages.length?{...executorInputs,[LAGENT_EXECUTOR_ID]:{...lagentInput,images:managedImages}}:executorInputs;
     // 其他入口（项目对话等）用缓存可用性；异步入口会先刷新，探测失败按不可用处理。
     void executors.refreshAvailability?.().catch(() => {});
     let collaborators = normalizeManagedAgents(agentIds).filter(id => id !== LAGENT_EXECUTOR_ID); let teamAgents = []; let teamNotice = '';
@@ -2232,7 +2234,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         turnId,
         settings: lagentSettings,
         role: 'answer',
-        ...(commandContext ? { executorInput: { prompt: `${commandContext}\n\n${text}`.slice(0, 12000) } } : {}),
+        ...(commandContext || managedImages.length ? { executorInput: { prompt: commandContext ? `${commandContext}\n\n${text}`.slice(0, 12000) : text, ...(managedImages.length ? { images: managedImages } : {}) } } : {}),
         ...(commandRisk ? { commandRisk } : {}),
         clientRequestId: clientRequestId ? `${clientRequestId}-model`.slice(0, 120) : undefined
       });
@@ -2247,7 +2249,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       turnProject.remote === true
       || (typeof turnProject.path === 'string' && turnProject.path.trim() !== '' && !fs.existsSync(turnProject.path))
     ));
-    const steps = buildManagedSteps({ goal: text, collaborators, team: teamAgents, projectRoot: turnProject?.path || '', workspaceProfile: turnProject?.workspaceProfile || '', analysisDomain: managedAnalysis?.domain || '', analysisDeliverable: managedAnalysis?.deliverable || '', officeFallback, mode, settings, models, efforts, executorInputs, suggestedSteps, commandContext, offlineProject });
+    const steps = buildManagedSteps({ goal: text, collaborators, team: teamAgents, projectRoot: turnProject?.path || '', workspaceProfile: turnProject?.workspaceProfile || '', analysisDomain: managedAnalysis?.domain || '', analysisDeliverable: managedAnalysis?.deliverable || '', officeFallback, mode, settings, models, efforts, executorInputs: effectiveExecutorInputs, suggestedSteps, commandContext, offlineProject });
     const plan = startPlan({
       goal: text,
       steps,
@@ -2998,7 +3000,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         mode:targets.length>1?'review':'auto',
         agentIds:targets,
         settings,
-        ...(typeof input?.commandContext==='string'&&input.commandContext.trim()?{commandContext:input.commandContext}:{}),
+        ...(typeof input?.commandContext==='string'&&input.commandContext.trim()?{commandContext:input.commandContext}:{}), ...(Array.isArray(input?.commandImages)&&input.commandImages.length?{commandImages:cleanImageInputs(input.commandImages)}:{}),
         ...(input?.commandRisk==='high'?{commandRisk:'high'}:{}),
         clientRequestId:typeof input?.clientRequestId==='string'?input.clientRequestId.trim():'',
         autoRun:input?.autoRun!==false
@@ -3256,7 +3258,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       }
       await executors.refreshAvailability?.().catch(() => {});
       return startManagedTurn(row,{text,mode,agentIds,settings,efforts,models,executorInputs,suggestedSteps,autoTeam:input?.autoTeam!==false,
-        ...(typeof input?.commandContext==='string'&&input.commandContext.trim()?{commandContext:input.commandContext}:{}),
+        ...(typeof input?.commandContext==='string'&&input.commandContext.trim()?{commandContext:input.commandContext}:{}), ...(Array.isArray(input?.commandImages)&&input.commandImages.length?{commandImages:cleanImageInputs(input.commandImages)}:{}),
         ...(input?.commandRisk==='high'?{commandRisk:'high'}:{}),
         clientRequestId:typeof input?.clientRequestId==='string'?input.clientRequestId.trim():'',
         autoRun:input?.autoRun!==false});
@@ -3306,7 +3308,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       const trigger=manualTrigger(input);
       // 技能/MCP 提示只进入执行上下文，不改用户原话；菜单与时间线仍显示原始指令。
       const commandContext=typeof input?.commandContext==='string'&&input.commandContext.trim()?input.commandContext.trim().slice(0,12000):'';
-      const commandRisk=input?.commandRisk==='high'?'high':'';
+      const commandImages=cleanImageInputs(input?.commandImages); const commandRisk=input?.commandRisk==='high'?'high':'';
       const promptText=commandContext?`${commandContext}\n\n${trigger.text}`:trigger.text;
       const requestedExecutor=typeof input?.executorId==='string'&&input.executorId.trim()?input.executorId.trim():'';
       // 外部作用域令牌通常只知道项目，不认识具体对话；这里允许只传 projectId，
@@ -3362,7 +3364,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       let projectInput=null;
       let rawInput=input?.executorInput;
       if(project){
-        const options=settings?{...(input?.executorInput&&typeof input.executorInput==='object'?input.executorInput:{}),...(settings.profileId?{profileId:settings.profileId}:{}),...(settings.model?{model:settings.model}:{}),...(settings.effort?{effort:settings.effort}:{})}:input?.executorInput;
+        const options=settings?{...(input?.executorInput&&typeof input.executorInput==='object'?input.executorInput:{}),...(settings.profileId?{profileId:settings.profileId}:{}),...(settings.model?{model:settings.model}:{}),...(settings.effort?{effort:settings.effort}:{}),...(commandImages.length?{images:commandImages}:{})}:input?.executorInput;
         const withContext=commandContext?{...(options&&typeof options==='object'?options:{}),prompt:promptText}:options;
         projectInput=projectExecutorInput(projectChatView||project.chat,project.project,promptText,withContext,active);
       }else if(settings){
@@ -3371,11 +3373,9 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         const prompt=typeof base.prompt==='string'&&base.prompt.trim()?base.prompt:trigger.text;
         const composed=commandContext?`${commandContext}\n\n${prompt}`:prompt;
         rawInput=activeId==='model'
-          ?{...base,prompt:composed,...(settings.profileId?{profileId:settings.profileId}:{}),...(settings.effort?{effort:settings.effort}:{}),...(settings.permission?{permission:settings.permission}:{})}
+          ?{...base,prompt:composed,...(commandImages.length?{images:commandImages}:{}),...(settings.profileId?{profileId:settings.profileId}:{}),...(settings.effort?{effort:settings.effort}:{}),...(settings.permission?{permission:settings.permission}:{})}
           :{...base,prompt:composed,...(settings.model?{model:settings.model}:{}),...(settings.effort?{effort:settings.effort}:{}),...(settings.permission?{write:settings.permission!=='read'}:{})};
-      }else if(commandContext){
-        rawInput={...(rawInput&&typeof rawInput==='object'&&!Array.isArray(rawInput)?rawInput:{}),prompt:promptText};
-      }
+      }else if(commandContext||commandImages.length){rawInput={...(rawInput&&typeof rawInput==='object'&&!Array.isArray(rawInput)?rawInput:{}),prompt:commandContext?promptText:trigger.text,...(activeId==='model'&&commandImages.length?{images:commandImages}:{})};}
       // 非项目对话没有工作目录，但仍要遵守配置档里的工作约定（额度、审查口径、禁止项）。
       if(!project&&(activeId==='model'||['cli','model'].includes(active.kind))){
         const libraryBlock=buildLibraryContext(activeLibrary(),{executorId:activeId});

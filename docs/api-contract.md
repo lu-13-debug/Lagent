@@ -337,6 +337,7 @@ outbox 默认关闭；`LAGENT_WORK_OUTBOX=1` 时启用，工单启动先入队�
 - 生成时机：非自动工单命令、建议转工单、handoff、运行级 `awaiting_approval`、执行器权限请求、需要访问确认的 `awaiting_review`。同一 `threadId + fingerprint + requestId/ticketId` 去重 pending。
 - 兼容入口：`/api/work/runs/:id/approve`、`/api/work/tickets/:id/permissions/:requestId`、`/api/work/tickets/:id/actions` 保留，内部转调审批服务；旧响应形状不变，额外带 `approval` 时可选读取。
 - 手机：`GET /api/mobile/approvals` 与 `POST /api/mobile/approvals/:id/decision`，字段与桌面一致但剥离 `input/scope/requestId`；bootstrap 的 `approvals` 同样脱敏。
+- 手机例行任务：`GET /api/mobile/routines`、`POST /api/mobile/routines`、`PATCH /api/mobile/routines/:id {enabled}`、`POST /api/mobile/routines/:id/run`、`GET /api/mobile/routines/:id/runs`，全部要求设备 token；响应只含 `{id,name,enabled,kind,projectId,schedule,nextAt,lastRunAt,lastError,failures}`，不下发 `promptTemplate`、提示词与 `webhookHash/webhookToken`。创建请求 `{name,projectId,executorId?,promptTemplate,schedule:{kind:'interval'|'daily'|'cron'|'manual',...},enabled?}`，固定 `kind:'task'`、`mode:'suggest'`（建议工单，默认 true 启用），仅接受电脑端已启用的执行器与当前账号项目；`webhook/git/file` 触发与 `mode:'auto'` 返回 400，项目不存在 404，执行器未启用 403、不可用 409，成功返回 201 `{routine}`。
 
 ### thread 投影（P0.3，默认开启；`LAGENT_THREAD_API=0` 关闭）
 

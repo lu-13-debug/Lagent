@@ -628,21 +628,29 @@ test('项目在本机节点时，移动端文件列表、预览与下载改走�
 });
 
 
-test('手机例行任务：列表不下发提示词，暂停与立即运行走同一服务', async t => {
+test('手机例行任务：列表不下发提示词，暂停、创建与立即运行走同一服务', async t => {
   const dir = tempDir('mobile-routines-');
   const seed = { id: 'r1', name: '每日日报', kind: 'task', projectId: 'p1', schedule: { kind: 'cron', expression: '0 9 * * 1-5' }, nextAt: '2026-12-14T01:00:00.000Z', lastRunAt: null, lastError: '', failures: 0 };
   const calls = [];
   const routines = {
     list: () => [{ ...seed, enabled: true, promptTemplate: '完整提示词 D:\\secret\\project', webhookHash: 'hash' }],
     history: () => [{ id: 'run-1', routineId: 'r1', scheduledFor: seed.nextAt, status: 'completed' }],
-    save: input => { calls.push(['save', input]); return { routine: { ...seed, enabled: input.enabled } }; },
+    save: input => {
+      calls.push(['save', input]);
+      if (!input.id && input.name === '不存在的项目') throw Object.assign(new Error('项目不存在'), { status: 404 });
+      return { routine: { ...seed, ...input, id: input.id || 'r-new', enabled: input.enabled === undefined ? true : input.enabled } };
+    },
     runNow: () => { calls.push(['run']); return { routine: { ...seed, enabled: true }, text: '已创建建议工单', tickets: [{ id: 't1', prompt: '完整提示词' }] }; }
   };
-  const engine = { policy: () => ({ allowedExecutors: ['model'] }) };
+  const engine = {
+    policy: () => ({ allowedExecutors: ['model', 'codex'] }),
+    getProject: id => id === 'p1' ? { id: 'p1', name: '项目一' } : null
+  };
+  const executors = { list: () => [{ id: 'model', name: 'Lagent', available: true }, { id: 'codex', name: 'Codex', available: true }, { id: 'offline', name: '离线 Agent', available: false }] };
   const gateway = new MobileGateway({ dataDir: join(dir, 'gateway') });
   const app = express();
   app.use(express.json());
-  registerMobileWorkRoutes(app, gateway, { engine, ownerId: 'owner-a', routines });
+  registerMobileWorkRoutes(app, gateway, { engine, executors, ownerId: 'owner-a', routines });
   app.use((error, _req, res, _next) => res.status(error.status || 500).json({ error: error.message, code: error.code }));
   const { server, base } = await serve(app);
   t.after(async () => { await stop(server, app); gateway.close(); removeTempDir(dir); });
@@ -657,7 +665,31 @@ test('手机例行任务：列表不下发提示词，暂停与立即运行走�
   const run = await (await request(base, '/api/mobile/routines/r1/run', { method: 'POST', token, body: {} })).json();
   assert.equal(run.text, '已创建建议工单');
   assert.equal(run.tickets, undefined, '手机运行结果不下发工单正文');
-  assert.deepEqual(calls.map(item => item[0]), ['save', 'run']);
+
+  const createdResponse = await request(base, '/api/mobile/routines', {
+    method: 'POST', token,
+    body: { name: '手机巡检', projectId: 'p1', executorId: 'codex', promptTemplate: '  检查项目状态  ', schedule: { kind: 'daily', at: '09:00', tz: 'Asia/Shanghai' }, kind: 'task', mode: 'suggest', webhookToken: 'ignored' }
+  });
+  assert.equal(createdResponse.status, 201, await createdResponse.clone().text());
+  const created = await createdResponse.json();
+  assert.equal(created.routine.name, '手机巡检');
+  assert.equal(created.routine.enabled, true);
+  assert.doesNotMatch(JSON.stringify(created), /检查项目状态|webhookToken|secret/);
+  const createCall = calls.find(item => item[0] === 'save' && item[1].name === '手机巡检')[1];
+  assert.equal(createCall.kind, 'task');
+  assert.equal(createCall.mode, 'suggest');
+  assert.equal(createCall.enabled, true);
+  assert.deepEqual(createCall.schedule, { kind: 'daily', at: '09:00', tz: 'Asia/Shanghai' });
+
+  const missing = await request(base, '/api/mobile/routines', { method: 'POST', token, body: { name: '缺项目', projectId: 'p-none', promptTemplate: '检查', schedule: { kind: 'manual' } } });
+  assert.equal(missing.status, 404);
+  const disabledExecutor = await request(base, '/api/mobile/routines', { method: 'POST', token, body: { name: '离线', projectId: 'p1', executorId: 'offline', promptTemplate: '检查', schedule: { kind: 'manual' } } });
+  assert.equal(disabledExecutor.status, 403);
+  const auto = await request(base, '/api/mobile/routines', { method: 'POST', token, body: { name: '自动', projectId: 'p1', promptTemplate: '检查', schedule: { kind: 'manual' }, mode: 'auto' } });
+  assert.equal(auto.status, 400);
+  const webhook = await request(base, '/api/mobile/routines', { method: 'POST', token, body: { name: '钩子', projectId: 'p1', promptTemplate: '检查', schedule: { kind: 'webhook' } } });
+  assert.equal(webhook.status, 400);
+  assert.deepEqual(calls.map(item => item[0]), ['save', 'run', 'save']);
 });
 
 test('手机附件：设备 token 上传、预览与消息注入，跨项目被拒绝', async t => {

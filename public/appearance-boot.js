@@ -13,5 +13,5 @@
   document.documentElement.dataset.view = view;
   if (theme !== 'system') document.documentElement.dataset.themeFix = '';
   var meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', dark ? '#000000' : '#edf0f2');
+  if (meta) meta.setAttribute('content', dark ? '#000000' : '#ffffff');
 }());

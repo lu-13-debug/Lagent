@@ -50,9 +50,7 @@ export function MobileRuns({ tickets, plans, loading, onOpen, onGoHome }: {
     else groups.push({ label, items: [ticket] });
   }
 
-  return <section className="mob-page mob-runs">
-    <p className="mob-kicker">队列</p><h1>运行</h1>
-    <p className="mob-lead">进行中的计划与工单，按更新时间排列。</p>
+  return <section className="mob-runs" aria-label="任务">
     <div className="mob-run-filters" role="tablist" aria-label="运行筛选">
       {RUN_FILTERS.map(item => <button
         type="button" key={item.id} role="tab" aria-selected={filter === item.id}

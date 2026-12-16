@@ -51,3 +51,19 @@ test('Responses拒绝、截断、空白和只推理响应给出明确错误', as
     [{ status: 'completed', output: [{ type: 'reasoning', summary: [] }] }, 'REASONING_ONLY'],
   ]) await assert.rejects(chat({ ...options, fetchImpl: async () => Response.json(payload) }), error => error.code === code);
 });
+
+test('多模态图片按协议转换：chat/转 Anthropic/转 Responses', () => {
+  const dataUrl = 'data:image/png;base64,aGVsbG8=';
+  const multimodal = [
+    { role: 'system', content: '系统提示' },
+    { role: 'user', content: [{ type: 'text', text: '看这张图' }, { type: 'image_url', image_url: { url: dataUrl } }] },
+  ];
+  const chatReq = protocol.modelRequest('https://api.openai.com/v1', 'gpt-5.5', multimodal, 'k', 1024, false, { protocol: 'chat-completions' });
+  assert.deepEqual(chatReq.body.messages[1].content[1], { type: 'image_url', image_url: { url: dataUrl } });
+  const anthropicReq = protocol.modelRequest('https://api.anthropic.com/v1', 'claude-sonnet-4-6', multimodal, 'k', 1024, false, { protocol: 'anthropic' });
+  assert.equal(anthropicReq.body.messages[0].content[1].type, 'image');
+  assert.deepEqual(anthropicReq.body.messages[0].content[1].source, { type: 'base64', media_type: 'image/png', data: 'aGVsbG8=' });
+  const responsesReq = protocol.modelRequest('https://api.openai.com/v1', 'gpt-5.4', multimodal, 'k', 1024, false, { protocol: 'responses' });
+  assert.deepEqual(responsesReq.body.input[1].content[0], { type: 'input_text', text: '看这张图' });
+  assert.deepEqual(responsesReq.body.input[1].content[1], { type: 'input_image', image_url: dataUrl });
+});

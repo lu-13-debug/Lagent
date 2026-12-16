@@ -33,8 +33,8 @@ export function MobileAgents({ agents, allowed, tickets, onOpenTicket, onStart }
   />;
 
   return <section className="mob-page">
-    <p className="mob-kicker">协作</p><h1>Agents</h1>
-    <p className="mob-lead">电脑端已启用的执行者，只读查看能力与最近运行。</p>
+    <h1>Agents</h1>
+    <p className="mob-lead">电脑端已启用的执行者。</p>
     {list.length ? <ul className="mob-agent-list">{list.map(agent => {
       const recent = recentRuns(agent, tickets)[0];
       const available = agent.status === 'available';

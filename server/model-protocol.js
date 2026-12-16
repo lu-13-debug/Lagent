@@ -32,6 +32,44 @@ export function providerUsage(raw, protocol) {
   };
   return Object.entries(result).some(([key, value]) => key !== 'protocol' && value !== null) ? result : null;
 }
+// 多模态消息：内部用 chat-completions 的 content parts；anthropic 与 responses 各自转换图片结构。
+function messagesForProtocol(messages, protocol) {
+  if (protocol === 'chat-completions' || !Array.isArray(messages)) return messages;
+  const splitDataUrl = url => {
+    const match = /^data:([^;,]+);base64,([\s\S]*)$/.exec(String(url || ''));
+    return match ? { mime: match[1], data: match[2] } : null;
+  };
+  if (protocol === 'anthropic') {
+    return messages.filter(message => message.role !== 'system').map(({ role, content }) => {
+      if (!Array.isArray(content)) return { role, content };
+      return {
+        role,
+        content: content.map(part => {
+          if (part?.type === 'image_url') {
+            const parsed = splitDataUrl(part.image_url?.url);
+            return parsed
+              ? { type: 'image', source: { type: 'base64', media_type: parsed.mime, data: parsed.data } }
+              : { type: 'text', text: '[图片无法解析]' };
+          }
+          if (part?.type === 'text') return { type: 'text', text: String(part.text || '') };
+          return part;
+        }),
+      };
+    });
+  }
+  // responses：easy input message 的 content parts 用 input_text / input_image。
+  return messages.map(message => {
+    if (!Array.isArray(message?.content)) return message;
+    return {
+      ...message,
+      content: message.content.map(part => {
+        if (part?.type === 'image_url') return part.image_url?.url ? { type: 'input_image', image_url: part.image_url.url } : null;
+        if (part?.type === 'text') return { type: 'input_text', text: String(part.text || '') };
+        return part;
+      }).filter(Boolean),
+    };
+  });
+}
 export function modelRequest(baseUrl, model, messages, key, maxTokens, connectionTest, options = {}) {
   const hostname = new URL(baseUrl).hostname;
   const protocol = options.protocol ?? (hostname === 'api.anthropic.com' ? 'anthropic' : 'chat-completions');
@@ -44,12 +82,12 @@ export function modelRequest(baseUrl, model, messages, key, maxTokens, connectio
     : {};
   if (protocol === 'responses') return {
     protocol, endpoint: `${baseUrl}/responses`, headers: { 'content-type': 'application/json', authorization: `Bearer ${key}`, ...opencodeSession },
-    body: { model, input: messages, max_output_tokens: maxTokens, ...(effort === 'default' ? {} : { reasoning: { effort } }) },
+    body: { model, input: messagesForProtocol(messages, 'responses'), max_output_tokens: maxTokens, ...(effort === 'default' ? {} : { reasoning: { effort } }) },
   };
   if (protocol === 'anthropic') return {
     protocol: 'anthropic', endpoint: `${baseUrl}/messages`,
     headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2026-10-21' },
-    body: { model, max_tokens: maxTokens, system: messages.filter(message => message.role === 'system').map(message => message.content).join('\n'), messages: messages.filter(message => message.role !== 'system').map(({ role, content }) => ({ role, content })), ...(effort === 'default' ? {} : { output_config: { effort }, thinking: { type: 'adaptive' } }) },
+    body: { model, max_tokens: maxTokens, system: messages.filter(message => message.role === 'system').map(message => message.content).join('\n'), messages: messagesForProtocol(messages, 'anthropic'), ...(effort === 'default' ? {} : { output_config: { effort }, thinking: { type: 'adaptive' } }) },
   };
   return {
     protocol: 'chat-completions', endpoint: `${baseUrl}/chat/completions`, headers: { 'content-type': 'application/json', authorization: `Bearer ${key}`, ...opencodeSession },

@@ -45,14 +45,14 @@ test('控制台与组件样式不直接写十六进制色值，统一走语义 t
 test('A 夜间 / B 白天：控制台 token 落地且文字与语义色达 4.5:1', () => {
   const light = shellLight;
   const dark = shellDark;
-  assert.equal(light['--sa-canvas'], '#edf0f2');
-  assert.equal(light['--sa-accent'], '#0f766e');
+  assert.equal(light['--sa-canvas'], '#ffffff');
+  assert.equal(light['--sa-accent'], '#1d4ed8');
   assert.equal(light['--sa-sidebar'], '244px');
   assert.equal(light['--sa-rail'], '340px');
   assert.equal(light['--sa-r-md'], '4px');
   assert.equal(dark['--sa-canvas'], '#000000');
-  assert.equal(dark['--sa-accent'], '#2dd4bf');
-  assert.equal(dark['--sa-on-accent'], '#042f2b');
+  assert.equal(dark['--sa-accent'], '#60a5fa');
+  assert.equal(dark['--sa-on-accent'], '#0b1a33');
 
   for (const [name, tokens] of [['light', light], ['dark', dark]]) {
     for (const fg of ['--sa-text', '--sa-text-2', '--sa-text-3', '--sa-success', '--sa-warning', '--sa-danger']) {

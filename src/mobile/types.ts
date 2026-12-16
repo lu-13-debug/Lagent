@@ -79,7 +79,12 @@ export type MobileBootstrap = {
   plans?: { id: string; goal: string; status: string; currentStep: number; totalSteps: number; updatedAt?: string }[];
 };
 export type MobileModelProfile = { id: string; name: string; model: string; available: boolean; efforts: string[] };
-export type MobileRoutine = { id: string; name: string; enabled: boolean; kind: string; projectId: string; schedule: Record<string, unknown>; nextAt: string | null; lastRunAt: string | null; lastError: string; failures: number };
+export type MobileRoutineSchedule = { kind: string; at?: string; intervalMs?: number; expression?: string; tz?: string };
+export type MobileRoutineInput = {
+  name: string; projectId: string; executorId: string; promptTemplate: string;
+  schedule: MobileRoutineSchedule; enabled?: boolean;
+};
+export type MobileRoutine = { id: string; name: string; enabled: boolean; kind: string; projectId: string; schedule: MobileRoutineSchedule; nextAt: string | null; lastRunAt: string | null; lastError: string; failures: number };
 /** P0.2 审批：手机只拿决定所需字段，原始输入与结构化路径不下发。 */
 export type MobileApproval = {
   id: string; threadId?: string; ticketId?: string; runId?: string;

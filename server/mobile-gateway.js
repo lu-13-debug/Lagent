@@ -1132,6 +1132,45 @@ export function registerMobileWorkRoutes(app, gateway, { engine, executors, owne
     auth(req);
     res.json({ routines: routines ? routines.list().map(mobileRoutine) : [] });
   });
+  app.post('/api/mobile/routines', (req, res) => {
+    auth(req);
+    if (!routines) throw mobileError('例行任务功能未启用', 404);
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const name = readText(body.name, 80, '请填写任务名称（最多 80 字）');
+    const projectId = readText(body.projectId, 100, '请选择项目');
+    const executorId = typeof body.executorId === 'string' && body.executorId.trim() ? body.executorId.trim() : 'model';
+    if (executorId.length > 60) throw mobileError('执行器参数无效', 400);
+    if (body.kind !== undefined && body.kind !== 'task') throw mobileError('手机端仅支持创建通用任务', 400);
+    if (body.mode !== undefined && body.mode !== 'suggest') throw mobileError('手机端仅创建建议工单，自动执行请在电脑端配置', 400);
+    const promptTemplate = readText(body.promptTemplate, 4000, '请填写任务说明（最多 4000 字）');
+    const raw = body.schedule && typeof body.schedule === 'object' && !Array.isArray(body.schedule) ? body.schedule : null;
+    const scheduleKind = raw && typeof raw.kind === 'string' ? raw.kind : '';
+    if (!['interval', 'daily', 'cron', 'manual'].includes(scheduleKind)) throw mobileError('手机端仅支持每天定时、固定间隔、cron 或仅手动触发', 400);
+    const schedule = scheduleKind === 'interval'
+      ? { kind: 'interval', intervalMs: raw.intervalMs }
+      : scheduleKind === 'daily' ? { kind: 'daily', at: raw.at, ...(typeof raw.tz === 'string' && raw.tz.trim() ? { tz: raw.tz.trim() } : {}) }
+        : scheduleKind === 'cron' ? { kind: 'cron', expression: raw.expression, ...(typeof raw.tz === 'string' && raw.tz.trim() ? { tz: raw.tz.trim() } : {}) }
+          : { kind: 'manual' };
+    if (typeof engine.getProject === 'function') {
+      let project = null;
+      try { project = engine.getProject(projectId); }
+      catch (error) { if (error?.status === 404) throw mobileError('项目不存在或尚未导入', 404); throw error; }
+      if (!project) throw mobileError('项目不存在或尚未导入', 404);
+    }
+    const policy = typeof engine.policy === 'function' ? engine.policy() || {} : {};
+    const allowed = Array.isArray(policy.allowedExecutors) ? policy.allowedExecutors : [];
+    if (executorId !== 'model' && !allowed.includes(executorId)) throw mobileError('该执行器未在电脑端启用', 403);
+    if (typeof executors?.list === 'function') {
+      const agent = executors.list().find(item => item.id === executorId);
+      if (!agent) throw mobileError('执行器不存在', 400);
+      if (agent.available === false) throw mobileError('该执行器当前不可用', 409);
+    }
+    const saved = routines.save({
+      name, projectId, executorId, kind: 'task', mode: 'suggest', schedule, promptTemplate,
+      enabled: body.enabled === false ? false : true
+    });
+    res.status(201).json({ routine: mobileRoutine(saved.routine) });
+  });
   app.get('/api/mobile/routines/:id/runs', (req, res) => {
     auth(req);
     if (!routines) return res.json({ runs: [] });
@@ -1248,7 +1287,7 @@ export function registerMobileWorkRoutes(app, gateway, { engine, executors, owne
     }
     const result = await engine.conversationMessage(req.params.id, {
       text, mode, agentIds, settings, efforts, clientRequestId, autoRun: true,
-      ...(attached ? { attachments: attached.ids, commandContext: attached.block } : {})
+      ...(attached ? { attachments: attached.ids, commandContext: attached.block, ...(Array.isArray(attached.images) && attached.images.length ? { commandImages: attached.images } : {}) } : {})
     });
     res.status(201).json({
       conversation: sanitizeMobileConversationSummary(result?.conversation),

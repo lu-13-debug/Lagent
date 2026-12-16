@@ -25,7 +25,8 @@
   background: var(--surface-0);
   font-synthesis: none;
   font-weight: 400;
-  /* 白天：A 的结构 + B 的暖纸/陶土；夜间由 appearance.css 覆盖。 */
+  text-rendering: optimizeLegibility;
+  /* 白天：纯白画布 + 宝蓝信号色；夜间由 appearance.css 覆盖。 */
   --bg: var(--surface-0);
   --paper: var(--surface-1);
   --ink: var(--text-1);
@@ -37,7 +38,7 @@
   --radius: 4px;
   --text-xs: 12px;
   --text-sm: 13px;
-  --text-base: 14px;
+  --text-base: 15px;
   --text-lg: 16px;
   --text-xl: 18px;
   --heading-sm: 22px;

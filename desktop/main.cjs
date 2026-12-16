@@ -46,6 +46,7 @@ if (!customData) {
     try { renameSync(legacyData, currentData); } catch { /* 搬不动就按新目录继续，用户重连一次即可 */ }
   }
 }
+const windowIcon = path.join(__dirname, '..', 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
 const paths = desktopPaths(app.getPath('userData'));
 const connectionFile = path.join(app.getPath('userData'), 'connection.json');
 const traySettingsFile = path.join(app.getPath('userData'), 'desktop-settings.json');
@@ -234,9 +235,11 @@ function makeWindow(local) {
     title: local ? '连接 Lagent 服务' : 'Lagent · Agent 工作台',
     width: local ? 760 : 1500, height: local ? 760 : 960, minWidth: local ? 520 : 1000, minHeight: local ? 620 : 700,
     ...(state ? { ...state.bounds, minWidth: Math.min(1000, state.bounds.width), minHeight: Math.min(700, state.bounds.height) } : {}),
-    backgroundColor: local ? '#fbfaf8' : '#101010', show: false, autoHideMenuBar: true, icon: path.join(__dirname, '..', 'build', 'icon.png'),
+    backgroundColor: local ? '#ffffff' : '#0b0a09', show: false, autoHideMenuBar: true, icon: windowIcon,
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, spellcheck: false, preload: path.join(__dirname, local ? 'connection-preload.cjs' : 'desktop-preload.cjs') },
   });
+  // Windows 任务栏有时仍显示 Electron 默认图标；显式再设置一次 ICO 让大/小图标都落到品牌图标。
+  if (process.platform === 'win32') { try { win.setIcon(windowIcon); } catch { /* 图标设置失败不影响窗口。 */ } }
   if (!local) {
     trackWindowState(win, state);
     win.webContents.on('did-finish-load', flushDeepLink);

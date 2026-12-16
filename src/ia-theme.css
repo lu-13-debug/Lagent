@@ -1,28 +1,28 @@
 /* ==========================================================================
    Lagent 3.0 · 控制面视觉层
    只在 .sa-shell-v2.sa-ia 下生效；?ui.iaVisual=0 时整层不参与。
-   3.0 方向：冷灰石墨底、单一青绿信号色、无衬线层级、10–12px 容器圆角。
+   3.0 方向：白天纯白画布、单一宝蓝信号色、无衬线层级、10–12px 容器圆角。
    组件层不写硬编码色值，颜色一律经 --sa-* 取。
    ========================================================================== */
 
 /* 1. Tokens ---------------------------------------------------------------- */
 .sa-shell-v2.sa-ia {
-  --sa-ia-bg: #edf0f2;
+  --sa-ia-bg: #ffffff;
   --sa-ia-surface: #ffffff;
-  --sa-ia-surface-2: #f4f6f7;
-  --sa-ia-surface-3: #e8ecef;
-  --sa-ia-ink: #12171b;
-  --sa-ia-ink-2: #525e68;
-  --sa-ia-muted: #5f6a74;
-  --sa-ia-line: #dfe4e8;
-  --sa-ia-line-strong: #c4cdd4;
-  --sa-ia-accent: #0f766e;
-  --sa-ia-accent-2: #0b5f59;
-  --sa-ia-accent-soft: #e4f2f0;
-  --sa-ia-ok: #157a4a;
-  --sa-ia-warn: #925a06;
-  --sa-ia-danger: #b42318;
-  --sa-ia-chip: #eef1f3;
+  --sa-ia-surface-2: #f5f5f4;
+  --sa-ia-surface-3: #ebebea;
+  --sa-ia-ink: #161616;
+  --sa-ia-ink-2: #474747;
+  --sa-ia-muted: #666666;
+  --sa-ia-line: #e1e1df;
+  --sa-ia-line-strong: #c6c6c4;
+  --sa-ia-accent: #1d4ed8;
+  --sa-ia-accent-2: #1e40af;
+  --sa-ia-accent-soft: #e8eeff;
+  --sa-ia-ok: #0d6b3b;
+  --sa-ia-warn: #7d5000;
+  --sa-ia-danger: #b02016;
+  --sa-ia-chip: #f0f0ef;
 
   --sa-bg: var(--sa-ia-bg);
   --sa-canvas: var(--sa-ia-bg);
@@ -39,7 +39,7 @@
   --sa-accent-ink: var(--sa-ia-accent);
   --sa-accent-soft: var(--sa-ia-accent-soft);
   --sa-accent-line: color-mix(in srgb, var(--sa-ia-accent) 28%, var(--sa-ia-line));
-  --sa-on-accent: #fff;
+  --sa-on-accent: #ffffff;
   --sa-success: var(--sa-ia-ok);
   --sa-success-soft: color-mix(in srgb, var(--sa-ia-ok) 12%, var(--sa-ia-surface));
   --sa-warning: var(--sa-ia-warn);
@@ -54,15 +54,15 @@
   --sa-shadow-lg: 0 18px 48px -24px rgb(18 23 27 / .22);
   --sa-ring: 0 0 0 3px color-mix(in srgb, var(--sa-ia-accent) 18%, transparent);
 
-  --sa-fs-badge: 11px;
-  --sa-fs-2xs: 11.5px;
-  --sa-fs-xs: 12.5px;
-  --sa-fs-sm: 13px;
-  --sa-fs-base: 14px;
-  --sa-fs-md: 14.5px;
-  --sa-fs-lg: 15.5px;
-  --sa-fs-xl: 17px;
-  --sa-fs-2xl: 23px;
+  --sa-fs-badge: 12px;
+  --sa-fs-2xs: 13px;
+  --sa-fs-xs: 13px;
+  --sa-fs-sm: 14px;
+  --sa-fs-base: 15px;
+  --sa-fs-md: 15px;
+  --sa-fs-lg: 16px;
+  --sa-fs-xl: 18px;
+  --sa-fs-2xl: 24px;
   --sa-fs-3xl: 31px;
   --sa-fs-display: 31px;
 
@@ -80,24 +80,24 @@
 }
 
 html[data-theme="dark"] .sa-shell-v2.sa-ia {
-  --sa-ia-bg: #0b0f12;
-  --sa-ia-surface: #11171b;
-  --sa-ia-surface-2: #161e23;
-  --sa-ia-surface-3: #1d272d;
-  --sa-ia-ink: #e9eef1;
-  --sa-ia-ink-2: #a7b3bb;
-  --sa-ia-muted: #8d9aa3;
-  --sa-ia-line: #26323a;
-  --sa-ia-line-strong: #394a55;
-  --sa-ia-accent: #2dd4bf;
-  --sa-ia-accent-2: #5eead4;
-  --sa-ia-accent-soft: #0f2f2c;
+  --sa-ia-bg: #0b0a09;
+  --sa-ia-surface: #161412;
+  --sa-ia-surface-2: #1e1b18;
+  --sa-ia-surface-3: #28231f;
+  --sa-ia-ink: #f5f0e8;
+  --sa-ia-ink-2: #c9bfb3;
+  --sa-ia-muted: #a89d90;
+  --sa-ia-line: #3b342d;
+  --sa-ia-line-strong: #564c43;
+  --sa-ia-accent: #60a5fa;
+  --sa-ia-accent-2: #93c5fd;
+  --sa-ia-accent-soft: #172a4a;
   --sa-ia-ok: #4ade80;
-  --sa-ia-warn: #fbbf24;
+  --sa-ia-warn: #facc15;
   --sa-ia-danger: #f87171;
-  --sa-ia-chip: #1a2329;
+  --sa-ia-chip: #1e1b18;
 
-  --sa-on-accent: #042f2b;
+  --sa-on-accent: #0b1a33;
   --sa-shadow-sm: 0 1px 2px rgb(0 0 0 / .35);
   --sa-shadow-md: 0 2px 4px rgb(0 0 0 / .25), 0 14px 34px -12px rgb(0 0 0 / .5);
   --sa-shadow-lg: 0 20px 50px -24px rgb(0 0 0 / .7);
@@ -174,7 +174,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-side-workspace {
-  font-size: 14.5px;
+  font-size: 15px;
   font-weight: 650;
   letter-spacing: .2px;
 }
@@ -191,7 +191,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   padding: 0 10px;
   border-radius: 8px;
   color: var(--sa-text-2);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 400;
   transition: background var(--sa-fast), color var(--sa-fast);
 }
@@ -222,7 +222,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   border-radius: var(--sa-r-full);
   background: var(--sa-accent);
   color: var(--sa-on-accent);
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -233,7 +233,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   border-radius: 8px;
   background: var(--sa-surface);
   color: var(--sa-text-2);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 550;
 }
 
@@ -274,7 +274,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 .sa-ia .sa-side-title {
   padding: 4px 8px;
   font-family: var(--sa-font);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: .06em;
   color: var(--sa-text-3);
@@ -308,13 +308,13 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-conv-title {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 500;
   line-height: 1.35;
 }
 
 .sa-ia .sa-conv-workspace {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--sa-text-3);
 }
 
@@ -328,7 +328,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-folder-name {
-  font-size: 13px;
+  font-size: 13.5px;
 }
 
 .sa-ia .sa-folder.active .sa-folder-name {
@@ -337,7 +337,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 
 .sa-ia .sa-folder-empty {
   padding: 4px 8px 8px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--sa-text-3);
 }
 
@@ -362,12 +362,12 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-user strong {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
 }
 
 .sa-ia .sa-user small {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--sa-text-3);
 }
 
@@ -381,12 +381,12 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 
 .sa-ia .sa-breadcrumb {
   gap: 6px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--sa-text-3);
 }
 
 .sa-ia .sa-breadcrumb strong {
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 550;
   color: var(--sa-text);
 }
@@ -402,7 +402,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   border-radius: 7px;
   background: var(--sa-surface);
   color: var(--sa-text-3);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .sa-ia .sa-search-trigger:hover {
@@ -419,7 +419,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 
 .sa-ia .sa-connection {
   gap: 6px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--sa-text-3);
 }
 
@@ -430,7 +430,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   background: var(--sa-surface);
   color: var(--sa-text-3);
   font-family: var(--sa-font);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .sa-ia .sa-statusbar-live {
@@ -456,13 +456,13 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 .sa-ia .sa-landing-sub {
   margin: 0;
   color: var(--sa-text-3);
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.6;
 }
 
 .sa-ia .sa-board-kicker {
   font-family: var(--sa-font);
-  font-size: 12.5px;
+  font-size: 13px;
   letter-spacing: .02em;
   color: var(--sa-text-3);
 }
@@ -479,7 +479,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-board-sub {
-  font-size: 13.5px;
+  font-size: 14px;
   color: var(--sa-text-3);
 }
 
@@ -511,7 +511,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-landing-templates .sa-starter-text strong {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--sa-text-2);
 }
@@ -551,17 +551,17 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-recent-title {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--sa-text-2);
 }
 
 .sa-ia .sa-recent-time {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--sa-text-3);
 }
 
 .sa-ia .sa-recent-agents {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--sa-text-3);
 }
 
@@ -588,7 +588,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 
 .sa-ia .sa-composer textarea {
   padding: 4px 4px 8px;
-  font-size: 14.5px;
+  font-size: 15px;
   line-height: 1.65;
 }
 
@@ -613,7 +613,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   border-radius: 7px;
   background: var(--sa-surface);
   color: var(--sa-text-2);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .sa-ia .sa-chips select,
@@ -626,7 +626,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   flex: 0 0 auto;
   min-width: auto;
   overflow: visible;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--sa-text-3);
   white-space: nowrap;
 }
@@ -642,7 +642,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   height: 30px;
   padding: 0 12px;
   border-radius: 7px;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 550;
 }
 
@@ -650,7 +650,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   height: 26px;
   padding: 0 10px;
   border-radius: 7px;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .sa-ia .sa-compose-modes button.active {
@@ -679,7 +679,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   border: 0;
   background: transparent;
   color: var(--sa-text-3);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 400;
 }
 
@@ -688,7 +688,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-note {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--sa-text-3);
 }
 
@@ -743,18 +743,18 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   max-width: none;
   margin: 0;
   padding: 0 14px 8px;
-  font-size: 11.5px;
+  font-size: 12px;
   text-align: left;
 }
 
 .sa-ia .sa-chat-meta {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--sa-text-3);
 }
 
 .sa-ia .sa-projectchat-title {
   margin: 6px 0 4px;
-  font-size: 16px;
+  font-size: 16.5px;
   font-weight: 620;
   letter-spacing: -.005em;
 }
@@ -773,7 +773,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   border-bottom: 0;
   border-radius: 6px;
   color: var(--sa-text-3);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 400;
 }
 
@@ -794,13 +794,13 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   padding: 0 5px;
   background: var(--sa-accent-soft);
   color: var(--sa-accent);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .sa-ia .sa-bubble-user {
   border-radius: 9px 9px 9px 3px;
   border-left-width: 1px;
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 500;
 }
 
@@ -810,7 +810,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-bubble-user.is-prompt::before {
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 .sa-ia .sa-chat-panel {
@@ -822,12 +822,12 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-chat-panel-head h2 {
-  font-size: 16px;
+  font-size: 16.5px;
   font-weight: 620;
 }
 
 .sa-ia .sa-chat-panel-head > p:last-child {
-  font-size: 13px;
+  font-size: 13.5px;
   color: var(--sa-text-3);
 }
 
@@ -857,7 +857,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-card2-name {
-  font-size: 13px;
+  font-size: 13.5px;
 }
 
 .sa-ia .sa-plan {
@@ -868,12 +868,12 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-plan h3 {
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
 }
 
 .sa-ia .sa-plan li {
-  font-size: 13px;
+  font-size: 13.5px;
   color: var(--sa-text-2);
 }
 
@@ -881,7 +881,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   border: 1px solid var(--sa-line);
   border-radius: 8px;
   background: var(--sa-surface-2);
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--sa-text-2);
 }
 
@@ -923,13 +923,13 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 
 .sa-ia .sa-inspector-head h2 {
   margin-top: 1px;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
 }
 
 .sa-ia .sa-inspector-head .sa-eyebrow {
   font-family: var(--sa-font);
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: .06em;
   color: var(--sa-text-3);
@@ -955,7 +955,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   border-bottom-width: 2px;
   border-radius: 0;
   color: var(--sa-text-3);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 400;
 }
 
@@ -972,7 +972,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   padding: 0 4px;
   background: var(--sa-accent-soft);
   color: var(--sa-accent);
-  font-size: 9.5px;
+  font-size: 12px;
   line-height: 15px;
 }
 
@@ -983,7 +983,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 
 .sa-ia .sa-inspector-empty {
   margin: 4px;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.65;
   color: var(--sa-text-3);
 }
@@ -997,17 +997,17 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-rail-change strong {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 550;
 }
 
 .sa-ia .sa-rail-change span {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--sa-text-3);
 }
 
 .sa-ia .sa-rail-change code {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--sa-text-2);
 }
 
@@ -1017,7 +1017,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   border: 1px dashed var(--sa-line-strong);
   border-radius: 8px;
   color: var(--sa-text-2);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .sa-ia .sa-rail-jump:hover {
@@ -1047,7 +1047,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 .sa-ia .sa-dock-foot {
   border-top: 1px solid var(--sa-line);
   font-family: var(--sa-font);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--sa-text-3);
 }
 
@@ -1067,7 +1067,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-page-head p:not(.sa-eyebrow) {
-  font-size: 13px;
+  font-size: 13.5px;
   line-height: 1.6;
   color: var(--sa-text-3);
 }
@@ -1088,14 +1088,14 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 }
 
 .sa-ia .sa-settings-head p {
-  font-size: 13px;
+  font-size: 13.5px;
   color: var(--sa-text-3);
 }
 
 .sa-ia .sa-settings-nav button {
   padding: 8px 10px;
   border-radius: 7px;
-  font-size: 13.5px;
+  font-size: 14px;
 }
 
 .sa-ia .sa-settings-nav button.active {
@@ -1141,7 +1141,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 .sa-ia .pj-btn {
   min-height: 30px;
   padding: 0 10px;
-  font-size: 13px;
+  font-size: 13.5px;
 }
 
 .sa-ia .pj-empty-block {
@@ -1155,7 +1155,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   border-radius: 7px;
   background: var(--sa-surface);
   color: var(--sa-text-2);
-  font-size: 13px;
+  font-size: 13.5px;
 }
 
 .sa-ia .sa-button:hover:not(:disabled) {
@@ -1196,7 +1196,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   border: 1px dashed var(--sa-line-strong);
   border-radius: 10px;
   color: var(--sa-text-3);
-  font-size: 13px;
+  font-size: 13.5px;
   padding: 28px;
   text-align: center;
   background: transparent;

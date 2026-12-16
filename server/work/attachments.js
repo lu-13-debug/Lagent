@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { imageExtension, imagePreviewNames, prepareImage, sniffImage } from './image-pipeline.js';
@@ -25,6 +26,7 @@ const OFFICE_EXT = new Set(['doc', 'docx', 'ppt', 'pptx', 'odt', 'odp', 'ods', '
 const ARCHIVE_EXT = new Set(['zip', '7z', 'rar', 'tar', 'gz', 'tgz', 'bz2', 'xz']);
 const EXECUTABLE_EXT = new Set(['exe', 'com', 'msi', 'bat', 'cmd', 'ps1', 'sh', 'bash', 'zsh', 'vbs', 'hta', 'lnk', 'scr', 'reg', 'jar', 'app', 'dmg', 'pkg', 'deb', 'rpm', 'apk', 'dll', 'so', 'dylib']);
 const DANGEROUS_EXT = new Set(['html', 'htm', 'xhtml', 'svg']);
+const IMAGE_MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' };
 
 const TASK_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,79}$/;
 
@@ -400,20 +402,38 @@ export function createAttachmentService({
     };
   }
 
-  // 给 Agent 的上下文：只有名称、类型、大小、路径与文本预览，二进制不进入提示词。
+  // 给 Agent 的上下文：名称、类型、大小、路径与文本预览；图片另以 images 返回图片文件，
+  // 由内置模型执行器按多模态消息发给支持视觉的模型（不在文本提示词里塞 base64）。
   async function contextFor(ids, { projectId = '' } = {}) {
     const wanted = Array.isArray(ids) ? [...new Set(ids.filter(id => typeof id === 'string' && id.trim()).slice(0, config.maxPerTask))] : [];
-    if (!wanted.length) return { ids: [], rows: [], block: '' };
+    if (!wanted.length) return { ids: [], rows: [], block: '', images: [] };
     const index = await load();
     const found = wanted.map(id => Object.values(index).find(row => row.id === id)).filter(row => row && row.state === 'ready' && row.projectId === (projectId || ''));
-    if (!found.length) return { ids: [], rows: [], block: '' };
+    if (!found.length) return { ids: [], rows: [], block: '', images: [] };
     const project = projectOfId(projectId);
     const remote = project?.remote === true;
+    const images = [];
+    const imageByRow = new Map();
+    for (const row of found) {
+      if (row.kind !== 'image' || row.dangerous === true) continue;
+      // 优先用归一化后的 webp 预览（体积小、各视觉模型都认）；没有预览时退回原图。
+      const previewFile = row.previewPath ? path.join(row.base, path.basename(row.previewPath)) : '';
+      const previewOk = previewFile && existsSync(previewFile);
+      const originalExt = path.extname(row.name || '').toLowerCase();
+      const originalMime = IMAGE_MIME[originalExt];
+      const file = previewOk ? previewFile : (originalMime && row.file ? row.file : '');
+      const mime = previewOk ? 'image/webp' : originalMime;
+      if (!file || !mime || (file !== previewFile && !existsSync(file))) continue;
+      const image = { name: row.name, mime, path: file };
+      images.push(image);
+      imageByRow.set(row.id, image);
+    }
     const lines = [`【用户附加了 ${found.length} 个文件】`];
     found.forEach((row, indexNumber) => {
       const flags = [row.executable ? '可执行文件，未运行' : '', row.dangerous ? '只能作为资料查看' : ''].filter(Boolean).join('；');
       lines.push(`${indexNumber + 1}. ${row.name}（${row.kind}，${readableSize(row.size)}${flags ? `，${flags}` : ''}）`);
-      if (remote) lines.push('   路径在远端节点不可用，请按文件名引用，不要猜测本地路径。');
+      if (imageByRow.has(row.id)) lines.push('   图片内容已作为图像随消息附带，请直接查看图片内容作答；不要用 read_file 读取图片路径。');
+      else if (remote) lines.push('   路径在远端节点不可用，请按文件名引用，不要猜测本地路径。');
       else lines.push(`   路径：${row.storedPath}`);
     });
     for (const row of found) {
@@ -421,7 +441,7 @@ export function createAttachmentService({
       lines.push('', `—— ${row.name} 的前 ${config.maxTextLines} 行 ——`, row.textPreview);
     }
     const block = lines.join('\n').slice(0, config.maxContextChars);
-    return { ids: found.map(row => row.id), rows: found.map(row => publicRecord(row)), block };
+    return { ids: found.map(row => row.id), rows: found.map(row => publicRecord(row)), block, images: images.slice(0, 6) };
   }
 
   async function remove(id) {

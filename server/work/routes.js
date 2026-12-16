@@ -890,7 +890,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
         executorCount:targets.length||1
       }):{};
       const attached=await resolveAttachments(body,chat?.projectId||'');
-      const tickets=engine.projectChatMessages(req.params.id,{...body,...(prepared.engine||{}),...(attached?{attachments:attached.ids,commandContext:[attached.block,prepared.engine?.commandContext].filter(Boolean).join('\n\n')}:{})});
+      const tickets=engine.projectChatMessages(req.params.id,{...body,...(prepared.engine||{}),...(attached?{attachments:attached.ids,commandContext:[attached.block,prepared.engine?.commandContext].filter(Boolean).join('\n\n'),...(Array.isArray(attached.images)&&attached.images.length?{commandImages:attached.images}:{})}:{})});
       publishCommandEvent(prepared.event,{ticketId:tickets[0]?.id,conversationId:tickets[0]?.conversationId});
       res.status(201).json({ticket:tickets[0],tickets,conversationId:tickets[0]?.conversationId||null});
     }catch(error){apiError(res,error,'发送消息失败');}
@@ -918,7 +918,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
         executorCount
       }):{};
       const attached=await resolveAttachments(body,conversation.projectId||'');
-      const result=await engine.conversationMessage(req.params.id,{...body,...(prepared.engine||{}),...(attached?{attachments:attached.ids,commandContext:[attached.block,prepared.engine?.commandContext].filter(Boolean).join('\n\n')}:{})});
+      const result=await engine.conversationMessage(req.params.id,{...body,...(prepared.engine||{}),...(attached?{attachments:attached.ids,commandContext:[attached.block,prepared.engine?.commandContext].filter(Boolean).join('\n\n'),...(Array.isArray(attached.images)&&attached.images.length?{commandImages:attached.images}:{})}:{})});
       publishCommandEvent(prepared.event,{ticketId:result.tickets?.[0]?.id||result.ticket?.id,conversationId:req.params.id,turnId:result.turn?.id});
       res.status(201).json(result);
     }catch(error){apiError(res,error,'发送消息失败');}
@@ -1285,7 +1285,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
           executorCount:1
         }):{};
         const attached=await resolveAttachments(body,projectId);
-        const ticket=engine.command({...body,...(prepared.engine||{}),...(attached?{attachments:attached.ids,commandContext:[attached.block,prepared.engine?.commandContext].filter(Boolean).join('\n\n')}:{})});
+        const ticket=engine.command({...body,...(prepared.engine||{}),...(attached?{attachments:attached.ids,commandContext:[attached.block,prepared.engine?.commandContext].filter(Boolean).join('\n\n'),...(Array.isArray(attached.images)&&attached.images.length?{commandImages:attached.images}:{})}:{})});
         if(!replayed)publishCommandEvent(prepared.event,{ticketId:ticket?.id,conversationId:ticket?.conversationId});
         res.status(201).json({ticket});
       }catch(error){apiError(res,error,'提交任务失败');}

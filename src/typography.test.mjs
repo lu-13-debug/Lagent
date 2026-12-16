@@ -34,9 +34,9 @@ test('shell typography keeps 12px for badges and 13/14 for meta/body', () => {
   assert.equal(values['--sa-fs-badge'], '12px');
   assert.equal(values['--sa-fs-2xs'], '13px');
   assert.equal(values['--sa-fs-xs'], '13px');
-  assert.equal(values['--sa-fs-sm'], '13px');
-  assert.equal(values['--sa-fs-base'], '14px');
-  assert.equal(values['--sa-fs-md'], '14px');
+  assert.equal(values['--sa-fs-sm'], '14px');
+  assert.equal(values['--sa-fs-base'], '15px');
+  assert.equal(values['--sa-fs-md'], '15px');
   assert.equal(values['--sa-fs-lg'], '16px');
   shell.walkDecls('font-size', decl => {
     if (isPrint(decl)) return;
@@ -47,7 +47,7 @@ test('shell typography keeps 12px for badges and 13/14 for meta/body', () => {
 test('screen typography uses tokens without sub-12px information text', () => {
   assert.equal(tokens['--text-xs'], '12px');
   assert.equal(tokens['--text-sm'], '13px');
-  assert.equal(tokens['--text-base'], '14px');
+  assert.equal(tokens['--text-base'], '15px');
   for (const { file, root } of roots) root.walkDecls('font-size', decl => {
     if (isPrint(decl)) return;
     assert.doesNotMatch(decl.value, /^\d+(?:\.\d+)?px$/, `${file}: ${decl.parent.selector}`);

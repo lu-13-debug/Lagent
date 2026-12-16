@@ -31,15 +31,15 @@ try {
 
   // Maskable PWA 图标：满铺背景 + 安全区图形。
   const maskablePage = await browser.newPage({ viewport: { width: 512, height: 512 }, deviceScaleFactor: 1 });
-  await maskablePage.setContent(`<!doctype html><style>html,body{margin:0;background:#0b0e11;overflow:hidden}svg{display:block}</style>${maskableSvg}`);
+  await maskablePage.setContent(`<!doctype html><style>html,body{margin:0;background:#161412;overflow:hidden}svg{display:block}</style>${maskableSvg}`);
   await maskablePage.screenshot({ path: path.join(outDir, 'icon-512-maskable.png') });
   await maskablePage.close();
 
   // 预览图：浅色/深色背景上的多尺寸对比。
   const previewPage = await browser.newPage({ viewport: { width: 900, height: 700 }, deviceScaleFactor: 2 });
-  const cell = (size, bg) => `<div style="text-align:center"><img src="data:image/png;base64,${fs.readFileSync(path.join(outDir, `icon-${size}.png`)).toString('base64')}" width="${size}" height="${size}" style="display:block;margin:0 auto 6px"><small style="color:${bg === '#f4f6f7' ? '#5f6a74' : '#a7b3bb'}">${size}</small></div>`;
+  const cell = (size, bg) => `<div style="text-align:center"><img src="data:image/png;base64,${fs.readFileSync(path.join(outDir, `icon-${size}.png`)).toString('base64')}" width="${size}" height="${size}" style="display:block;margin:0 auto 6px"><small style="color:${bg === '#ffffff' ? '#666666' : '#c9bfb3'}">${size}</small></div>`;
   const row = bg => [16, 24, 32, 48, 64, 128, 256].map(size => cell(size, bg)).join('');
-  await previewPage.setContent(`<!doctype html><body style="margin:0;font-family:Segoe UI,sans-serif;display:flex;flex-direction:column;gap:18px;padding:28px 34px"><div style="background:#f4f6f7;border-radius:14px;display:flex;gap:22px;align-items:flex-end;padding:28px 34px">${row('#f4f6f7')}</div><div style="background:#000000;border-radius:14px;display:flex;gap:22px;align-items:flex-end;padding:28px 34px">${row('#000000')}</div></body>`);
+  await previewPage.setContent(`<!doctype html><body style="margin:0;font-family:Segoe UI,sans-serif;display:flex;flex-direction:column;gap:18px;padding:28px 34px"><div style="background:#ffffff;border-radius:14px;display:flex;gap:22px;align-items:flex-end;padding:28px 34px">${row('#ffffff')}</div><div style="background:#000000;border-radius:14px;display:flex;gap:22px;align-items:flex-end;padding:28px 34px">${row('#000000')}</div></body>`);
   await previewPage.screenshot({ path: path.join(outDir, 'icon-sizes-check.png') });
   await previewPage.close();
 } finally {
