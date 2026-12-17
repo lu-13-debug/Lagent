@@ -79,6 +79,11 @@ async function mockShell(page: any, options: { enabled?: boolean } = {}) {
   await page.route('**/api/work/projects/p1/memory-dream', route => route.fulfill({
     json: { dream: { dreamRunId: 'd1', checked: 2, verified: 1, stale: 1, needsReview: 0, report: { verified: 1, stale: 1, needsReview: 0 } } }
   }));
+  await page.route('**/api/work/projects/p1/memory-dreams**', route => route.fulfill({ json: { dreams: [] } }));
+  await page.route('**/api/work/projects/p1/memory-pages**', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { pages: [], graph: { backlinks: {}, dangling: [], tags: [] } } });
+    return route.fulfill({ json: { page: { id: 'pg1', projectId: 'p1', title: 'x', body: 'y', writer: 'desktop', version: 1, updatedAt: '2026-12-07T11:00:00.000Z' } } });
+  });
   await page.route('**/api/work/projects/p1/memory-recompile', route => {
     recompiles += 1;
     return route.fulfill({ json: { snapshot: { ...latestSnapshot, id: 's4', pinned: false, previousSnapshotId: 's2' } } });

@@ -52,8 +52,8 @@ test('五个一级入口，设置固定在左下', async ({ page }) => {
   await page.goto('/');
 
   const nav = page.locator('.sa-sidebar nav.sa-nav[aria-label="主导航"] .sa-nav-item');
-  await expect(nav).toHaveCount(5);
-  await expect(nav).toHaveText(['工作台', '项目', '运行', '产物', 'Agents']);
+  await expect(nav).toHaveCount(6);
+  await expect(nav).toHaveText(['工作台', '项目', '运行', '定时任务', '产物', 'Agents']);
   await expect(page.getByRole('button', { name: '更多', exact: true })).toHaveCount(0);
   // 宽屏导航必须是图标 + 文字，不能只剩纯图标轨。
   const workbenchLabel = nav.first().locator('span').first();
@@ -106,7 +106,7 @@ test('?ui.shellV2=0 回退到旧导航，页面仍可用', async ({ page }) => {
   await page.goto('/?ui.shellV2=0');
 
   const nav = page.locator('.sa-edge nav.sa-nav .sa-nav-item');
-  await expect(nav).toHaveText(['指挥台', '项目', '运行', '设置', '更多']);
+  await expect(nav).toHaveText(['指挥台', '项目', '运行', '定时任务', '设置', '更多']);
   await expect(page.getByRole('button', { name: '工作台', exact: true })).toHaveCount(0);
 
   await page.getByRole('button', { name: '更多', exact: true }).click();
@@ -117,7 +117,7 @@ test('?ui.shellV2=0 回退到旧导航，页面仍可用', async ({ page }) => {
   await expect(page.getByRole('heading', { name: '运行与报告', exact: true })).toBeVisible();
 });
 
-test('390px 打开导航抽屉，页面不横向滚动', async ({ page }) => {
+test('390px 左栏收成 56px 图标轨，页面不横向滚动', async ({ page }) => {
   await prepare(page);
   await page.setViewportSize({ width: 390, height: 844 });
 
@@ -127,9 +127,9 @@ test('390px 打开导航抽屉，页面不横向滚动', async ({ page }) => {
   }
 
   await page.goto('/');
-  await page.getByRole('button', { name: '打开导航' }).click();
-  await expect(page.locator('.sa-sidebar')).toHaveClass(/sa-nav-open/);
-  for (const name of ['工作台', '项目', '运行', '产物', 'Agents', '设置']) {
+  await expect(page.locator('.sa-sidebar')).toHaveCSS('width', '56px');
+  await expect(page.getByRole('button', { name: '打开导航' })).toHaveCount(0);
+  for (const name of ['工作台', '项目', '运行', '定时任务', '产物', 'Agents', '设置']) {
     await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -145,7 +145,7 @@ test('首页模板只填充输入；需要你最多 2 条，最近任务最多 5
 
   await page.goto('/');
   await page.getByRole('button', { name: '新对话' }).click();
-  await expect(page.getByRole('heading', { name: '今天想让我做什么？' })).toBeVisible();
+  await expect(page.locator('.sa-landing-v2 h1')).toHaveText('3 件事等你决定');
   await expect(page.locator('.sa-landing-needs .sa-bcard')).toHaveCount(2);
   await expect(page.locator('.sa-landing-recent .sa-recent-item')).toHaveCount(5);
 

@@ -58,12 +58,14 @@ test('右坞工作台：三个 tab、宽度联动与按任务记忆', async ({ p
   const rail = page.locator('.sa-workbench');
   await expect(rail).toBeVisible();
 
-  // 三个 tab 按固定顺序出现；「改动」只保留在主区，不再重复。
+  // 五个 tab 按固定顺序出现。
   const tabs = rail.getByRole('tab');
-  await expect(tabs).toHaveCount(3);
+  await expect(tabs).toHaveCount(5);
   await expect(tabs.nth(0)).toHaveAccessibleName(/需要你/);
   await expect(tabs.nth(1)).toHaveAccessibleName(/文件/);
   await expect(tabs.nth(2)).toHaveAccessibleName(/任务/);
+  await expect(tabs.nth(3)).toHaveAccessibleName(/改动/);
+  await expect(tabs.nth(4)).toHaveAccessibleName(/追问/);
   await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.sa-workbench .sa-tab-count').first()).toHaveText('1');
   // 300px 下三个 tab 全部可见，tablist 不横向裁切。
@@ -107,14 +109,20 @@ test('右坞工作台：三个 tab、宽度联动与按任务记忆', async ({ p
   const mainWidth = (await page.locator('.sa-main').boundingBox())?.width || 0;
   expect(mainWidth).toBeGreaterThanOrEqual(520);
 
-  // 窄屏 <1080 变抽屉，<768 全宽，全程无横向滚动。
+  // C 模式（≤900）自动收起右坞，可从顶栏「切换会话页面」菜单重新打开成固定浮层；<768 全宽，全程无横向滚动。
   await page.setViewportSize({ width: 900, height: 960 });
+  await expect(rail).toHaveCount(0);
+  await page.locator('.sa-c-pages > summary').click();
+  await page.getByRole('menuitem', { name: '工作台' }).click();
   await expect(rail).toHaveCSS('position', 'fixed');
   await expect.poll(() => railWidth(page)).toBe(420);
   const fits = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
   expect(fits).toBe(true);
 
   await page.setViewportSize({ width: 700, height: 960 });
+  await expect(rail).toHaveCount(0);
+  await page.locator('.sa-c-pages > summary').click();
+  await page.getByRole('menuitem', { name: '工作台' }).click();
   await expect.poll(() => railWidth(page)).toBeGreaterThanOrEqual(690);
   const fitsNarrow = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
   expect(fitsNarrow).toBe(true);

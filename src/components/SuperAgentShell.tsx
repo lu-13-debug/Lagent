@@ -2002,7 +2002,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   };
   // 内置命令复用现有动作：清空、停止、聚焦选择器、打开改动页，不新造状态机。
   const runBuiltinCommand = (action: string) => {
-    if (action === 'new') { newChat(); notify('已回到新任务，直接输入目标。'); return; }
+    if (action === 'new') { setCommand(''); newChat(); notify('已回到新任务，直接输入目标。'); return; }
     if (action === 'stop') {
       if (activeTicket && ['working', 'queued', 'waiting'].includes(activeTicket.status)) { void act(activeTicket.id, 'stop'); return; }
       notify('当前没有正在执行的任务可以停止。', true);
@@ -3933,7 +3933,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           open={inspectorOpen}
           onOpen={() => setInspectorOpen(true)}
           onClose={() => setInspectorOpen(false)}
-          counts={{ inbox: attentionRows.length, files: artifactFiles.length, tasks: railTaskCount, changes: roundFiles.length }}
+          counts={{ ...(work ? { inbox: attentionRows.length } : {}), files: artifactFiles.length, tasks: railTaskCount, changes: roundFiles.length }}
           slots={{ inbox: railInbox, files: railArtifacts, tasks: railTasks, changes: railChanges, followup: railFollowup }}
           projectId={artifactProjectId}
           artifacts={artifactFiles}

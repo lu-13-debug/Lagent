@@ -42,10 +42,12 @@ export function RailWorkbench({ taskKey, open, onOpen, onClose, counts = {}, slo
   const switchTab = useCallback((tab: RailTab) => patch({ tab }), [patch]);
 
   // 只有「需要你」允许自动抢占：新事项出现时把注意力拉回审批。
-  const inboxCount = counts.inbox || 0;
-  const previousInbox = useRef(inboxCount);
+  // 首帧数据（含刷新后载入的既有待确认）只建立基线，不覆盖按任务记住的 tab。
+  const inboxCount = counts.inbox;
+  const previousInbox = useRef<number | null>(null);
   useEffect(() => {
-    if (inboxCount > previousInbox.current) patch({ tab: 'inbox' });
+    if (inboxCount === undefined) return;
+    if (previousInbox.current !== null && inboxCount > previousInbox.current) patch({ tab: 'inbox' });
     previousInbox.current = inboxCount;
   }, [inboxCount, patch]);
 

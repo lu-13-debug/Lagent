@@ -19,6 +19,8 @@ async function mockShell(page: any) {
 async function openMcpPanel(page: any) {
   await page.goto('/');
   await page.getByRole('button', { name: '设置', exact: true }).click();
+  const advanced = page.locator('.sa-settings-advanced-toggle');
+  if (await advanced.count() && (await advanced.getAttribute('aria-pressed')) !== 'true') await advanced.click();
   await page.getByRole('button', { name: '协作与自动化', exact: true }).click();
   await page.getByRole('tab', { name: 'MCP 客户端' }).click();
   await expect(page.locator('.sa-ops-card')).toBeVisible();
@@ -151,7 +153,7 @@ test('同名编辑 MCP 服务器：工具范围与启停状态不丢', async ({ 
   await expect(page.getByText('将更新已保存的服务器（来源：手动添加）。')).toBeVisible();
   await expect(page.getByRole('combobox', { name: '工具范围' })).toHaveValue('list');
   await expect(page.getByText('工具范围：add、subtract → add、subtract')).toBeVisible();
-  await page.getByLabel('我确认修改命令、参数、环境变量、网络白名单与工具范围').check();
+  await page.getByLabel('我确认修改连接方式、命令/地址、请求头、环境变量、网络白名单与工具范围').check();
   await page.getByRole('button', { name: '保存服务器' }).click();
 
   await expect.poll(() => posted.length).toBe(1);
@@ -257,7 +259,7 @@ test('编辑已有服务器：网络白名单按行编辑并随保存提交', as
   await expect(allowlist).toHaveValue('api.example.com');
   await allowlist.fill('api.example.com\n*.Example.com:443');
   await expect(page.getByText('网络白名单：api.example.com → api.example.com、*.Example.com:443')).toBeVisible();
-  await page.getByLabel('我确认修改命令、参数、环境变量、网络白名单与工具范围').check();
+  await page.getByLabel('我确认修改连接方式、命令/地址、请求头、环境变量、网络白名单与工具范围').check();
   await page.getByRole('button', { name: '保存服务器' }).click();
 
   await expect.poll(() => posted.length).toBe(1);

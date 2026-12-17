@@ -60,7 +60,7 @@ test('Super-agent 指挥台：导航、派活模式、审批与移动端', async
 
   // 工作台：新建对话回到落地页。
   await page.getByRole('button', { name: '新对话' }).click();
-  await expect(page.getByRole('heading', { name: '今天想让我做什么？' })).toBeVisible();
+  await expect(page.locator('.sa-landing-v2 h1')).toHaveText('1 件事等你决定');
   await page.getByRole('button', { name: '搜索与命令' }).click();
   await expect(page.getByRole('dialog', { name: '命令面板' })).toBeVisible();
   await page.keyboard.press('Escape');
@@ -68,9 +68,10 @@ test('Super-agent 指挥台：导航、派活模式、审批与移动端', async
 
   // 两种派活模式：单 Agent 只由 Lagent 执行；多 Agent 由 Lagent 拆解分发、协作方互相验收。
   await expect(page.getByRole('button', { name: '单 Agent', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByText('只由 Lagent 理解、执行并交付')).toBeVisible();
+  await expect(page.locator('.sa-note')).toContainText('仅 Lagent 执行，不调用其他执行器。');
   await page.getByRole('button', { name: '多 Agent', exact: true }).click();
-  await expect(page.getByText('Lagent 拆解 · 协作执行 · 互相验收 · Lagent 汇总')).toBeVisible();
+  await expect(page.locator('.sa-note')).toContainText('多 Agent 会消耗协作执行器的额度。');
+  await expect(page.locator('.sa-composer .sa-agent-picks[aria-label="选择协作 Agent"]')).toBeVisible();
   await page.getByRole('button', { name: /Claude Code/ }).first().click();
   await page.locator('.sa-composer textarea').fill('检查 GitHub 仓库状态');
   await page.getByRole('button', { name: '拆解并派发' }).click();
@@ -91,11 +92,12 @@ test('Super-agent 指挥台：导航、派活模式、审批与移动端', async
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator('.sa-shell')).toBeVisible();
-  await page.getByRole('button', { name: '打开导航' }).click();
-  await expect(page.locator('.sa-sidebar')).toBeVisible();
-  await expect(page.locator('.sa-sidebar')).toHaveCSS('width', '340px');
-  const navBox = await page.getByRole('button', { name: '工作台' }).boundingBox();
-  expect(navBox?.height || 0).toBeGreaterThanOrEqual(44);
+  await expect(page.locator('.sa-sidebar')).toHaveCSS('width', '56px');
+  await expect(page.getByRole('button', { name: '打开导航' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '设置', exact: true })).toBeVisible();
+  const navBox = await page.getByRole('button', { name: '工作台', exact: true }).boundingBox();
+  expect(navBox?.width || 0).toBeGreaterThanOrEqual(36);
+  expect(navBox?.height || 0).toBeGreaterThanOrEqual(36);
 });
 
 test('运行页：列表、步骤详情与暂停续跑', async ({ page }) => {

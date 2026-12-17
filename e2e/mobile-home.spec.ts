@@ -140,7 +140,7 @@ test('抽屉里点会话会打开会话并关闭抽屉', async ({ page }) => {
   await drawer.getByRole('button', { name: /修复 CI/ }).click();
   await expect(drawer).toHaveCount(0);
   await expect(page.locator('.mob-msg.user').filter({ hasText: '修复 CI' })).toBeVisible();
-  await expect(page.locator('.mob-topbar-page')).toHaveText('对话');
+  await expect(page.locator('.mob-chat')).toBeVisible();
   await expect.poll(() => new URL(page.url()).searchParams.get('conversation')).toBe('c1');
 });
 
@@ -205,7 +205,7 @@ test('最近对话打开会话并把 conversation 写进深链', async ({ page }
   await open(page, '/m');
   await page.locator('.mob-conv-row').filter({ hasText: '修复 CI' }).click();
   await expect(page.locator('.mob-msg.user').filter({ hasText: '修复 CI' })).toBeVisible();
-  await expect(page.locator('.mob-topbar-page')).toHaveText('对话');
+  await expect(page.locator('.mob-chat')).toBeVisible();
   await expect.poll(() => new URL(page.url()).searchParams.get('conversation')).toBe('c1');
 });
 

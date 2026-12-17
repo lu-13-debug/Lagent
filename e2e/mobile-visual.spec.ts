@@ -134,7 +134,7 @@ test.describe('2.0 手机版视觉基线', () => {
         });
         await shoot(page, width, theme, 'me', '/m?tab=me', async () => {
           await expect(page.getByRole('heading', { name: '我的', level: 1 })).toBeVisible();
-          await expect(page.getByText('1/2 个工具启用')).toBeVisible();
+          await expect(page.locator('.mob-me-row').filter({ hasText: '能力' })).toBeVisible();
         });
         await shoot(page, width, theme, 'chat', '/m?conversation=c1', async () => {
           await expect(page.locator('.mob-msg.user').filter({ hasText: '修复 2.0 回归测试' })).toBeVisible();
