@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { Activity, AlertTriangle, AppWindow, ArrowLeft, Bell, Bot, Brain, Bug, Check, ChevronRight, Clock, Compass, Database, FileText, FlaskConical, FolderGit2, GitBranch, GitPullRequest, Globe, Info, ListChecks, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Paperclip, Pin, Plus, Presentation, Puzzle, RefreshCw, Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, Square, SunMoon, Terminal, Trash2, Undo2, Users, Wrench, X } from 'lucide-react';
+import { Activity, AlertTriangle, AppWindow, ArrowLeft, Bell, Bot, Brain, Bug, Check, ChevronRight, ChevronUp, Clock, Compass, Database, FileText, FlaskConical, FolderGit2, GitBranch, GitPullRequest, Globe, Info, ListChecks, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Paperclip, Pin, Plus, Presentation, Puzzle, RefreshCw, Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, Square, SunMoon, Terminal, Trash2, Undo2, Users, Wrench, X } from 'lucide-react';
 import { api } from '../api';
 import { useAppearance } from '../appearance-context';
 import type { Settings, User } from '../types';
@@ -71,16 +71,19 @@ const legacyMoreNav: (ShellNavItem & { group: string })[] = [
   { id: 'skills', label: '技能与插件', icon: Puzzle, group: '能力' },
   { id: 'memory', label: '记忆', icon: Brain, group: '能力' },
 ];
-// 2.0 导航：只放工作对象。设置固定在左下；工具/技能/记忆收进 Agents 的二级 tab。
+// 2.0 导航：侧栏保留工作台、项目、合并后的运行与产物、定时任务；Agents 与设置收进左下角折叠菜单。
+const reportsNavItem: ShellNavItem = { id: 'reports', label: '产物', icon: FileText };
 const v2PrimaryNav: ShellNavItem[] = [
   { id: 'command', label: '工作台', icon: MessageSquare },
   { id: 'projects', label: '项目', icon: FolderGit2 },
-  { id: 'runs', label: '运行', icon: Activity },
+  { id: 'runs', label: '运行与产物', icon: Activity },
   { id: 'routines', label: '定时任务', icon: Clock },
-  { id: 'reports', label: '产物', icon: FileText },
-  { id: 'agents', label: 'Agents', icon: Users },
 ];
 const settingsNavItem: ShellNavItem = { id: 'settings', label: '设置', icon: Settings2 };
+const sideMoreNav: ShellNavItem[] = [
+  { id: 'agents', label: 'Agents', icon: Users },
+  settingsNavItem,
+];
 // 不占一级、但仍要能被 Ctrl+K 搜到并直达 Agents 二级 tab 的页面。
 const capabilityNav: ShellNavItem[] = [
   { id: 'tools', label: '工具', icon: Wrench },
@@ -542,6 +545,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     window.history.replaceState(null, '', url);
   }, [view, projectChatId, folderState.chatId, folderState.projectId, activeTicketId, activeConversationId]);
   useEffect(() => { if (view !== 'command') setProjectChatId(null); }, [view]);
+  useEffect(() => { setSideMoreOpen(false); }, [view]);
   // 窄屏的工作坞是浮层：旧右栏在桌面以下收起；新工作台在中等宽度降级为抽屉，
   // 缩到 C 方案（≤900px）时自动收起，让对话保持沉浸单列，可从侧边入口再打开。
   useEffect(() => {
@@ -878,6 +882,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const [dropActive, setDropActive] = useState(false);
   // 侧栏折叠、右侧检查器、底部用户菜单：让主区尽量宽，工作与过程都放在主区
   const [railCollapsed, setRailCollapsed] = useState<boolean>(() => readJson<boolean>(RAIL_COLLAPSED_KEY, false));
+  const [sideMoreOpen, setSideMoreOpen] = useState(false);
   // 展开态把导航放进 224px 左栏（图标 + 文字）；折叠态才回到 56px 图标轨。
   const [wideNav, setWideNav] = useState<boolean>(() => typeof window === 'undefined' || window.matchMedia('(min-width: 1024px)').matches);
   useEffect(() => {
@@ -1432,7 +1437,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   // 2.0 展开态：导航渲染在左栏面板里；窄屏抽屉与折叠态用图标轨。
   const navInPanel = shellV2 && (!wideNav || !railCollapsed);
   // 页面名只从这里取：导航、面包屑、Ctrl+K 共用同一份 label。
-  const navAll = shellV2 ? [...v2PrimaryNav, settingsNavItem, ...capabilityNav] : [...legacyPrimaryNav, ...legacyMoreNav];
+  const navAll = shellV2 ? [...v2PrimaryNav, reportsNavItem, ...sideMoreNav, ...capabilityNav] : [...legacyPrimaryNav, ...legacyMoreNav];
   const navLabel = (id: ShellView) => navAll.find(item => item.id === id)?.label || (id === 'project' ? '工作文件夹' : '新对话');
   const current = useMemo(() => {
     if (view === 'projects' || view === 'project') return folderState.projects.find(item => item.id === folderState.projectId)?.name || '工作文件夹';
@@ -3761,7 +3766,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
 
   const renderNavItem = (item: ShellNavItem) => {
     const active = item.id === 'projects' ? ['project', 'projects'].includes(view)
-      : item.id === 'runs' ? (shellV2 ? view === 'runs' : ['runs', 'reports'].includes(view))
+      : item.id === 'runs' ? ['runs', 'reports'].includes(view)
       : view === item.id;
     const count = item.id === (shellV2 ? 'runs' : 'command') ? attentionRows.length : 0;
     return <button type="button" key={item.id} className={`sa-nav-item ${active ? 'active' : ''}`} aria-label={item.label} title={item.label} aria-current={active ? 'page' : undefined} onClick={() => { setView(item.id); if (item.id === 'reports') setReportTab('reports'); if (item.id === 'agents') setAgentTab('agents'); setNavOpen(false); setMoreOpen(false); }}>
@@ -3773,6 +3778,15 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       <Settings2 size={16} /><span>设置</span>
     </button>
   );
+  const sideMoreActive = (id: ShellView) => id === 'projects' ? ['project', 'projects'].includes(view) : view === id;
+  const sideMoreMenu = shellV2 && sideMoreOpen ? <>
+    <button type="button" className="sa-side-more-shade" aria-label="关闭更多入口" tabIndex={-1} onClick={() => setSideMoreOpen(false)} />
+    <div className={`sa-side-more ${navInPanel ? 'sa-side-more-panel' : 'sa-side-more-rail'}`} role="menu" aria-label="更多入口">
+      {sideMoreNav.map(item => <button type="button" key={item.id} role="menuitem" className={`sa-side-more-item ${sideMoreActive(item.id) ? 'active' : ''}`} aria-label={item.label} onClick={() => { setView(item.id); if (item.id === 'agents') setAgentTab('agents'); setSideMoreOpen(false); setNavOpen(false); }}>
+        <item.icon size={15} /><span>{item.label}</span>
+      </button>)}
+    </div>
+  </> : null;
 
   return <div className={`sa-shell sa-v3 ${shellV2 ? 'sa-shell-v2' : ''} ${shellV2 && iaVisual ? 'sa-ia' : ''} ${railCollapsed ? 'sa-rail-collapsed' : ''} ${showRail && inspectorOpen ? 'sa-inspector-open' : ''} ${showRail && railWorkbench ? 'sa-rail-workbench' : ''} ${showRail ? '' : 'sa-no-inspector'}`} style={sidebarWidth && !railCollapsed ? { '--sa-sidebar': `${sidebarWidth}px` } as React.CSSProperties : undefined}>
     <a className="skip-link" href="#sa-main">跳到主内容</a>
@@ -3782,7 +3796,6 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         <button className="sa-brand" aria-label="Lagent 首页" title="Lagent 首页" onClick={newChat}><Logo /></button>
         {!navInPanel && <nav className="sa-nav" aria-label="主导航">
         {navPrimary.map(renderNavItem)}
-        {shellV2 && renderSettingsItem('')}
         {!shellV2 && <div className="sa-more">
           <button type="button" className={`sa-nav-item ${legacyMoreNav.some(item => item.id === view && item.id !== 'reports') ? 'active' : ''}`} aria-label="更多" title="更多" aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen(value => !value)}>
             <MoreHorizontal size={16} /><span>更多</span>
@@ -3801,6 +3814,9 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           <button type="button" className="sa-icon sa-rail-toggle" aria-label={railCollapsed ? '展开侧栏' : '收起侧栏'} title={railCollapsed ? '展开侧栏' : '收起侧栏'} aria-expanded={!railCollapsed} onClick={() => setRailCollapsed(value => !value)}>
             {railCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
           </button>
+          {shellV2 && <button type="button" className={`sa-icon sa-edge-more-toggle ${sideMoreOpen ? 'is-open' : ''}`} aria-label="更多入口（Agents、设置等）" title="更多入口（Agents、设置等）" aria-haspopup="menu" aria-expanded={sideMoreOpen} onClick={() => setSideMoreOpen(value => !value)}>
+            <MoreHorizontal size={16} />
+          </button>}
           <span className="sa-avatar sa-edge-avatar" title={user?.displayName || '个人工作区'}>{user?.displayName?.slice(0, 1).toUpperCase() || 'D'}</span>
         </div>
       </div>
@@ -3898,14 +3914,18 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         </div>
       )}
       <div className="sa-sidebar-foot">
-        {navInPanel && renderSettingsItem('sa-nav-settings-panel')}
+        {navInPanel && !shellV2 && renderSettingsItem('sa-nav-settings-panel')}
         <div className="sa-user">
           <span className="sa-avatar">{user?.displayName?.slice(0, 1).toUpperCase() || 'D'}</span>
           <span><strong>{user?.displayName || '个人工作区'}</strong><small>{runtime.mode === 'cloud' ? '云端账号' : '本地运行'}</small></span>
+          {shellV2 && <button type="button" className="sa-side-fold-toggle" aria-label={sideMoreOpen ? '收起更多入口' : '展开更多入口（Agents、设置等）'} title="更多入口（Agents、设置等）" aria-haspopup="menu" aria-expanded={sideMoreOpen} onClick={() => setSideMoreOpen(value => !value)}>
+            <ChevronUp size={15} className={sideMoreOpen ? 'open' : ''} />
+          </button>}
         </div>
       </div>
       </div>
     </aside>
+    {sideMoreMenu}
     <div className="sa-side-resize" role="separator" aria-orientation="vertical" aria-label="调整左栏宽度" title="拖动调整左栏宽度，双击恢复默认" tabIndex={railCollapsed ? -1 : 0} aria-valuenow={sidebarWidth || SIDEBAR_WIDTH_DEFAULT} aria-valuemin={SIDEBAR_WIDTH_MIN} aria-valuemax={sidebarMax} onPointerDown={startSidebarResize} onDoubleClick={() => setSidebarWidth(0)} onKeyDown={resizeSidebarByKey} />
     <div className="sa-main"
       onDragEnter={event => { if (!attachmentDropEnabled) return; if (!Array.from(event.dataTransfer.types).includes('Files')) return; event.preventDefault(); setFileDropActive(true); }}

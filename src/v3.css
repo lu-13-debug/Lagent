@@ -1350,3 +1350,101 @@
   color: var(--sa-text);
   font-weight: 500;
 }
+
+/* 侧栏中段只保留一条滚动条：工作文件夹不再单独出现滚动条；最近的对话在上，工作文件夹在下 */
+.sa-v3 .sa-side-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.sa-v3 .sa-side-scroll .sa-folders {
+  flex: 0 0 auto;
+  min-height: auto;
+  order: 2;
+}
+.sa-v3 .sa-side-scroll .sa-folder-list {
+  flex: 0 0 auto;
+  max-height: none;
+  overflow-y: visible;
+  scrollbar-width: none;
+}
+.sa-v3 .sa-side-scroll .sa-folder-list::-webkit-scrollbar { display: none; }
+.sa-v3 .sa-side-scroll .sa-conv-section {
+  flex: 0 0 auto;
+  min-height: 0;
+  order: 1;
+  overflow: visible;
+}
+.sa-v3 .sa-side-scroll .sa-conversations { overflow-y: visible; }
+
+/* 左下角用户行右侧的折叠按钮，以及收进其中的项目/定时任务/Agents/设置入口 */
+.sa-side-fold-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sa-text-3);
+  cursor: pointer;
+  transition: background var(--sa-fast) var(--sa-fast), color var(--sa-fast), border-color var(--sa-fast);
+}
+.sa-side-fold-toggle:hover,
+.sa-side-fold-toggle[aria-expanded="true"] {
+  background: var(--sa-surface);
+  border-color: var(--sa-line);
+  color: var(--sa-text);
+}
+.sa-side-fold-toggle svg { transition: transform .18s ease; }
+.sa-side-fold-toggle svg.open { transform: rotate(180deg); }
+.sa-edge-more-toggle.is-open { background: var(--sa-surface-3); color: var(--sa-text); }
+.sa-side-more-shade {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: default;
+}
+.sa-side-more {
+  position: fixed;
+  z-index: 56;
+  left: 12px;
+  bottom: 58px;
+  width: min(212px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border: 1px solid var(--sa-line);
+  border-radius: 11px;
+  background: var(--sa-surface);
+  box-shadow: 0 10px 28px rgb(0 0 0 / .18);
+}
+.sa-side-more-rail { left: 68px; bottom: 12px; }
+.sa-side-more-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sa-text-2);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--sa-fast), color var(--sa-fast);
+}
+.sa-side-more-item:hover { background: var(--sa-surface-2); color: var(--sa-text); }
+.sa-side-more-item.active { background: var(--sa-accent); color: var(--sa-on-accent); }

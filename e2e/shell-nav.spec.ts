@@ -47,27 +47,38 @@ const prepare = async (page: Page, bootstrap: Record<string, unknown> = emptyBoo
   await page.route('**/api/work/usage**', route => route.fulfill({ json: { range: { days: 30, from: '2026-11-04', to: '2026-12-04', timeZone: 'Asia/Shanghai' }, totals: { calls: 0, tokensIn: 0, tokensOut: 0, totalTokens: 0, durationMs: 0, costEstimate: 0 }, byExecutor: [], byDay: [], byTicket: [] } }));
 };
 
-test('五个一级入口，设置固定在左下', async ({ page }) => {
+test('侧栏保留四个一级入口，Agents 与设置收进左下角折叠菜单', async ({ page }) => {
   await prepare(page);
   await page.goto('/');
 
   const nav = page.locator('.sa-sidebar nav.sa-nav[aria-label="主导航"] .sa-nav-item');
-  await expect(nav).toHaveCount(6);
-  await expect(nav).toHaveText(['工作台', '项目', '运行', '定时任务', '产物', 'Agents']);
+  await expect(nav).toHaveCount(4);
+  await expect(nav).toHaveText(['工作台', '项目', '运行与产物', '定时任务']);
   await expect(page.getByRole('button', { name: '更多', exact: true })).toHaveCount(0);
   // 宽屏导航必须是图标 + 文字，不能只剩纯图标轨。
   const workbenchLabel = nav.first().locator('span').first();
   await expect(workbenchLabel).toBeVisible();
   expect((await workbenchLabel.boundingBox())?.width || 0).toBeGreaterThan(20);
-  await expect(page.getByRole('button', { name: '设置', exact: true })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: '设置', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Agents', exact: true })).toHaveCount(0);
 
+  const fold = page.locator('.sa-side-fold-toggle');
+  await expect(fold).toHaveAttribute('aria-expanded', 'false');
   const workbench = await page.getByRole('button', { name: '工作台', exact: true }).boundingBox();
-  const settings = await page.getByRole('button', { name: '设置', exact: true }).boundingBox();
-  expect(settings?.y || 0).toBeGreaterThan((workbench?.y || 0) + 120);
+  const foldBox = await fold.boundingBox();
+  expect(foldBox?.y || 0).toBeGreaterThan((workbench?.y || 0) + 120);
 
-  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await fold.click();
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
+  const menu = page.getByRole('menu', { name: '更多入口' });
+  await expect(menu.getByRole('menuitem')).toHaveText(['Agents', '设置']);
+  await menu.getByRole('menuitem', { name: '设置', exact: true }).click();
   await expect(page.locator('.sa-settings-page')).toBeVisible();
-  await expect(page.getByRole('button', { name: '设置', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('menu', { name: '更多入口' })).toHaveCount(0);
+  await page.getByRole('button', { name: /展开更多入口/ }).click();
+  await expect(page.getByRole('menuitem', { name: '设置', exact: true })).toHaveClass(/active/);
+  await page.getByRole('menuitem', { name: 'Agents', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
 });
 
 test('旧地址落到对应页面，Agents 二级 tab 承载工具、技能与记忆', async ({ page }) => {
@@ -76,7 +87,7 @@ test('旧地址落到对应页面，Agents 二级 tab 承载工具、技能与�
   await page.goto('/?view=reports');
   await expect(page.getByRole('heading', { name: '产物', exact: true })).toBeVisible();
   await expect(page.getByRole('tab', { name: '产物', exact: true })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('button', { name: '产物', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('button', { name: '运行与产物', exact: true })).toHaveAttribute('aria-current', 'page');
 
   await page.goto('/?view=memory');
   await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
@@ -129,9 +140,13 @@ test('390px 左栏收成 56px 图标轨，页面不横向滚动', async ({ page 
   await page.goto('/');
   await expect(page.locator('.sa-sidebar')).toHaveCSS('width', '56px');
   await expect(page.getByRole('button', { name: '打开导航' })).toHaveCount(0);
-  for (const name of ['工作台', '项目', '运行', '定时任务', '产物', 'Agents', '设置']) {
+  for (const name of ['工作台', '项目', '运行与产物', '定时任务']) {
     await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
   }
+  await expect(page.getByRole('button', { name: '设置', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: /更多入口/ }).click();
+  await expect(page.getByRole('menuitem', { name: 'Agents', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: '设置', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
