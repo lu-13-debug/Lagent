@@ -7,6 +7,14 @@ import path from 'node:path';
 const read = (dir, file) => fs.readFileSync(path.join(dir, file), 'utf8');
 const exists = (dir, file) => fs.existsSync(path.join(dir, file));
 const occurrences = (value, needle) => value.split(needle).length - 1;
+const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// HTML 验收只看结构语义，不绑死属性顺序、引号或额外 class；模型写 <h1 class="title"> 也算对。
+const hasTagText = (html, tag, text) => new RegExp(`<${tag}\\b[^>]*>\\s*${escapeRegExp(text)}\\s*<\\/${tag}>`, 'i').test(html);
+const countTags = (html, tag) => (html.match(new RegExp(`<${tag}\\b`, 'gi')) || []).length;
+const countClassTags = (html, tag, className) => (html.match(new RegExp(
+  `<${tag}\\b(?=[^>]*\\bclass\\s*=\\s*(?:"[^"]*\\b${escapeRegExp(className)}\\b[^"]*"|'[^']*\\b${escapeRegExp(className)}\\b[^']*'))[^>]*>`,
+  'gi'
+)) || []).length;
 const csv = value => value.trim().split(/\r?\n/).map(line => line.split(','));
 const tsv = value => value.trim().split(/\r?\n/).map(line => line.split('\t'));
 
@@ -183,12 +191,13 @@ export const LIVE_TASKS = Object.freeze([
   task({
     id: 'live-slides-title', name: '开场与议程两页', category: 'slides', deliverable: 'title.html',
     goal: '在当前目录创建 title.html。包含至少两个 <section>；第一个 section 里的 <h1> 文本是 "Quarterly Review"；第二个 section 包含 "Agenda"。不要引用外部资源，只写这个文件，不要运行命令。',
-    criteria: ['title.html 存在', '至少两个 section', '包含 Quarterly Review 与 Agenda'],
+    criteria: ['title.html 存在', '至少两个 section', '包含 Quarterly Review 与 Agenda（标题允许带属性）'],
     actions: [{ write: { path: 'title.html', content: '<main><section><h1>Quarterly Review</h1></section><section><h1>Agenda</h1></section></main>\n' } }],
-    expect: ctx => exists(ctx.dir, 'title.html')
-      && occurrences(read(ctx.dir, 'title.html'), '<section') >= 2
-      && /<h1>\s*Quarterly Review\s*<\/h1>/.test(read(ctx.dir, 'title.html'))
-      && read(ctx.dir, 'title.html').includes('Agenda')
+    expect: ctx => {
+      if (!exists(ctx.dir, 'title.html')) return false;
+      const html = read(ctx.dir, 'title.html');
+      return countTags(html, 'section') >= 2 && hasTagText(html, 'h1', 'Quarterly Review') && html.includes('Agenda');
+    }
   }),
   task({
     id: 'live-slides-four', name: '四页收尾', category: 'slides', deliverable: 'four.html',
@@ -202,35 +211,37 @@ export const LIVE_TASKS = Object.freeze([
   task({
     id: 'live-slides-agenda', name: '议程列表页', category: 'slides', deliverable: 'agenda.html',
     goal: '在当前目录创建 agenda.html。包含一个 <ol> 有序列表，列表里有三个 <li>，文本依次为 Plan、Build、Ship。不要引用外部资源，只写这个文件，不要运行命令。',
-    criteria: ['agenda.html 存在', '包含 ol 列表', '三个 li 依次为 Plan/Build/Ship'],
+    criteria: ['agenda.html 存在', '包含 ol 列表', '三个 li 依次为 Plan/Build/Ship（允许 li 带属性）'],
     actions: [{ write: { path: 'agenda.html', content: '<main><section><h1>Agenda</h1><ol><li>Plan</li><li>Build</li><li>Ship</li></ol></section></main>\n' } }],
     expect: ctx => {
       if (!exists(ctx.dir, 'agenda.html')) return false;
       const html = read(ctx.dir, 'agenda.html');
-      return /<ol[\s>]/.test(html) && occurrences(html, '<li') >= 3
+      return /<ol\b/i.test(html) && countTags(html, 'li') >= 3
         && html.indexOf('Plan') < html.indexOf('Build') && html.indexOf('Build') < html.indexOf('Ship');
     }
   }),
   task({
     id: 'live-slides-theme', name: '内联样式幻灯片', category: 'slides', deliverable: 'theme.html',
     goal: '在当前目录创建 theme.html。包含一个 <style> 块，里面有 ".slide" 选择器；至少两个 <section class="slide"> 元素；页面包含 "Contrast"。不要引用外部资源，只写这个文件，不要运行命令。',
-    criteria: ['theme.html 存在', '包含 .slide 样式', '两个带 class 的 section 且包含 Contrast'],
+    criteria: ['theme.html 存在', '包含 .slide 样式', '两个 class 含 slide 的 section（允许属性顺序与引号差异）且包含 Contrast'],
     actions: [{ write: { path: 'theme.html', content: '<style>.slide { padding: 24px; }</style><main><section class="slide"><h1>Contrast</h1></section><section class="slide"><h1>End</h1></section></main>\n' } }],
-    expect: ctx => exists(ctx.dir, 'theme.html')
-      && read(ctx.dir, 'theme.html').includes('<style')
-      && read(ctx.dir, 'theme.html').includes('.slide')
-      && occurrences(read(ctx.dir, 'theme.html'), '<section class="slide"') >= 2
-      && read(ctx.dir, 'theme.html').includes('Contrast')
+    expect: ctx => {
+      if (!exists(ctx.dir, 'theme.html')) return false;
+      const html = read(ctx.dir, 'theme.html');
+      return html.includes('<style') && html.includes('.slide')
+        && countClassTags(html, 'section', 'slide') >= 2 && html.includes('Contrast');
+    }
   }),
   task({
     id: 'live-slides-summary', name: '要点总结页', category: 'slides', deliverable: 'summary.html',
     goal: '在当前目录创建 summary.html。包含一个 <section>；section 里有 <h2>Summary</h2>；包含一个 <ul>，列表至少有 3 个 <li>。不要引用外部资源，只写这个文件，不要运行命令。',
-    criteria: ['summary.html 存在', '包含 h2 Summary', '至少三个 li'],
+    criteria: ['summary.html 存在', '包含 h2 Summary（允许带属性）', '至少三个 li'],
     actions: [{ write: { path: 'summary.html', content: '<main><section><h2>Summary</h2><ul><li>Fast</li><li>Small</li><li>Safe</li></ul></section></main>\n' } }],
-    expect: ctx => exists(ctx.dir, 'summary.html')
-      && /<h2>\s*Summary\s*<\/h2>/.test(read(ctx.dir, 'summary.html'))
-      && /<ul[\s>]/.test(read(ctx.dir, 'summary.html'))
-      && occurrences(read(ctx.dir, 'summary.html'), '<li') >= 3
+    expect: ctx => {
+      if (!exists(ctx.dir, 'summary.html')) return false;
+      const html = read(ctx.dir, 'summary.html');
+      return hasTagText(html, 'h2', 'Summary') && /<ul\b/i.test(html) && countTags(html, 'li') >= 3;
+    }
   }),
 
   // ---------------------------------------------------------------- code

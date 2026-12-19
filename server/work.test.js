@@ -82,7 +82,7 @@ test('Work契约字段、命令幂等、输入校验及严格投影', t => {
   const ticket = f.engine.command({ text: '检查留存', clientRequestId: 'once' });
   assert.equal(f.engine.command({ text: ' 检查留存 ', clientRequestId: 'once' }).id, ticket.id);
   assert.throws(() => f.engine.command({ text: '不同指令', clientRequestId: 'once' }), { status: 409 });
-  assert.deepEqual(Object.keys(ticket).sort(), ['acceptance', 'attention', 'chainRootId', 'contract', 'createdAt', 'executor', 'handoff', 'handoffChildId', 'handoffDepth', 'handoffSummary', 'id', 'parentTicketId', 'planId', 'planStep', 'planTotal', 'preview', 'source', 'stage', 'status', 'summary', 'title', 'updatedAt', 'verify']);
+  assert.deepEqual(Object.keys(ticket).sort(), ['acceptance', 'attention', 'chainRootId', 'contract', 'createdAt', 'diagnosis', 'executor', 'handoff', 'handoffChildId', 'handoffDepth', 'handoffSummary', 'id', 'parentTicketId', 'planId', 'planStep', 'planTotal', 'preview', 'source', 'stage', 'status', 'summary', 'title', 'updatedAt', 'verify']);
   const bootstrap = f.engine.bootstrap();
   assert.deepEqual(Object.keys(bootstrap).sort(), ['activeProfile', 'agents', 'attention', 'capabilities', 'conversations', 'externalExecutors', 'lagent', 'plans', 'policy', 'profiles', 'projects', 'queue', 'tickets', 'tools', 'workspace']);
   assert.deepEqual(bootstrap.projects, []);

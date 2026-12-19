@@ -3000,6 +3000,44 @@ html[data-theme="dark"] .sa-newchat kbd {
   overflow-wrap: anywhere;
 }
 
+.sa-diagnosis {
+  padding: 10px 12px;
+  border-radius: var(--sa-r-md);
+  border-left: 3px solid var(--sa-danger);
+  background: var(--sa-danger-soft);
+  font-size: var(--sa-fs-xs);
+  line-height: 1.6;
+  color: var(--sa-text);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sa-diagnosis p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.sa-diagnosis-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sa-diagnosis-head code {
+  font-size: var(--sa-fs-2xs);
+  color: var(--sa-text-3);
+}
+
+.sa-diagnosis-head span {
+  color: var(--sa-text-3);
+}
+
+.sa-diagnosis-hint {
+  color: var(--sa-text-2);
+}
+
 /* 权限确认弹窗：路径可能很长，等宽 + 换行，不撑破弹窗。 */
 
 /* 执行前确认：原来的收件箱卡片搬进了弹窗，一次只问一条。 */

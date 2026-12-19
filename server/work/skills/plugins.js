@@ -79,15 +79,18 @@ function catalogOf(payload) {
   return [];
 }
 
-export function createPluginService({ environment = process.env, now = Date.now, spawnImpl } = {}) {
+export function createPluginService({ environment = process.env, home = '', now = Date.now, spawnImpl } = {}) {
   let cache = null;
+  // 云端每个账号有自己的 home：插件 CLI 的读写也必须落在这个 home，避免跨账号共享插件目录。
+  const baseEnv = environment || process.env;
+  const scopedEnv = home ? { ...baseEnv, HOME: home, USERPROFILE: home } : baseEnv;
   const entry = () => {
-    const found = findClaudeCodeCli(environment);
+    const found = findClaudeCodeCli(scopedEnv);
     if (!found) throw workError('未找到 Claude Code CLI，请先安装并登录 Claude Code', 503);
     return found;
   };
   const resolveEntry = () => (spawnImpl ? { binary: 'claude', prefix: [] } : entry());
-  const invoke = async (args, options) => runClaude(resolveEntry(), args, { environment, spawnImpl, ...options });
+  const invoke = async (args, options) => runClaude(resolveEntry(), args, { environment: scopedEnv, spawnImpl, ...options });
 
   async function list({ refresh = false } = {}) {
     if (!refresh && cache && now() - cache.at < CACHE_MS) return cache.value;

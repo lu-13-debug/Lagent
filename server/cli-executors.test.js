@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { Store } from './store.js';
 import { codexExecutor, parseCodexOutput } from './work/executors/codex.js';
 import { claudeCodeExecutor, parseClaudeOutput } from './work/executors/claude-code.js';
-import { cliEnvironment, createCliExecutor, normalizeCliInput, writablePrompt } from './work/executors/cli.js';
+import { cliEnvironment, createCliExecutor, normalizeCliInput, readOnlyPrompt, writablePrompt } from './work/executors/cli.js';
 import { createTempDir, removeTempDir } from './test-temp.js';
 
 async function waitFor(predicate, message = '等待条件超时', timeoutMs = 2500) {
@@ -145,6 +145,17 @@ test('可写模式的提示词要求优先用命令行验证，避免自启服�
   assert.match(prompt, /测试、构建等命令行命令/);
 });
 
+test('CLI 提示词要求在缺材料或歧义时说明缺口并请用户确认，不得编造', () => {
+  for (const prompt of [
+    writablePrompt({ prompt: '整理资料', maxTurns: 60 }),
+    readOnlyPrompt({ prompt: '分析资料', maxTurns: 10 })
+  ]) {
+    assert.match(prompt, /关键文件缺失、数据矛盾或需求有歧义/);
+    assert.match(prompt, /请用户确认/);
+    assert.match(prompt, /不得编造缺失内容/);
+  }
+});
+
 test('CLI 单步可覆盖默认超时，且有安全上下限', () => {
   assert.equal(normalizeCliInput({ prompt: '大项目收尾', timeoutMs: 5_400_000 }).timeoutMs, 5_400_000);
   assert.equal(normalizeCliInput({ prompt: '普通任务' }).timeoutMs, undefined);
@@ -232,9 +243,9 @@ test('E2 Claude Code 固定 stream-json argv 并只投影摘要/usage/错误', a
   const saved = store.get('task', task.id);
   assert.equal(invocation.executable, resolve(binary));
   assert.deepEqual(invocation.args.slice(0, 6), ['-p', '--output-format', 'stream-json', '--verbose', '--max-turns', '7']);
-  assert.deepEqual(invocation.args.slice(6, 8), ['--permission-mode', 'plan']);
-  assert.equal(invocation.args.length, 9);
-  assert.match(invocation.args[8], /不得修改、创建、删除或重命名文件/);
+  assert.deepEqual(invocation.args.slice(6, 10), ['--permission-mode', 'plan', '--permission-prompts', 'none']);
+  assert.equal(invocation.args.length, 11);
+  assert.match(invocation.args[10], /不得修改、创建、删除或重命名文件/);
   assert.equal(saved.artifacts.cli.summary, '只读摘要');
   assert.deepEqual(saved.artifacts.cli.usage, {
     input_tokens: 10,
@@ -247,7 +258,7 @@ test('E2 Claude Code 固定 stream-json argv 并只投影摘要/usage/错误', a
   assert.doesNotMatch(JSON.stringify(saved.artifacts), /private chain|private-session|secret\.txt/);
 });
 
-test('E2 Claude Code 完全权限跳过逐次确认，工作区权限仍走 acceptEdits', async t => {
+test('E2 Claude Code 完全权限跳过逐次确认，工作区权限走 auto 且不等待交互确认', async t => {
   const { dir, binary, store } = fixture(t);
   const runs = [];
   const make = () => claudeCodeExecutor({
@@ -270,7 +281,8 @@ test('E2 Claude Code 完全权限跳过逐次确认，工作区权限仍走 acce
   const workspace = run('workspace', 'workspace');
   await waitFor(() => store.get('task', workspace.id)?.status === 'completed');
   const mode = runs[1].indexOf('--permission-mode');
-  assert.equal(runs[1][mode + 1], 'acceptEdits');
+  assert.equal(runs[1][mode + 1], 'auto');
+  assert.ok(runs[1].includes('--permission-prompts'));
   assert.ok(!runs[1].includes('--dangerously-skip-permissions'));
 });
 

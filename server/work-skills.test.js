@@ -275,6 +275,28 @@ test('技能正文超过单篇上限时截断，避免一次吞掉整篇', async
   }
 });
 
+test('官方办公技能的多层目录可以预览，超过上限的嵌套仍被拒绝', async () => {
+  process.env.LAGENT_SKILL_ALLOW_LOCAL = '1';
+  const { root, sourcePath, db, service } = fixture();
+  try {
+    const schemaDir = join(sourcePath, 'scripts', 'office', 'schemas', 'ecma', 'fouth-edition');
+    mkdirSync(schemaDir, { recursive: true });
+    writeFileSync(join(schemaDir, 'opc-relationships.xsd'), '<xsd/>');
+    const preview = await service.preview({ localPath: sourcePath });
+    assert.equal(preview.name, 'demo-skill');
+    assert.ok(preview.files.some(file => file.path === 'scripts/office/schemas/ecma/fouth-edition/opc-relationships.xsd'));
+
+    const tooDeep = join(sourcePath, ...Array.from({ length: 9 }, (_, index) => `d${index + 1}`));
+    mkdirSync(tooDeep, { recursive: true });
+    writeFileSync(join(tooDeep, 'file.txt'), 'x');
+    await assert.rejects(() => service.preview({ localPath: sourcePath }), /技能目录层级过深/);
+  } finally {
+    delete process.env.LAGENT_SKILL_ALLOW_LOCAL;
+    db.close();
+    removeTempDir(root);
+  }
+});
+
 test('技能安装期审查：列出权限，高风险默认不启用', () => {
   const root = createTempDir('lagent-skill-review-');
   mkdirSync(join(root, 'scripts'), { recursive: true });

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { runLiveEval, teamStepsFor } from './live-runner.js';
 import { LIVE_TASKS, liveSummary } from './live.js';
@@ -84,4 +85,26 @@ test('team 模式：默认协作执行器避开主执行器，可指定不同协
   assert.deepEqual(fallback[1].verify, task.verify, '验收留在复核步骤，避免主执行自验');
   const custom = teamStepsFor(task, { executorId: 'claude-code', teammateId: 'codex' });
   assert.deepEqual(custom.map(step => step.executorId), ['claude-code', 'codex']);
+});
+
+test('幻灯片验收允许属性顺序、引号与额外 class 差异，仍拒绝缺少 slide 类的页面', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lagent-live-slides-'));
+  const taskOf = id => LIVE_TASKS.find(item => item.id === id);
+  try {
+    fs.writeFileSync(path.join(dir, 'theme.html'), '<style>.slide{}</style><section id="s1" class=\'slide title\'><h1>Contrast</h1></section><section data-x="1" class="slide"><h1>End</h1></section>', 'utf8');
+    assert.equal(taskOf('live-slides-theme').expect({ dir }), true);
+    fs.writeFileSync(path.join(dir, 'theme.html'), '<style>.slide{}</style><section class="slide"><h1>Contrast</h1></section><section><h1>End</h1></section>', 'utf8');
+    assert.equal(taskOf('live-slides-theme').expect({ dir }), false);
+
+    fs.writeFileSync(path.join(dir, 'title.html'), '<section><h1 class="t">Quarterly Review</h1></section><section><h1>Agenda</h1></section>', 'utf8');
+    assert.equal(taskOf('live-slides-title').expect({ dir }), true);
+
+    fs.writeFileSync(path.join(dir, 'summary.html'), '<section><h2 id="s">Summary</h2><ul><li class="x">Fast</li><li>Small</li><li>Safe</li></ul></section>', 'utf8');
+    assert.equal(taskOf('live-slides-summary').expect({ dir }), true);
+
+    fs.writeFileSync(path.join(dir, 'agenda.html'), '<section><ol class="steps"><li class="a">Plan</li><li>Build</li><li>Ship</li></ol></section>', 'utf8');
+    assert.equal(taskOf('live-slides-agenda').expect({ dir }), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

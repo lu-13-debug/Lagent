@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import http from 'node:http';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -367,4 +367,45 @@ test('图片附件以视觉输入提供给模型，而不是只给文件名', as
   assert.match(ctx.images[0].mime, /^image\//);
   assert.ok(existsSync(ctx.images[0].path), '图片文件必须真实存在，供模型执行器读取');
   assert.match(ctx.block, /图像/);
+});
+
+test('索引写入失败会回滚新增与删除，清理临时文件，并在恢复后可重试', async t => {
+  const root = createTempDir('lagent-attachments-index-');
+  const projectPath = path.join(root, 'project');
+  mkdirSync(projectPath, { recursive: true });
+  const dataDir = path.join(root, 'data');
+  const indexFile = path.join(dataDir, 'attachments', 'index.json');
+  const projectOf = id => (id === 'p1' ? { id: 'p1', name: '演示项目', path: projectPath, remote: false } : null);
+  const attachments = createAttachmentService({ dataDir, projectOf, now: () => '2026-12-19T00:00:00.000Z' });
+  t.after(() => removeTempDir(root));
+
+  mkdirSync(indexFile, { recursive: true });
+  await assert.rejects(attachments.add({ projectId: 'p1', taskId: 't1', name: 'a.txt', mime: 'text/plain', buffer: text('alpha') }));
+  assert.deepEqual(await attachments.list({ projectId: 'p1', taskId: 't1' }), [], '写入失败的新增不留在内存索引');
+  const blobDir = path.join(projectPath, '.lagent', 'attachments', 't1');
+  assert.deepEqual(existsSync(blobDir) ? readdirSync(blobDir) : [], [], '写入失败时清理本次新建的 blob');
+  assert.deepEqual(readdirSync(path.dirname(indexFile)).filter(name => name.endsWith('.tmp')), [], '失败时清理临时索引文件');
+
+  rmSync(indexFile, { recursive: true, force: true });
+  const added = await attachments.add({ projectId: 'p1', taskId: 't1', name: 'b.txt', mime: 'text/plain', buffer: text('beta') });
+  assert.equal(added.attachment.name, 'b.txt');
+  assert.equal(existsSync(indexFile), true, '前一次失败不应让后续保存永久失效');
+
+  const backup = readFileSync(indexFile, 'utf8');
+  rmSync(indexFile, { force: true });
+  mkdirSync(indexFile, { recursive: true });
+  await assert.rejects(attachments.remove(added.attachment.id));
+  const still = await attachments.list({ projectId: 'p1', taskId: 't1' });
+  assert.equal(still.length, 1, '删除写索引失败时恢复内存记录');
+  assert.equal(still[0].id, added.attachment.id);
+  assert.equal(existsSync(path.join(projectPath, added.attachment.storedPath)), true, '删除写索引失败时不清理 blob');
+
+  rmSync(indexFile, { recursive: true, force: true });
+  writeFileSync(indexFile, backup);
+  const reloaded = createAttachmentService({ dataDir, projectOf });
+  assert.equal((await reloaded.list({ projectId: 'p1', taskId: 't1' })).length, 1, '重启后能读到成功保存的索引');
+  assert.equal((await reloaded.remove(added.attachment.id)).removed, true);
+  assert.equal(existsSync(path.join(projectPath, added.attachment.storedPath)), false);
+  const restarted = createAttachmentService({ dataDir, projectOf });
+  assert.deepEqual(await restarted.list({ projectId: 'p1', taskId: 't1' }), []);
 });

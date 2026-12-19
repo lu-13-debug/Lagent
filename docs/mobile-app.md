@@ -27,7 +27,7 @@ Lagent 的手机端由两部分组成：
 
 ## 构建
 
-需要 JDK 17 或更高、Android SDK（platform 34 + build-tools 34.0.0）、Gradle 8.9。
+需要 JDK 17 或更高、Android SDK（platform 34 + build-tools 34.0.0）、Gradle 8.9。Gradle 8.9 与签名密钥放在 `mobile/android-build/`（不入库）：`mobile/android-build/gradle-8.9/bin/gradle`、`mobile/android-build/lagent-release.jks`。
 
 ```bash
 export ANDROID_HOME="$LOCALAPPDATA/Android/Sdk"
@@ -40,7 +40,7 @@ export ANDROID_SDK_ROOT="$ANDROID_HOME"
 签名信息放在 `mobile/android/keystore.properties`（已在 `.gitignore` 里），格式：
 
 ```properties
-storeFile=D:/android-build/lagent-release.jks
+storeFile=D:/lagent/lagent-develop/mobile/android-build/lagent-release.jks
 storePassword=****
 keyAlias=lagent
 keyPassword=****

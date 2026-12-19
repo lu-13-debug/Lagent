@@ -11,7 +11,7 @@ export const APPROVAL_STATUS = Object.freeze({
   cancelled: 'cancelled'
 });
 
-export const APPROVAL_KINDS = Object.freeze(['ticket', 'run', 'tool', 'command', 'write', 'network', 'secret', 'access']);
+export const APPROVAL_KINDS = Object.freeze(['ticket', 'run', 'tool', 'command', 'write', 'network', 'secret', 'access', 'permission']);
 export const APPROVAL_OPTIONS = Object.freeze(['allow_once', 'allow_session', 'allow_always', 'deny']);
 export const P0_DECISIONS = Object.freeze(['allow_once', 'deny']);
 export const GRANT_NOT_ENABLED = 'GRANT_NOT_ENABLED';

@@ -21,6 +21,9 @@ import { buildPreview, previewQuestion } from './risk.js';
 import { coordinatorPrompt, crossTestPrompt, isReadOnlyGoal, synthesisPrompt } from './managed-prompts.js';
 import { normalizeVerify, runVerify } from './verify.js';
 import { recoverInterruptedTickets } from './restart-recovery.js';
+import { classifyFailure } from './failure-diagnosis.js';
+import { buildTicketTrace } from './ticket-trace.js';
+import { permissionEscalation, permissionEscalationApproval } from './permission-broker.js';
 import { cliWritable, projectModeOf } from './writable.js';
 import { cleanImageInputs } from './image-inputs.js';
 import { critiqueResult } from '../critic.js';
@@ -148,7 +151,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
   const memoryInjection = options.memoryInjection || createMemoryInjection({ store, memoryNotes, memoryPages, minConfidence: options.memoryMinConfidence });
   const library = createLibrarySync(db, { projects, memory });
   const skillService = options.skills || createSkillService(db, { projects, home: options.home, env });
-  const pluginService = options.plugins || createPluginService({ environment: env });
+  const pluginService = options.plugins || createPluginService({ environment: env, home: options.home });
   // 自建插件市场：目录可来自远端服务，安装与注册表落当前账号/项目。
   const marketBridge = options.marketBridge || createMarketBridge({ db, projects, store, options, env, now });
   const marketService = marketBridge.marketService;
@@ -767,14 +770,14 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     return outcome.team;
   };
   // 报告的归属信息在写入时固化，报告中心不必每次回溯工单；旧报告仍可按 ticketId 回查。
-  const makeReport = (ticket,assignment,kind,summary,artifacts) => ({
+  const makeReport = (ticket,assignment,kind,summary,artifacts,diagnosis) => ({
     id:randomUUID(),
     ticketId:ticket.id,
     assignmentId:assignment?.id,
     kind,
     summary:(kind==='ready'&&typeof artifacts?.cli?.summary==='string'&&artifacts.cli.summary.trim()?artifacts.cli.summary.trim().slice(0,4000):summary),
     artifacts,
-    createdAt:now(),
+    createdAt:now(),...(diagnosis?{diagnosis}:{}),
     ...(ticket.conversationId?{conversationId:ticket.conversationId}:{}),
     ...(ticket.turnId?{turnId:ticket.turnId}:{}),
     ...(ticket.role?{role:ticket.role}:{}),
@@ -802,10 +805,10 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     const activeId=assignment?.executor||ticket.executor||'terminal';
     const active=executors.resolve(activeId);
     const status=forcedStatus||'failed';
-    const summary=status==='blocked'?'执行器启动受阻，未进入执行':`${launchLabel(activeId,active||{name:'执行器',kind:'terminal'},current)}启动失败，已停止重试`;
-    const next={...current,status,stage:status==='blocked'?'launch':'result',attention:undefined,summary,updatedAt:now()};
+    const summary=status==='blocked'?'执行器启动受阻，未进入执行':`${launchLabel(activeId,active||{name:'执行器',kind:'terminal'},current)}启动失败，已停止重试`; const diagnosis=classifyFailure({error:error?.message||safe,summary});
+    const next={...current,status,stage:status==='blocked'?'launch':'result',attention:undefined,summary,diagnosis,updatedAt:now()};
     const run=assignment?{...assignment,status,endedAt:now(),error:safe}:null;
-    write(next,...(run?[['assignment',run],['report',makeReport(next,run,status,summary)]]:[]));
+    write(next,...(run?[['assignment',run],['report',makeReport(next,run,status,summary,undefined,diagnosis)]]:[]));
     if(next.planId&&Number.isSafeInteger(next.planStep))advancePlan(next.planId);
     audit(ticket.id,'launch',activeId,status,safe);
   }
@@ -1021,7 +1024,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       }
     }
     let status = {running:'working',awaiting_approval:'awaiting_review',completed:'completed',failed:'failed',cancelled:'cancelled'}[task.status];
-    const approvalSnapshot=status==='awaiting_review'?active.approval?.(task):undefined;
+    let approvalSnapshot=status==='awaiting_review'?active.approval?.(task):undefined;
     if(!status || (ticket.status===status&&assignment.sessionId===task.id&&JSON.stringify(approvalSnapshot)===JSON.stringify(ticket.approvalSnapshot)))return;
     // 完成不等于交付：契约里写了「必须落盘」的文件，缺一个就不能对外报完成。
     // 这条检查只对声明了 deliverables 的任务生效，旧工单行为不变。
@@ -1056,10 +1059,11 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     })();
     const failureSummary = missing.length
       ? `缺少交付文件：${missing.slice(0, 6).join('、')}${missing.length > 6 ? ` 等 ${missing.length} 个` : ''}`
-      : String(task.error||`${label}执行失败`);
+      : String(task.error||`${label}执行失败`); const diagnosis=status==='failed'?classifyFailure({error:task.error,summary:failureSummary,missing,artifacts:task.artifacts,activity:task.activity}):undefined;
+    const escalation=diagnosis?permissionEscalation({diagnosis,ticket,task,activeId,active}):null; if(escalation){status='awaiting_review';approvalSnapshot=escalation;} if(escalation&&ticket.status==='awaiting_review'&&assignment.sessionId===task.id&&JSON.stringify(approvalSnapshot)===JSON.stringify(ticket.approvalSnapshot))return;
     const summary=status==='failed'?failureSummary.slice(0,400):{
       working:`${label}执行中`,
-      awaiting_review:task.accessRequest?accessPrompt(task.accessRequest):`${label}等待确认`,
+      awaiting_review:approvalSnapshot?.kind==='permission'?'执行被权限策略拦截，等待你批准以完全权限重试':(task.accessRequest?accessPrompt(task.accessRequest):`${label}等待确认`),
       completed:activeId==='window'?(typeof task.report?.summary==='string'&&task.report.summary.trim()?task.report.summary.trim():'窗口指令已发送'):tool?toolSummary:terminal?'终端命令执行完成':activeId==='model'?(typeof task.artifacts?.cli?.summary==='string'&&task.artifacts.cli.summary.trim()?task.artifacts.cli.summary.trim().slice(0,200):'模型 Agent 执行完成'):cli?(typeof task.artifacts?.cli?.summary==='string'&&task.artifacts.cli.summary.trim()?task.artifacts.cli.summary.trim().slice(0,300):typeof task.report?.summary==='string'&&task.report.summary.trim()?task.report.summary.trim().slice(0,300):`${label}执行完成`):'分析报告已生成',
       cancelled:`${label}已停止`
     }[status];
@@ -1067,23 +1071,23 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     // 旧按钮仍可走 permissionDecision / action，审批只是同一事实的另一个入口。
     let approvalId=ticket.approvalId;
     if(approvals&&status==='awaiting_review'){
-      const access=task.accessRequest;
+      const access=task.accessRequest, escalated=approvalSnapshot?.kind==='permission', extra=escalated?permissionEscalationApproval(approvalSnapshot):{};
       const created=requestApproval({
         threadId:ticket.conversationId||ticket.id,
         ticketId:ticket.id,
-        kind:access?'access':'ticket',
-        ...(access?.id?{requestId:String(access.id).slice(0,120)}:{}),
+        kind:escalated?'permission':access?'access':'ticket',
+        ...(escalated?{requestId:approvalSnapshot.requestId}:access?.id?{requestId:String(access.id).slice(0,120)}:{}),
         executor:activeId,
         title:ticket.title,
         summary,
         options:['allow_once','deny'],
-        risk:'medium',
-        ...(access?{input:{path:String(access.path||'').slice(0,300),mode:access.mode,...(access.ruleId?{ruleId:String(access.ruleId).slice(0,80)}:{}),...(access.ruleReason?{reason:String(access.ruleReason).slice(0,300)}:{})},scope:{path:String(access.path||'').slice(0,300)}}:{})
+        risk:escalated?'high':'medium',
+        ...(escalated?{input:extra.input,scope:extra.scope}:access?{input:{path:String(access.path||'').slice(0,300),mode:access.mode,...(access.ruleId?{ruleId:String(access.ruleId).slice(0,80)}:{}),...(access.ruleReason?{reason:String(access.ruleReason).slice(0,300)}:{})},scope:{path:String(access.path||'').slice(0,300)}}:{})
       });
       if(created?.id)approvalId=created.id;
     }
     const finished=['completed','failed','cancelled'].includes(status);
-    const next={...ticket,status,...(approvalId?{approvalId}:{}),stage:status==='awaiting_review'?(task.steps?.[task.currentStep]?.id||(terminal||cli||tool?'approval':'plan')):finished?'result':terminal?'terminal':cli?'cli':tool?'tool':'terminal',summary,updatedAt:now(),approvalSnapshot,attention:status==='awaiting_review'?(task.accessRequest?accessReview(task.accessRequest):review(summary)):undefined};
+    const next={...ticket,status,...(approvalId?{approvalId}:{}),stage:status==='awaiting_review'?(task.steps?.[task.currentStep]?.id||(terminal||cli||tool?'approval':'plan')):finished?'result':terminal?'terminal':cli?'cli':tool?'tool':'terminal',summary,diagnosis,updatedAt:now(),approvalSnapshot,attention:status==='awaiting_review'?(approvalSnapshot?.kind==='permission'?{...review(summary,'允许完全权限重试','拒绝'),kind:'permission',permission:'full',fromPermission:approvalSnapshot.from}:(task.accessRequest?accessReview(task.accessRequest):review(summary))):undefined};
     const run={...assignment,status,sessionId:task.id,...(status==='working'?{heartbeatAt:now()}:{}),...(finished?{endedAt:now()}: {})};
     const kind={awaiting_review:'waiting',completed:'ready',failed:'failed',cancelled:'dropped'}[status];
     const artifacts={taskId:task.id,...(status==='completed'&&task.report?{report:task.report}:{}),...(terminal&&task.artifacts?.terminal?{terminal:task.artifacts.terminal}:{}),...(cli&&task.artifacts?.cli?{cli:task.artifacts.cli}:{}),...(tool&&task.artifacts?.[activeId]?{[activeId]:task.artifacts[activeId]}:{})};
@@ -1091,7 +1095,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     // 不会在并行协作方还没跑完、验收还没结束时提前把验收/汇总步骤放出去。
     const verifyClaimed=finished&&status==='completed'&&autoVerify&&!next.verifyDeferred&&!next.acceptance&&Boolean(next.officeArtifacts?.length||next.verify||next.role==='verify');
     if(verifyClaimed)verifyingTickets.add(next.id);
-    write(next,['assignment',run],...(kind?[['report',makeReport(next,run,kind,summary,artifacts)]]:[]));
+    write(next,['assignment',run],...(kind?[['report',makeReport(next,run,kind,summary,artifacts,diagnosis)]]:[]));
     if (finished && next.planId && Number.isSafeInteger(next.planStep)) {
       // ticket 的 summary 往往被压到 300 字，直接写进产物会让下一步只拿到开头。
       // 取执行器报告、CLI 摘要、工具产出里最长的一份，别让短摘要覆盖完整审查意见。
@@ -1254,7 +1258,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
   function markUnverified(ticket, reason) { const stored = db.get('ticket', ticket.id); if (!stored || stored.status !== 'completed' || stored.acceptance) return; const current = { ...stored, ...store.get('work-control', ticket.id) }; const acceptance = { status: 'unverified', passed: null, command: ticket.verify?.command || '', exitCode: null, outputDigest: null, at: now(), reason };
     const summary = `未被真实运行验证：${acceptance.command || '验收步骤没有命令回执'}`; write({ ...current, acceptance, stage: 'verify', summary, updatedAt: now() }); audit(ticket.id, 'verify:auto', ticket.executor, 'unverified', acceptance.command || reason); }
   function commitAcceptance(ticket, acceptance, { unexpected = [] } = {}) { const stored = db.get('ticket', ticket.id); if (!stored || stored.status !== 'completed') return; const current = { ...stored, ...store.get('work-control', ticket.id) }; const evidence = reviewAcceptance(current, acceptance); const failed = acceptance.status !== 'passed' || evidence.verdict === 'reject'; const extra = unexpected.length ? `；deliverables 下发现非办公文件：${unexpected.slice(0, 8).join('、')}` : ''; const summary = (acceptance.status !== 'passed' ? `验收未通过：${acceptance.command}` : evidence.verdict === 'reject' ? `评审未通过：${evidence.issues[0]?.message || acceptance.command}` : `验收通过：${acceptance.command}`) + extra;
-    const next = { ...current, acceptance, review: evidence, stage: 'verify', summary, updatedAt: now(), ...(failed ? { status: 'blocked' } : {}), ...(failed || unexpected.length ? { attention: review(summary) } : { attention: undefined }) }; const assignment = latest(ticket.id); const report = assignment ? [['report', makeReport(next, assignment, failed ? 'failed' : 'ready', summary, { acceptance, review: evidence })]] : []; write(next, ...report);
+    const diagnosis = failed ? classifyFailure({ error: summary, summary }) : undefined; const next = { ...current, acceptance, review: evidence, stage: 'verify', summary, diagnosis, updatedAt: now(), ...(failed ? { status: 'blocked' } : {}), ...(failed || unexpected.length ? { attention: review(summary) } : { attention: undefined }) }; const assignment = latest(ticket.id); const report = assignment ? [['report', makeReport(next, assignment, failed ? 'failed' : 'ready', summary, { acceptance, review: evidence }, diagnosis)]] : []; write(next, ...report);
     audit(ticket.id, 'verify:auto', ticket.executor, failed ? 'failed' : 'passed', acceptance.command); }
   function scheduleAutoVerify(ticket, task, assignment, preclaimed = false) { try { watchOfficeDelivery({ ticket, project: projectContext(ticket.projectChatId)?.project, readTicket: id => db.get('ticket', id), readControl: id => store.get('work-control', id), writeTicket: value => write(value), review, now }); } catch { /* 复核入口失败不影响验收。 */ }
     if (!autoVerify || ticket.verifyDeferred || ticket.acceptance) { if (preclaimed) verifyingTickets.delete(ticket.id); return; }
@@ -1348,9 +1352,9 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       sync(working,assignment,task);active.resume?.(task);
     } catch(error) {
       const status=error.status===400?'blocked':'failed';
-      const summary=error.status===400?error.message:(terminal?'终端命令启动失败':activeId==='workbuddy'?'WorkBuddy 启动失败':activeId==='model'?'Lagent 启动失败':cli?(cliWritable(ticket, db)?'CLI 启动失败':'只读 CLI 启动失败'):tool?`${toolLabel}启动失败`:'分析启动失败');
-      const failed={...working,status,summary,updatedAt:now()};
-      write(failed,['assignment',{...assignment,status,endedAt:now(),error:summary}],['report',makeReport(failed,assignment,status,summary)]);
+      const summary=error.status===400?error.message:(terminal?'终端命令启动失败':activeId==='workbuddy'?'WorkBuddy 启动失败':activeId==='model'?'Lagent 启动失败':cli?(cliWritable(ticket, db)?'CLI 启动失败':'只读 CLI 启动失败'):tool?`${toolLabel}启动失败`:'分析启动失败'); const diagnosis=classifyFailure({error:error?.message||summary,summary});
+      const failed={...working,status,summary,diagnosis,updatedAt:now()};
+      write(failed,['assignment',{...assignment,status,endedAt:now(),error:summary}],['report',makeReport(failed,assignment,status,summary,undefined,diagnosis)]);
       if(failed.planId&&Number.isSafeInteger(failed.planStep))advancePlan(failed.planId);
     }
     return get(ticket.id);
@@ -2818,8 +2822,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         : evidence.verdict==='reject'
           ? `评审未通过：${evidence.issues[0]?.message||acceptance.command}`
           : `验收通过：${acceptance.command}`;
-      const next={...ticket,acceptance,review:evidence,stage:'verify',summary,updatedAt:now(),...(failed?{status:'blocked',attention:review(summary)}:{attention:undefined})};
-      const report=assignment?[['report',makeReport(next,assignment,failed?'failed':'ready',summary,{acceptance,review:evidence})]]:[];
+      const diagnosis=failed?classifyFailure({error:summary,summary}):undefined; const next={...ticket,acceptance,review:evidence,stage:'verify',summary,diagnosis,updatedAt:now(),...(failed?{status:'blocked',attention:review(summary)}:{attention:undefined})};
+      const report=assignment?[['report',makeReport(next,assignment,failed?'failed':'ready',summary,{acceptance,review:evidence},diagnosis)]]:[];
       const result=write(next,...report);
       audit(id,'verify',ticket.executor,failed?'failed':'passed',acceptance.command);
       if(failed&&ticket.planId&&Number.isSafeInteger(ticket.planStep))advancePlan(ticket.planId);
@@ -3924,40 +3928,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     },
     reviewTeamNode(id,nodeId,decision){return mutateTeam(id,task=>reviewTeamNode(task,nodeId,decision));},
     // 一条工单的完整时间线：执行、报告、用量、事件按时间排序，失败时能直接定位到哪一步。
-    ticketTrace(id){
-      const ticket=get(id);
-      const assignments=related('assignment',id);
-      const reports=related('report',id);
-      const usageRows=store.list('work-usage').filter(row=>row.ticketId===id);
-      const events=store.list('work-event').filter(row=>row.ticketId===id);
-      const spans=[];
-      for(const row of assignments){
-        const started=row.startedAt||row.createdAt||'';
-        const ended=row.endedAt||null;
-        spans.push({kind:'assignment',id:row.id,executor:row.executor,status:row.status,at:started,endedAt:ended,durationMs:ended&&started?Math.max(0,Date.parse(ended)-Date.parse(started)):null});
-      }
-      for(const row of reports)spans.push({kind:'report',id:row.id,reportKind:row.kind,summary:row.summary,at:row.createdAt});
-      for(const row of usageRows)spans.push({kind:'usage',id:row.id,executorId:row.executorId,calls:row.calls||0,tokens:row.totalTokens||0,cost:row.costEstimate||0,at:row.recordedAt});
-      for(const row of events)spans.push({kind:'event',id:row.id,eventType:row.type,at:row.createdAt});
-      spans.sort((left,right)=>String(left.at||'').localeCompare(String(right.at||'')));
-      const ended=ticket.updatedAt||null;
-      const startedAt=ticket.createdAt||null;
-      return {
-        ticket,
-        spans,
-        summary:{
-          startedAt,
-          endedAt:ended,
-          durationMs:startedAt&&ended?Math.max(0,Date.parse(ended)-Date.parse(startedAt)):null,
-          assignments:assignments.length,
-          reports:reports.length,
-          events:events.length,
-          calls:usageRows.reduce((sum,row)=>sum+(Number.isSafeInteger(row.calls)?row.calls:0),0),
-          tokens:ticketTokensUsed(store,id),
-          cost:Math.round(usageRows.reduce((sum,row)=>sum+(Number.isFinite(row.costEstimate)?row.costEstimate:0),0)*10000)/10000
-        }
-      };
-    },
+    ticketTrace(id){return buildTicketTrace(id,{get,related,store,ticketTokensUsed});},
     decideTeamProposal(id,nodeId,proposalId,decision){return mutateTeam(id,task=>decideTeamProposal(task,nodeId,proposalId,decision));},
     handoff(sourceId,input){
       const source=get(sourceId);
@@ -4080,6 +4051,11 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       if (action === 'retry' && ticket.lastAction === 'retry' && !retryable) return publicTicket(ticket);
       assertWorkAction(ticket.status,action);
       const next={...ticket,lastAction:action,updatedAt:now()};
+      if(action==='approve'&&ticket.approvalSnapshot?.kind==='permission'){
+        next.executorInput={...(next.executorInput&&typeof next.executorInput==='object'?next.executorInput:{}),permission:'full'};
+        next.permissionEscalated=true;next.approvalSnapshot=undefined;next.approvalId=undefined;next.diagnosis=undefined;
+        audit(ticket.id,'permission-escalate',activeId,'allowed','批准以完全权限重试');
+      }
       // 重试/继续表示用户撤销了上次中断：中断标记只属于那一次执行。
       if(['approve','retry'].includes(action)){delete next.interrupted;delete next.interruptedAt;}
       // 重试可以补一次回合预算：大任务第一次常被 error_max_turns 截断，
@@ -4100,8 +4076,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         advancePlan(ticket.planId);
         return result;
       }
-      if(action==='retry'&&ticket.planId)revivePlan(ticket.planId,ticket.planStep);
-      if((action==='approve'&&!task)||action==='retry'){
+      if((action==='retry'||ticket.approvalSnapshot?.kind==='permission')&&ticket.planId)revivePlan(ticket.planId,ticket.planStep);
+      if((action==='approve'&&(!task||ticket.approvalSnapshot?.kind==='permission'))||action==='retry'){
         try{
           const result=start(next,input);
           // 旧入口点了批准：同一工单上的待审批一并结束，避免审批收件箱留下僵尸项。
@@ -4110,19 +4086,21 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         }catch(error){
           // 400 是调用参数/状态错误，继续抛出让调用方知道错了；其它错误（预算、执行器失败）落盘为 failed。
           if(error?.status===400)throw error;
-          const failed={...next,status:'failed',summary:String(error?.message||'重试失败').slice(0,400),updatedAt:now(),attention:review(String(error?.message||'重试失败').slice(0,200))};
+          const failureDiagnosis=classifyFailure({error:error?.message,summary:String(error?.message||'重试失败')}); const failed={...next,status:'failed',summary:String(error?.message||'重试失败').slice(0,400),diagnosis:failureDiagnosis,updatedAt:now(),attention:review(String(error?.message||'重试失败').slice(0,200))};
           const run=assignment?{...assignment,status:'failed',endedAt:now(),error:failed.summary}:null;
-          return write(failed,...(run?[['assignment',run]]:[]),['report',makeReport(failed,assignment||{},'failed',failed.summary)]);
+          return write(failed,...(run?[['assignment',run]]:[]),['report',makeReport(failed,assignment||{},'failed',failed.summary,undefined,failureDiagnosis)]);
         }
       }
       if(action==='approve'){
         if(typeof active.approve!=='function')throw workError('该执行器不支持继续审批',409);
-        // 执行器返回 false 表示挂起的确认已经失效（服务重启或任务已结束），
-        // 这时不能再把工单写成 working，否则会永远卡在那里。
+        // 执行器返回 false 表示挂起的确认已经失效（服务重启或任务已结束）：
+        // 结束旧审批并按原输入重新启动任务，让审批恢复成一次新的执行，而不是死路报错。
         if(active.approve(task,input,ticket.approvalSnapshot)===false){
           const pending=approvals?.findByRequest({ticketId:ticket.id,requestId:ticket.approvalSnapshot?.requestId});
           if(pending)approvals.expire(pending.id,'执行器已重启，审批请求已失效');
-          throw workError('审批请求已失效，请先停止并重试这个工单',409);
+          audit(ticket.id,'approve-recover',activeId,'retry','执行器挂起的审批已失效，重新启动任务');
+          try{return start({...next,status:'waiting',approvalSnapshot:undefined,approvalId:undefined,diagnosis:undefined,attention:undefined,summary:'审批请求已失效，已重新启动任务'},input);}
+          catch(error){if(error?.status===400)throw error;const d=classifyFailure({error:error?.message,summary:String(error?.message||'重新启动失败')});const failed={...next,status:'failed',summary:String(error?.message||'重新启动失败').slice(0,400),diagnosis:d,attention:review(String(error?.message||'重新启动失败').slice(0,200)),approvalSnapshot:undefined};const run=assignment?{...assignment,status:'failed',endedAt:now(),error:failed.summary}:null;return write(failed,...(run?[['assignment',run]]:[]),['report',makeReport(failed,assignment||{},'failed',failed.summary,undefined,d)]);}
         }
         const continued=write({...next,status:'working',stage:activeId==='terminal'?'terminal':['cli','model'].includes(active.kind)?'cli':['tool','window'].includes(active.kind)?'tool':'terminal',approvalSnapshot:undefined,attention:undefined,summary:activeId==='terminal'?'终端命令执行中':activeId==='model'?'Lagent 已继续':active.kind==='cli'?(cliWritable(ticket, db)?'CLI 执行中':'只读 CLI 执行中'):['tool','window'].includes(active.kind)?(activeId==='browser'?'浏览器执行中':activeId==='github'?'GitHub 查询中' :`${active.name}执行中`):'已继续'});
         approvals?.resolveForTicket(ticket.id,'allow_once','desktop');
@@ -4155,6 +4133,13 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         return result;
       }
       if(action==='reject'){
+        if(ticket.approvalSnapshot?.kind==='permission'){
+          const d=classifyFailure({error:'用户拒绝提升权限',summary:'PERMISSION_DENIED'}); const run=assignment?{...assignment,status:'failed',endedAt:now(),error:'权限受限：用户拒绝提升权限'}:null;
+          const rejected=write({...next,status:'failed',attention:undefined,approvalSnapshot:undefined,approvalId:undefined,diagnosis:d,summary:'已拒绝提升权限；任务仍在当前权限档位下未完成，可调整任务范围后重试'},...(run?[['assignment',run],['report',makeReport({...next,status:'failed'},run,'failed','已拒绝提升权限',undefined,d)]]:[]));
+          approvals?.resolveForTicket(ticket.id,'deny','desktop'); audit(ticket.id,'permission-escalate',activeId,'denied','拒绝提升权限');
+          if(rejected.planId&&Number.isSafeInteger(rejected.planStep))advancePlan(rejected.planId);
+          return rejected;
+        }
         if(task&&typeof active.reject==='function')active.reject(task);
         // 越权访问被拒绝时任务仍在跑：带着「被拒绝」的结论继续，而不是把工单打回等待。
         const denied=Boolean(task?.accessRequest);

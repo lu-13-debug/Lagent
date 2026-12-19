@@ -302,30 +302,39 @@ export function createMcpClient({ id, name, command, args = [], cwd, env, transp
     const launch = needsWindowsCommandShell(command)
       ? windowsCommandShell(command, args, env || process.env)
       : { command, args, windowsVerbatimArguments: false };
-    child = spawnImpl(launch.command, launch.args, {
+    const spawned = spawnImpl(launch.command, launch.args, {
       cwd,
       env,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
       ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {})
     });
-    child.stdout?.setEncoding?.('utf8');
-    child.stdin?.on?.('error', () => {});
-    child.on('error', errorValue => rejectAll(`MCP 服务器「${name || id}」启动失败：${errorValue.message}`));
-    child.on('exit', code => {
-      const detail = stderr.trim() ? `：${stderr.trim().slice(-400)}` : '';
-      const reason = `MCP 服务器「${name || id}」已退出${code === null ? '' : `（退出码 ${code}）`}${detail}`;
+    child = spawned;
+    buffer = '';
+    stderr = '';
+    const reset = reason => {
+      if (child !== spawned) return;
       rejectAll(reason);
       child = null;
       initialized = false;
       negotiatedProtocolVersion = null;
+      buffer = '';
+      stderr = '';
+    };
+    spawned.stdout?.setEncoding?.('utf8');
+    spawned.stdin?.on?.('error', () => {});
+    spawned.on('error', errorValue => reset(`MCP 服务器「${name || id}」启动失败：${errorValue.message}`));
+    spawned.on('close', code => {
+      const detail = stderr.trim() ? `：${stderr.trim().slice(-400)}` : '';
+      reset(`MCP 服务器「${name || id}」已退出${code === null ? '' : `（退出码 ${code}）`}${detail}`);
     });
-    child.stdout?.on('data', chunk => {
+    spawned.stdout?.on('data', chunk => {
+      if (child !== spawned) return;
       buffer += chunk;
       if (Buffer.byteLength(buffer, 'utf8') > MAX_MESSAGE_BYTES) {
         buffer = '';
         rejectAll('MCP 服务器输出过大，已断开');
-        try { child?.kill(); } catch { /* ignore */ }
+        try { spawned.kill(); } catch { /* ignore */ }
         return;
       }
       for (;;) {
@@ -347,9 +356,12 @@ export function createMcpClient({ id, name, command, args = [], cwd, env, transp
         // 服务端主动通知（tools/list_changed 等）目前只需丢弃，工具列表由 bridge 重新拉取。
       }
     });
-    child.stderr?.setEncoding?.('utf8');
-    child.stderr?.on('data', chunk => { stderr = (stderr + chunk).slice(-4000); });
-    return child;
+    spawned.stderr?.setEncoding?.('utf8');
+    spawned.stderr?.on('data', chunk => {
+      if (child !== spawned) return;
+      stderr = (stderr + chunk).slice(-4000);
+    });
+    return spawned;
   }
 
   function write(message) {

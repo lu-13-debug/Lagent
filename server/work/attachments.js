@@ -178,13 +178,19 @@ export function createAttachmentService({
 
   const save = () => {
     const snapshot = JSON.stringify({ version: 1, attachments: rows });
-    saveChain = saveChain.then(async () => {
+    const pending = saveChain.catch(() => {}).then(async () => {
       await mkdir(path.dirname(indexFile), { recursive: true });
       const tmp = `${indexFile}.${randomUUID()}.tmp`;
-      await writeFile(tmp, snapshot);
-      await rename(tmp, indexFile);
+      try {
+        await writeFile(tmp, snapshot);
+        await rename(tmp, indexFile);
+      } catch (error) {
+        await rm(tmp, { force: true }).catch(() => {});
+        throw error;
+      }
     });
-    return saveChain;
+    saveChain = pending;
+    return pending;
   };
 
   const mutate = fn => {
@@ -313,6 +319,10 @@ export function createAttachmentService({
       let previewPath = '';
       let thumbPath = '';
       const created = [];
+      const keepNewFile = async (file, data) => {
+        try { await writeFile(file, data, { mode: 0o600, flag: 'wx' }); created.push(file); return true; }
+        catch (error) { return error?.code === 'EEXIST'; }
+      };
       if (kind === 'image' && ext !== 'svg') {
         const processed = await prepare(buffer);
         if (aborted()) { await discard([]); throw cancelled(); }
@@ -322,12 +332,13 @@ export function createAttachmentService({
           const names = imagePreviewNames(sha256);
           const previewFile = path.join(storage.dir, names.preview);
           const thumbFile = path.join(storage.dir, names.thumb);
-          await writeFile(previewFile, processed.preview, { mode: 0o600 }).catch(() => {});
-          await writeFile(thumbFile, processed.thumbnail, { mode: 0o600 }).catch(() => {});
-          created.push(previewFile, thumbFile);
+          const previewOk = await keepNewFile(previewFile, processed.preview);
+          const thumbOk = await keepNewFile(thumbFile, processed.thumbnail);
           if (aborted()) { await discard(created); throw cancelled(); }
-          previewPath = storage.label(names.preview);
-          thumbPath = storage.label(names.thumb);
+          if (previewOk && thumbOk) {
+            previewPath = storage.label(names.preview);
+            thumbPath = storage.label(names.thumb);
+          }
         }
       }
       if (aborted()) { await discard(created); throw cancelled(); }
@@ -362,7 +373,12 @@ export function createAttachmentService({
         updatedAt: stamp
       };
       index[row.id] = row;
-      await save();
+      try { await save(); }
+      catch (error) {
+        delete index[row.id];
+        await discard(created);
+        throw error;
+      }
       return { attachment: publicRecord(row), deduped: false };
     });
   }
@@ -450,13 +466,14 @@ export function createAttachmentService({
       const row = index[id];
       if (!row) throw attachmentError('这个附件已经不存在了。', 404, 'ATTACHMENT_NOT_FOUND');
       delete index[id];
+      try { await save(); }
+      catch (error) { index[id] = row; throw error; }
       const shared = Object.values(index).some(other => other.sha256 === row.sha256 && other.base === row.base);
       if (!shared) {
         for (const file of [row.file, row.previewPath ? path.join(row.base, path.basename(row.previewPath)) : '', row.thumbPath ? path.join(row.base, path.basename(row.thumbPath)) : '']) {
           if (file) await rm(file, { force: true }).catch(() => {});
         }
       }
-      await save();
       return { removed: true, id: row.id, attachment: publicRecord(row) };
     });
   }

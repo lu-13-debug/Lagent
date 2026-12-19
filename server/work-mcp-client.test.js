@@ -509,3 +509,45 @@ test('MCP Streamable HTTP 配置进入哈希，但 stdio 旧哈希不变', async
     { ...stdio, toolsMode: 'all', networkAllowlist: [] }
   ), false);
 });
+
+test('MCP 进程崩溃后重启会清空残留半行输出并恢复', async t => {
+  const dir = createTempDir('lagent-mcp-restart-');
+  const script = join(dir, 'flaky.cjs');
+  const marker = join(dir, 'crashed.marker');
+  writeFileSync(script, String.raw`
+const fs = require('node:fs');
+const readline = require('node:readline');
+if (!fs.existsSync(process.argv[2])) {
+  fs.writeFileSync(process.argv[2], '1');
+  process.stdout.write('{"jsonrpc":"2.0","id":1,"partial');
+  process.exit(3);
+}
+const rl = readline.createInterface({ input: process.stdin });
+const send = value => process.stdout.write(JSON.stringify(value) + '\n');
+rl.on('line', line => {
+  if (!line.trim()) return;
+  let message;
+  try { message = JSON.parse(line); } catch { return; }
+  if (message.method === 'initialize') return send({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'flaky' } } });
+  if (message.method === 'notifications/initialized') return;
+  if (message.method === 'tools/list') return send({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: 'echo', inputSchema: { type: 'object', properties: {} } }] } });
+  send({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'unknown method' } });
+});
+`);
+  const client = createMcpClient({ id: 'flaky', command: process.execPath, args: [script, marker], cwd: dir, env: { ...process.env }, timeoutMs: 1500 });
+  cleanup(t, dir, () => client.close());
+  await assert.rejects(() => client.initialize(), /已退出.*退出码 3/);
+  const init = await client.initialize();
+  assert.equal(init.serverInfo.name, 'flaky');
+  const tools = await client.listTools();
+  assert.deepEqual(tools.map(tool => tool.name), ['echo']);
+});
+
+test('MCP 启动失败后可再次启动尝试，不会复用已失败的子进程', async t => {
+  const dir = createTempDir('lagent-mcp-spawn-fail-');
+  const missing = join(dir, 'no-such-mcp-command.exe');
+  const client = createMcpClient({ id: 'missing', command: missing, args: [], cwd: dir, env: { ...process.env }, timeoutMs: 1200 });
+  cleanup(t, dir, () => client.close());
+  await assert.rejects(() => client.initialize(), error => /启动失败/.test(error.message));
+  await assert.rejects(() => client.initialize(), error => /启动失败/.test(error.message));
+});

@@ -2,7 +2,7 @@
 
 状态：已完成 24 项、已取消 2 项（P0 14/15、P1 5/6、P2 5/5；R2-5 已完成本地 fixture 联调，真实外部站点联调待提供测试环境，未访问外部站点；2026-12-15 用户确认取消 R0-9 与 R1-3，随 2.7.0 提交）
 基线：2.5.0，`main` HEAD `a166570`（2026-12-12）；2026-12-15 发布 2.7.0
-关联调研：`D:\workspace\knowledge-base\wiki\outputs\Lagent 代码与办公 Agent 分工调研.md`
+关联调研：`D:\lagent\knowledge-base\wiki\outputs\Lagent 代码与办公 Agent 分工调研.md`
 与决策记忆的关系：`docs/decision-memory-proposal.md` 已完成 P0–P3（20/20，2026-12-15），决策事件、规则与工具统计等同样复用 `entities` 集合，不新增 SQLite 表；两者共用决策事件存储约定（见第 2 节）。
 多 Agent 执行链：2026-12-13 并入 R0-10–R0-15（原 20 个单元扩为 26 个）。这 6 个单元与 R0-2 / R0-3 / R0-4 同一条主链，解决「计划里写了 A/B 分工，实际只派 claude-code」的问题。
 

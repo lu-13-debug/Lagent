@@ -137,3 +137,42 @@ test('代理关闭后不再接受连接', async () => {
   });
   assert.equal(refused, true);
 });
+
+test('上游请求超时返回 504，并释放上游连接', async t => {
+  const hung = http.createServer(() => {});
+  const port = await listen(hung);
+  const proxy = createMcpNetworkProxy({ allowlist: [], timeoutMs: 80 });
+  const url = await proxy.start();
+  t.after(async () => { await proxy.close(); await closeServer(hung); });
+  const started = Date.now();
+  const result = await proxyRequest(url, `http://127.0.0.1:${port}/slow`);
+  assert.equal(result.status, 504);
+  assert.equal(result.body, '上游请求超时');
+  assert.ok(Date.now() - started < 1500);
+});
+
+test('客户端断开后代理同步销毁上游请求，不留下悬挂连接', async t => {
+  let markStarted;
+  let markClosed;
+  const started = new Promise(resolve => { markStarted = resolve; });
+  const closed = new Promise(resolve => { markClosed = resolve; });
+  const hung = http.createServer((req, res) => {
+    markStarted();
+    req.on('close', () => markClosed());
+    res.on('close', () => markClosed());
+  });
+  const port = await listen(hung);
+  const proxy = createMcpNetworkProxy({ allowlist: [], timeoutMs: 3000 });
+  const url = await proxy.start();
+  t.after(async () => { await proxy.close(); await closeServer(hung); });
+  const proxyUrl = new URL(url);
+  const client = http.request({ host: proxyUrl.hostname, port: proxyUrl.port, path: `http://127.0.0.1:${port}/hang`, method: 'GET' });
+  client.on('error', () => {});
+  client.end();
+  await started;
+  client.destroy();
+  await Promise.race([
+    closed,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('上游请求未随客户端断开而释放')), 1500))
+  ]);
+});

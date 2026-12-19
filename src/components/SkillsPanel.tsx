@@ -28,6 +28,14 @@ const pluginName = (plugin: Record<string, unknown>) => String(plugin.name || pl
 const pluginMarketplace = (plugin: Record<string, unknown>) => String(plugin.marketplaceName || (String(plugin.pluginId || '').split('@')[1] || ''));
 const pluginDescription = (plugin: Record<string, unknown>) => String(plugin.descriptionZh || plugin.description || '');
 
+function PluginUnavailable({ plugins, busy, setBusy, reload }: { plugins: WorkPlugins; busy: string; setBusy: (value: string) => void; reload: (refresh?: boolean) => Promise<void> }) {
+  return <div className="sa-ops-section">
+    <p className="sa-empty">{plugins.reason || '本机没有可用的 Claude Code CLI。'}</p>
+    <p className="sa-inline-note">安装并登录 Claude Code 后点击重新检测；不依赖 CLI 的插件仍可从「插件市场」安装。</p>
+    <div className="sa-ops-actions"><button type="button" className="sa-button" disabled={busy === 'plugins-check'} onClick={() => { setBusy('plugins-check'); void reload(true).finally(() => setBusy('')); }}>{busy === 'plugins-check' ? <Spinner size={14} /> : <RefreshCw size={14} />}重新检测</button></div>
+  </div>;
+}
+
 export function SkillsPanel({ projects, notify, embedded = false }: { projects: WorkProject[]; notify: Notify; embedded?: boolean }) {
   const [tab, setTab] = useState<Tab>('installed');
   const [skills, setSkills] = useState<WorkSkill[]>([]);
@@ -113,7 +121,7 @@ export function SkillsPanel({ projects, notify, embedded = false }: { projects: 
       <PluginMarket plugins={plugins} notify={notify} busy={busy} setBusy={setBusy} reload={loadPlugins} />
     </AsyncRegion>}
     {tab === 'sources' && <AsyncRegion loading={pluginsLoading} error={pluginsError} loadingText="正在读取插件来源…" onRetry={() => void loadPlugins()}>
-      <SourcesPanel plugins={plugins} notify={notify} reload={loadPlugins} />
+      <SourcesPanel plugins={plugins} notify={notify} busy={busy} setBusy={setBusy} reload={loadPlugins} />
     </AsyncRegion>}
   </section>;
 }
@@ -176,7 +184,7 @@ function DiscoverSkills({ skills, catalog, projects, notify, reload }: { skills:
     </> : <>
       <dl className="sa-ops-facts">
         <div><dt>来源</dt><dd>{preview.repo} · {preview.path}</dd></div>
-        <div><dt>版本</dt><dd>{preview.commit?.slice(0, 12)} · {preview.license || '未声明许可证'}</dd></div>
+        <div><dt>版本</dt><dd>{preview.commit?.slice(0, 12)} · {preview.license || '未声明许可证'}{preview.cached ? ' · 离线缓存' : ''}</dd></div>
         <div><dt>内容</dt><dd>{preview.files?.length || 0} 个文件 · {Math.ceil((preview.bytes || 0) / 1024)} KB</dd></div>
       </dl>
       <p className="sa-inline-note">{preview.description || '没有描述'}</p>
@@ -376,7 +384,7 @@ function PluginMarket({ plugins, notify, busy, setBusy, reload }: { plugins: Wor
   const [query, setQuery] = useState('');
   const [details, setDetails] = useState('');
   if (!plugins) return <p className="sa-empty">正在读取插件市场…</p>;
-  if (!plugins.available) return <div className="sa-ops-section"><p className="sa-empty">{plugins.reason || '本机没有可用的 Claude Code CLI。'}</p><p className="sa-inline-note">安装并登录 Claude Code 后可浏览官方市场。</p></div>;
+  if (!plugins.available) return <PluginUnavailable plugins={plugins} busy={busy} setBusy={setBusy} reload={reload} />;
   const installedNames = new Set(plugins.installed.map(plugin => pluginId(plugin)));
   const installPlugin = async (id: string, name: string, marketplace: string) => {
     setBusy(id);
@@ -421,9 +429,10 @@ function PluginMarket({ plugins, notify, busy, setBusy, reload }: { plugins: Wor
   </div>;
 }
 
-function SourcesPanel({ plugins, notify, reload }: { plugins: WorkPlugins | null; notify: Notify; reload: (refresh?: boolean) => Promise<void> }) {
+function SourcesPanel({ plugins, notify, busy: panelBusy, setBusy: setPanelBusy, reload }: { plugins: WorkPlugins | null; notify: Notify; busy: string; setBusy: (value: string) => void; reload: (refresh?: boolean) => Promise<void> }) {
   const [source, setSource] = useState('');
   const [busy, setBusy] = useState('');
+  if (plugins && !plugins.available) return <PluginUnavailable plugins={plugins} busy={panelBusy} setBusy={setPanelBusy} reload={reload} />;
   const marketplaces: WorkPluginMarketplace[] = plugins?.marketplaces || [];
   return <div className="sa-ops-section">
     <dl className="sa-ops-facts"><div><dt>内置技能清单</dt><dd>anthropics/skills（只读推荐，安装时固定 commit）</dd></div><div><dt>插件市场</dt><dd>官方 anthropics/claude-plugins-official + 你添加的 GitHub marketplace</dd></div></dl>

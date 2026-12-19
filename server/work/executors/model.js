@@ -719,7 +719,7 @@ export function modelSystemPrompt({ maxSteps, write, permission = write ? 'works
         : mode === 'full'
           ? 'run_command：直接执行，注意不要做不可逆的危险操作。'
           : 'run_command：只读的 git 命令（status/diff/log/show/branch）与 node --check 直接执行；其它命令会先弹窗让用户确认，被拒绝就不要绕道。',
-    '规则：不要编造文件、函数或结论；读不懂就先 list_files / search_code。',
+    '规则：不要编造文件、函数或结论；读不懂就先 list_files / search_code。遇到关键文件缺失、数据矛盾或需求有歧义时，先明确指出缺失或不确定之处并说明假设，必要时请用户确认；不要在口径未说明时默默下结论。',
     noTools ? '本步骤不需要任何工具调用：直接输出一次 final 即可。' : `最多 ${maxSteps} 步，步数用完必须给出 final。`,
     ...(role === 'synthesis' || role === 'coordination' ? ['本步骤不写文件、不运行命令：直接给出完整、可核对的 final 文本，不要只写开头。'] : []),
   ].filter(Boolean).join('\n');

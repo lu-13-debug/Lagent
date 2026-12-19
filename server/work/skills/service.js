@@ -77,11 +77,13 @@ const publicPreview = (info, token) => ({
   files: info.files,
   digest: info.digest,
   bytes: info.bytes,
+  ...(info.cached ? { cached: true } : {}),
 });
 
-export function createSkillService(db, { projects, home = os.homedir(), now = () => new Date().toISOString(), env = process.env } = {}) {
+export function createSkillService(db, { projects, home = os.homedir(), now = () => new Date().toISOString(), env = process.env, sourceOptions = {} } = {}) {
   if (!db || !projects) throw new TypeError('技能服务需要数据库与项目服务');
   const previews = new Map();
+  const fetchOptions = { cacheDir: path.join(home, '.lagent', 'skill-cache'), ...(sourceOptions || {}) };
 
   const projectPath = projectId => {
     const id = typeof projectId === 'string' ? projectId.trim() : '';
@@ -155,7 +157,7 @@ export function createSkillService(db, { projects, home = os.homedir(), now = ()
   async function preview(input = {}) {
     const source = input?.token ? null : parseSkillSource(input?.source ?? input);
     if (!source) throw workError('请重新填写技能来源', 400);
-    const info = withChineseDescription(await fetchSkillSource(source));
+    const info = withChineseDescription(await fetchSkillSource(source, fetchOptions));
     if (!info.ok) {
       cleanupSource(info);
       return { candidates: info.candidates, repo: info.repo, ref: info.ref || '', commit: info.commit };
@@ -229,7 +231,7 @@ export function createSkillService(db, { projects, home = os.homedir(), now = ()
     const catalog = row.source.catalogId ? catalogEntry(row.source.catalogId) : null;
     const info = withChineseDescription(await fetchSkillSource(catalog
       ? { catalogId: catalog.id }
-      : { repo: row.source.repo, path: row.source.path, ref: row.source.ref, ...(row.source.localPath ? { localPath: row.source.localPath } : {}) }));
+      : { repo: row.source.repo, path: row.source.path, ref: row.source.ref, ...(row.source.localPath ? { localPath: row.source.localPath } : {}) }, fetchOptions));
     if (!info.ok) {
       cleanupSource(info);
       throw workError('这个来源里已经找不到技能目录，请检查仓库结构', 409);

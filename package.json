@@ -40,7 +40,9 @@
     "eval:criteria": "node scripts/eval-criteria.mjs",
     "eval:decision": "node scripts/eval-decision.mjs",
     "eval:decision:guardrail": "node scripts/eval-decision.mjs --guardrail",
-    "eval:workflow": "node scripts/eval.mjs --suite workflow"
+    "eval:workflow": "node scripts/eval.mjs --suite workflow",
+    "eval:details": "node scripts/eval-details.mjs",
+    "eval:quality": "node scripts/eval-quality.mjs"
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.0",

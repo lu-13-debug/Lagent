@@ -1,6 +1,6 @@
 {
   "schema": "lagent.eval.criteria-lock/v1",
-  "lockedAt": "2026-12-15",
+  "lockedAt": "2026-12-19",
   "entries": {
     "golden:docs-readme": {
       "id": "docs-readme",
@@ -349,9 +349,9 @@
     "live:live-slides-title": {
       "id": "live-slides-title",
       "category": "slides",
-      "criteriaHash": "05d8b0acbcf544e2",
+      "criteriaHash": "f9fca0d90eb26428",
       "goalHash": "1ece8a5b2babf8c4",
-      "judgeHash": "e06d3ea756e8cd3e",
+      "judgeHash": "9037e35e8473f7ca",
       "actionsHash": "21f8ea011fcb6ff2"
     },
     "live:live-slides-four": {
@@ -365,25 +365,25 @@
     "live:live-slides-agenda": {
       "id": "live-slides-agenda",
       "category": "slides",
-      "criteriaHash": "291ff4d94c1482f6",
+      "criteriaHash": "f97b296051b74043",
       "goalHash": "5405aecdfb9e2b48",
-      "judgeHash": "632c7a462a4844fc",
+      "judgeHash": "b2ba8a287047cf84",
       "actionsHash": "45fd7628be0d735c"
     },
     "live:live-slides-theme": {
       "id": "live-slides-theme",
       "category": "slides",
-      "criteriaHash": "ff3c1cf290e53d50",
+      "criteriaHash": "66de7c854c7471cb",
       "goalHash": "1473328254431218",
-      "judgeHash": "d24825eb247c022a",
+      "judgeHash": "686375ca01ddbcb2",
       "actionsHash": "90e01dc38222f097"
     },
     "live:live-slides-summary": {
       "id": "live-slides-summary",
       "category": "slides",
-      "criteriaHash": "c375577ec7933b67",
+      "criteriaHash": "d366ea2c5f1d7867",
       "goalHash": "4101490c94844821",
-      "judgeHash": "49a4a2afc2f5e2d0",
+      "judgeHash": "c23afb51f1214317",
       "actionsHash": "d7c9c256ef301a85"
     },
     "live:live-code-sum": {

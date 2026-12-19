@@ -59,6 +59,14 @@ export interface WorkReview {
     verification?: WorkAcceptance | null;
   };
 }
+/** 失败诊断：统一错误码、用户可读原因与下一步建议。 */
+export interface WorkDiagnosis {
+  code: string;
+  label: string;
+  message: string;
+  hint: string;
+  retryable: boolean;
+}
 /** 结构化交接简报：换 Agent 接手时只读这一块。 */
 export interface WorkHandoff {
   summary?: string;
@@ -77,6 +85,7 @@ export interface WorkTicket {
   /** 会话归属：一条工单是哪个会话、哪一轮里哪个 Agent 的一次 run。 */
   conversationId?: string | null; turnId?: string | null; agentId?: string | null; role?: 'answer' | 'synthesis' | 'step' | 'coordination' | 'verify' | string | null;
   preview?: WorkPreview | null; verify?: WorkVerifySpec | null; acceptance?: WorkAcceptance | null; review?: WorkReview | null; contract?: WorkTaskContract | null; officeArtifacts?: string[];
+  diagnosis?: WorkDiagnosis | null;
   handoff?: WorkHandoff | null;
   /** 详情接口在长时间无心跳时返回；列表投影不带。 */
   stalled?: boolean;
@@ -773,6 +782,7 @@ export interface WorkTraceSpan {
   status?: string;
   reportKind?: string;
   summary?: string;
+  diagnosis?: WorkDiagnosis | null;
   executorId?: string;
   calls?: number;
   tokens?: number;
@@ -841,6 +851,7 @@ export interface WorkSkillCatalogEntry {
 export interface WorkSkillPreview {
   token?: string; candidates?: string[]; name?: string; description?: string; repo?: string; path?: string;
   ref?: string; commit?: string; catalog?: boolean; license?: string; files?: WorkSkillFile[]; digest?: string; bytes?: number;
+  cached?: boolean;
 }
 export interface WorkPluginMarketplace { name?: string; source?: string; repo?: string; installLocation?: string; [key: string]: unknown }
 export interface WorkPlugins {

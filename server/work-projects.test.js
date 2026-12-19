@@ -285,7 +285,8 @@ test('P1 项目对话消息经审批后在工作目录续接会话并回写 sess
   assert.equal(spawned[0].options.cwd, resolve(projectDir));
   assert.match(spawned[0].args.join('\n'), /项目修改模式/);
   assert.match(spawned[0].args.join('\n'), /项目上下文/);
-  assert.ok(spawned[0].args.includes('acceptEdits'));
+  assert.ok(spawned[0].args.includes('auto'));
+  assert.ok(spawned[0].args.includes('--permission-prompts'));
   assert.ok(!spawned[0].args.includes('--resume'));
   assert.equal(engine.getProject(imported.project.id).chats[0].sessionId, 'cli-session-1');
   assert.equal(engine.getProject(imported.project.id).chats[0].lastSummary, '第一步完成');

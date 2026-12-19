@@ -1,5 +1,6 @@
 import { cliDefaultMaxTurns, createCliExecutor, normalizeCliInput, parseJsonLines, readOnlyPrompt, sanitizeText, writablePrompt } from './cli.js';
 import { findClaudeCodeCli } from './discover.js';
+import { cliPermissionPlan } from '../permission-broker.js';
 
 const MAX_SUMMARY = 6000;
 // 这些工具的输出参数就是被写入的文件；其余工具（Read/Grep/Bash）不产生产物。
@@ -110,10 +111,8 @@ export function claudeCodeExecutor({
     if (input.model) args.push('--model', input.model);
     // Claude Code 原生支持 --effort（low/medium/high/xhigh/max）。
     if (input.effort && input.effort !== 'default') args.push('--effort', input.effort);
-    // 「完全权限」用跳过确认的档位；工作区用 acceptEdits（文件改动自动放行，其余仍需确认）。
-    // 之前写死 acceptEdits，用户在界面上选的 full 完全没生效。
-    if (input.write === true && input.permission === 'full') args.push('--dangerously-skip-permissions');
-    else args.push('--permission-mode', input.write === true ? 'acceptEdits' : 'plan');
+    // 权限映射统一交给权限中介：read→plan，workspace→auto（安全命令放行、其余立即拒绝），full→跳过确认。
+    args.push(...cliPermissionPlan({ permission: input.permission, write: input.write === true }).args);
     args.push(input.write === true ? writablePrompt(input) : readOnlyPrompt(input));
     return args;
   };

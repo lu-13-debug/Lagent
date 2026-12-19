@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { exposedWorkError, workError } from '../domain.js';
@@ -8,8 +8,12 @@ import { exposedWorkError, workError } from '../domain.js';
 const MAX_FILES = 100;
 const MAX_TOTAL_BYTES = 5 * 1024 * 1024;
 const MAX_FILE_BYTES = 640 * 1024;
-const MAX_DEPTH = 4;
+// 官方 docx/pptx/xlsx 技能的 schema 目录已有 5 层（scripts/office/schemas/ecma/...）。
+const MAX_DEPTH = 8;
 const CLONE_TIMEOUT_MS = 120_000;
+const FETCH_ATTEMPTS = 2;
+const RETRY_DELAY_MS = 600;
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const SAFE_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SENSITIVE_DIRS = new Set(['.git', '.ssh', '.gnupg']);
@@ -108,9 +112,9 @@ export function parseSkillSource(input) {
   throw workError('请填写 GitHub 仓库地址，例如 owner/repo 或 https://github.com/owner/repo', 400);
 }
 
-function runGit(args, { cwd, timeoutMs = CLONE_TIMEOUT_MS } = {}) {
+function runGit(args, { cwd, timeoutMs = CLONE_TIMEOUT_MS, spawnImpl = spawn } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn('git', args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawnImpl('git', args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     let settled = false;
@@ -244,72 +248,216 @@ function safeInside(root, relative) {
   return target;
 }
 
-/**
- * 克隆并校验一个技能来源。
- * 返回的临时目录由调用方负责清理；preview 会把它缓存到安装阶段。
- */
-export async function fetchSkillSource(source, { commit = '', timeoutMs = CLONE_TIMEOUT_MS } = {}) {
-  const target = parseSkillSource(source);
-  const tmp = path.join(os.tmpdir(), `lagent-skill-${randomUUID()}`);
-  mkdirSync(tmp, { recursive: true });
-  let keep = false;
+export function isTransientFetchError(error) {
+  if (error?.status === 504) return true;
+  return /timeout|timed out|connection\s+(?:was\s+)?(?:reset|refused|closed|aborted)|recv failure|early eof|unexpected disconnect|rpc failed|remote end hung up|failed to connect|could not resolve host|temporary failure|network is unreachable|ssl|tls|curl \d+|超时/i.test(String(error?.message || ''));
+}
+
+function cacheKeyOf(target) {
+  return createHash('sha256').update(`${target.repo || ''}\n${target.path || ''}\n${target.ref || ''}`).digest('hex').slice(0, 32);
+}
+
+function safeCacheRelative(rel) {
+  const value = String(rel || '');
+  if (!value || value.startsWith('/') || value.includes('\\')) return false;
+  const parts = value.split('/');
+  if (parts.some(part => !part || part === '.' || part === '..')) return false;
+  if (parts.some(part => SENSITIVE_DIRS.has(part))) return false;
+  if (SENSITIVE_FILES.test(parts.at(-1))) return false;
+  return true;
+}
+
+function writeSkillCache(cacheDir, target, info) {
+  if (!cacheDir || !info?.skillDir || !Array.isArray(info.files) || !info.files.length) return;
   try {
-    let actualCommit;
-    if (target.localPath) {
-      if (!existsSync(target.localPath)) throw workError('本地技能目录不存在', 404);
-      rmSync(tmp, { recursive: true, force: true });
-      copyDirectory(target.localPath, tmp);
-      actualCommit = 'local';
-    } else {
-      const args = ['clone', '--depth', '1', '--quiet'];
-      if (target.ref) args.push('--branch', target.ref);
-      // 已知技能子目录时只拉这个目录：官方 skills 仓库整包很大，完整克隆会拖到超时。
-      if (target.path) args.push('--filter=blob:none', '--sparse');
-      args.push(`https://github.com/${target.repo}.git`, tmp);
-      await runGit(args, { timeoutMs });
-      if (target.path) await runGit(['-C', tmp, 'sparse-checkout', 'set', '--no-cone', target.path], { timeoutMs });
-      actualCommit = await runGit(['-C', tmp, 'rev-parse', 'HEAD'], { timeoutMs });
+    mkdirSync(cacheDir, { recursive: true });
+    const key = cacheKeyOf(target);
+    const dest = path.join(cacheDir, key);
+    const staging = path.join(cacheDir, `${key}.tmp-${randomUUID()}`);
+    const backup = path.join(cacheDir, `${key}.old-${randomUUID()}`);
+    mkdirSync(path.join(staging, 'files'), { recursive: true });
+    for (const file of info.files) {
+      const source = path.join(info.skillDir, file.path);
+      const output = path.join(staging, 'files', file.path);
+      mkdirSync(path.dirname(output), { recursive: true });
+      copyFileSync(source, output);
     }
-    if (commit && actualCommit.toLowerCase() !== commit.toLowerCase()) {
-      throw workError('来源已经变化，请重新预览后再安装', 409);
+    const meta = {
+      version: 1,
+      repo: info.repo,
+      path: info.path,
+      ref: info.ref || '',
+      commit: info.commit || '',
+      name: info.name,
+      description: info.description || '',
+      license: info.license || '',
+      files: info.files,
+      digest: info.digest,
+      bytes: info.bytes,
+      cachedAt: new Date().toISOString(),
+    };
+    writeFileSync(path.join(staging, 'meta.json'), JSON.stringify(meta), 'utf8');
+    let movedOld = false;
+    try {
+      if (existsSync(dest)) { renameSync(dest, backup); movedOld = true; }
+      renameSync(staging, dest);
+      if (movedOld) rmSync(backup, { recursive: true, force: true });
+    } catch (error) {
+      if (!existsSync(dest) && movedOld && existsSync(backup)) {
+        try { renameSync(backup, dest); } catch { /* 恢复旧缓存失败时保留旧目录 */ }
+      }
+      rmSync(staging, { recursive: true, force: true });
+      throw error;
     }
-    // 仓库根目录本身就是技能时，.git 只是克隆元数据，不应参与文件收集与安全审查。
-    if (!target.localPath) {
-      try { rmSync(path.join(tmp, '.git'), { recursive: true, force: true }); } catch { /* 清理失败不影响后续校验 */ }
+  } catch { /* 缓存只是离线兜底，写入失败不影响本次拉取 */ }
+}
+
+function restoreSkillCache(cacheDir, target, { commit = '' } = {}) {
+  if (!cacheDir) return null;
+  const root = path.join(cacheDir, cacheKeyOf(target));
+  const metaPath = path.join(root, 'meta.json');
+  if (!existsSync(metaPath)) return null;
+  let tmp = '';
+  try {
+    const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
+    if (meta?.version !== 1 || !Array.isArray(meta.files) || !meta.files.length) return null;
+    if (commit && String(meta.commit || '').toLowerCase() !== String(commit).toLowerCase()) return null;
+    if (!SAFE_NAME.test(String(meta.name || ''))) return null;
+    tmp = path.join(os.tmpdir(), `lagent-skill-${randomUUID()}`);
+    mkdirSync(tmp, { recursive: true });
+    const files = [];
+    let bytes = 0;
+    for (const file of meta.files) {
+      if (!safeCacheRelative(file.path)) throw new Error('缓存文件路径不合法');
+      const source = path.join(root, 'files', file.path);
+      if (!existsSync(source)) throw new Error('缓存文件缺失');
+      const output = path.join(tmp, file.path);
+      mkdirSync(path.dirname(output), { recursive: true });
+      copyFileSync(source, output);
+      const sha256 = hashFile(output);
+      if (sha256 !== file.sha256) throw new Error('缓存文件已损坏');
+      const size = statSync(output).size;
+      bytes += size;
+      files.push({ path: file.path, size, sha256 });
     }
-    if (!target.path) {
-      const candidates = discoverCandidates(tmp);
-      if (candidates.length === 1) target.path = candidates[0] === '.' ? '' : candidates[0];
-      else if (!candidates.length) throw workError('这个仓库里没有找到 SKILL.md', 404);
-      else return { ok: false, candidates, repo: target.repo || 'local', ...(target.localPath ? { localPath: target.localPath } : {}), ref: target.ref, commit: actualCommit };
-    }
-    const skillDir = target.path ? safeInside(tmp, target.path) : tmp;
-    if (!statSync(skillDir).isDirectory()) throw workError('技能路径不是目录', 400);
-    const meta = readSkillMeta(skillDir, path.basename(target.path || (target.repo ? target.repo.split('/')[1] : '') || 'skill'));
-    const collected = collectFiles(skillDir);
-    const license = findLicense(skillDir, tmp);
-    keep = true;
+    files.sort((left, right) => left.path.localeCompare(right.path));
+    const digest = createHash('sha256').update(files.map(file => `${file.path}:${file.sha256}`).join('\n')).digest('hex');
+    if (digest !== meta.digest) throw new Error('缓存摘要不匹配');
     return {
       ok: true,
       ...(target.catalogId ? { catalogId: target.catalogId } : {}),
       name: meta.name,
-      description: meta.description,
-      repo: target.repo || 'local',
-      ...(target.localPath ? { localPath: target.localPath } : {}),
-      path: target.path || '.',
-      ref: target.ref,
-      commit: actualCommit,
-      license,
-      skillDir,
-      files: collected.files,
-      digest: collected.digest,
-      bytes: collected.bytes,
+      description: meta.description || '',
+      repo: meta.repo || target.repo || 'local',
+      path: meta.path || target.path || '.',
+      ref: target.ref || meta.ref || '',
+      commit: meta.commit || '',
+      license: meta.license || '',
+      skillDir: tmp,
+      files,
+      digest,
+      bytes,
       tempDir: tmp,
-      cleanup: () => rmSync(tmp, { recursive: true, force: true })
+      cached: true,
+      cleanup: () => rmSync(tmp, { recursive: true, force: true }),
     };
-  } finally {
-    if (!keep) rmSync(tmp, { recursive: true, force: true });
+  } catch {
+    if (tmp) { try { rmSync(tmp, { recursive: true, force: true }); } catch { /* ignore */ } }
+    return null;
   }
+}
+
+/**
+ * 克隆并校验一个技能来源。
+ * 网络瞬断会重试；仍失败且本地有缓存时回退到最近一次成功校验的副本。
+ * 返回的临时目录由调用方负责清理；preview 会把它缓存到安装阶段。
+ */
+export async function fetchSkillSource(source, options = {}) {
+  const {
+    commit = '', timeoutMs = CLONE_TIMEOUT_MS, spawnImpl = spawn,
+    attempts = FETCH_ATTEMPTS, retryDelayMs = RETRY_DELAY_MS, cacheDir = '',
+  } = options || {};
+  const target = parseSkillSource(source);
+  const cacheTarget = { ...target };
+  const maxAttempts = Number.isSafeInteger(attempts) && attempts >= 1 ? Math.min(attempts, 5) : FETCH_ATTEMPTS;
+  let lastError = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const tmp = path.join(os.tmpdir(), `lagent-skill-${randomUUID()}`);
+    mkdirSync(tmp, { recursive: true });
+    let keep = false;
+    try {
+      let actualCommit;
+      if (target.localPath) {
+        if (!existsSync(target.localPath)) throw workError('本地技能目录不存在', 404);
+        rmSync(tmp, { recursive: true, force: true });
+        copyDirectory(target.localPath, tmp);
+        actualCommit = 'local';
+      } else {
+        const args = ['clone', '--depth', '1', '--quiet'];
+        if (target.ref) args.push('--branch', target.ref);
+        // 已知技能子目录时只拉这个目录：官方 skills 仓库整包很大，完整克隆会拖到超时。
+        if (target.path) args.push('--filter=blob:none', '--sparse');
+        args.push(`https://github.com/${target.repo}.git`, tmp);
+        await runGit(args, { timeoutMs, spawnImpl });
+        if (target.path) await runGit(['-C', tmp, 'sparse-checkout', 'set', '--no-cone', target.path], { timeoutMs, spawnImpl });
+        actualCommit = (await runGit(['-C', tmp, 'rev-parse', 'HEAD'], { timeoutMs, spawnImpl })).trim();
+      }
+      if (commit && actualCommit.toLowerCase() !== commit.toLowerCase()) {
+        throw workError('来源已经变化，请重新预览后再安装', 409);
+      }
+      // 仓库根目录本身就是技能时，.git 只是克隆元数据，不应参与文件收集与安全审查。
+      if (!target.localPath) {
+        try { rmSync(path.join(tmp, '.git'), { recursive: true, force: true }); } catch { /* 清理失败不影响后续校验 */ }
+      }
+      if (!target.path) {
+        const candidates = discoverCandidates(tmp);
+        if (candidates.length === 1) target.path = candidates[0] === '.' ? '' : candidates[0];
+        else if (!candidates.length) throw workError('这个仓库里没有找到 SKILL.md', 404);
+        else return { ok: false, candidates, repo: target.repo || 'local', ...(target.localPath ? { localPath: target.localPath } : {}), ref: target.ref, commit: actualCommit };
+      }
+      const skillDir = target.path ? safeInside(tmp, target.path) : tmp;
+      if (!statSync(skillDir).isDirectory()) throw workError('技能路径不是目录', 400);
+      const meta = readSkillMeta(skillDir, path.basename(target.path || (target.repo ? target.repo.split('/')[1] : '') || 'skill'));
+      const collected = collectFiles(skillDir);
+      const license = findLicense(skillDir, tmp);
+      keep = true;
+      const result = {
+        ok: true,
+        ...(target.catalogId ? { catalogId: target.catalogId } : {}),
+        name: meta.name,
+        description: meta.description,
+        repo: target.repo || 'local',
+        ...(target.localPath ? { localPath: target.localPath } : {}),
+        path: target.path || '.',
+        ref: target.ref,
+        commit: actualCommit,
+        license,
+        skillDir,
+        files: collected.files,
+        digest: collected.digest,
+        bytes: collected.bytes,
+        tempDir: tmp,
+        cleanup: () => rmSync(tmp, { recursive: true, force: true })
+      };
+      if (!target.localPath && cacheDir) writeSkillCache(cacheDir, cacheTarget, result);
+      return result;
+    } catch (error) {
+      lastError = error;
+      if (target.localPath || !isTransientFetchError(error) || attempt >= maxAttempts) break;
+      await sleep(retryDelayMs);
+    } finally {
+      if (!keep) rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+  if (!target.localPath && cacheDir && isTransientFetchError(lastError)) {
+    const cached = restoreSkillCache(cacheDir, cacheTarget, { commit });
+    if (cached) return cached;
+  }
+  if (!target.localPath && isTransientFetchError(lastError) && !/离线缓存/.test(String(lastError?.message || ''))) {
+    const detail = String(lastError?.message || '拉取技能失败');
+    throw exposedWorkError(`${detail}。首次获取 GitHub 技能需要联网，请检查网络或代理后重试；成功拉取一次后会自动缓存供离线使用`, lastError?.status || 502);
+  }
+  throw lastError;
 }
 
 export function cleanupSource(info) {

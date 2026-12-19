@@ -18,5 +18,12 @@ export const publicTicket = ({
   verify: ticket.verify && typeof ticket.verify === 'object' ? ticket.verify : null,
   acceptance: ticket.acceptance && typeof ticket.acceptance === 'object' ? ticket.acceptance : null,
   contract: ticket.contract && typeof ticket.contract === 'object' ? ticket.contract : null,
-  handoff: ticket.handoff && typeof ticket.handoff === 'object' ? ticket.handoff : null
+  handoff: ticket.handoff && typeof ticket.handoff === 'object' ? ticket.handoff : null,
+  diagnosis: ['failed', 'blocked'].includes(ticket.status) && ticket.diagnosis && typeof ticket.diagnosis === 'object' ? {
+    code: String(ticket.diagnosis.code || 'EXECUTOR_FAILED'),
+    label: String(ticket.diagnosis.label || '执行失败').slice(0, 40),
+    message: String(ticket.diagnosis.message || '').slice(0, 400),
+    hint: String(ticket.diagnosis.hint || '').slice(0, 300),
+    retryable: ticket.diagnosis.retryable === true
+  } : null
 });
