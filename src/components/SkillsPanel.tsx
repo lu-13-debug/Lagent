@@ -80,6 +80,7 @@ export function SkillsPanel({ projects, notify, embedded = false }: { projects: 
       setPluginsLoading(false);
     }
   };
+  const commandProjectId = projects[0]?.id || '';
   const loadMarket = async (query = '') => {
     setMarketLoading(true);
     setMarketError('');
@@ -87,7 +88,8 @@ export function SkillsPanel({ projects, notify, embedded = false }: { projects: 
       const [nextMarket, nextInstalled, nextCommands] = await Promise.all([
         api.workMarketCatalog(query),
         api.workMarketInstalled(),
-        api.workCommands(),
+        // 插件默认装进项目；命令页按当前默认项目读取，否则项目级插件命令永远显示不出来。
+        api.workCommands(commandProjectId || undefined),
       ]);
       setMarket(nextMarket);
       setMarketInstalled(nextInstalled.plugins);
@@ -102,7 +104,7 @@ export function SkillsPanel({ projects, notify, embedded = false }: { projects: 
     }
   };
   useEffect(() => { void loadSkills(); void loadPlugins(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
-  useEffect(() => { if (tab === 'market' || tab === 'commands') void loadMarket(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [tab]);
+  useEffect(() => { if (tab === 'market' || tab === 'commands') void loadMarket(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [tab, commandProjectId]);
 
   return <section className={embedded ? 'sa-ops-embedded' : 'sa-page'}>
     {!embedded && <header className="sa-page-head"><div><p className="sa-eyebrow">能力扩展</p><h1>技能与插件</h1><p>技能装进工作区，插件来自 Lagent 市场；装好后供内置 Agent 与 CLI 使用。</p></div></header>}

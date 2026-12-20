@@ -14,8 +14,7 @@ test('Agent 页面可以读取并发送到本机窗口', async ({ page }) => {
     return route.fulfill({ json: { windows: [{ id: '42', handle: 42, pid: 7, process: 'WindowsTerminal', title: 'Codex 任务窗口' }] } });
   });
 
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Agents', exact: true }).click();
+  await page.goto('/?view=agents');
   await expect(page.getByText('Codex 任务窗口')).toBeVisible();
   await page.getByRole('button', { name: '读取' }).click();
   await expect(page.getByText('Codex 窗口最近输出')).toBeVisible();

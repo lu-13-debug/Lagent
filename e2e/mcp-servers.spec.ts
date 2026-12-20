@@ -17,10 +17,10 @@ async function mockShell(page: any) {
 }
 
 async function openMcpPanel(page: any) {
-  await page.goto('/');
-  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.goto('/?view=settings');
   const advanced = page.locator('.sa-settings-advanced-toggle');
-  if (await advanced.count() && (await advanced.getAttribute('aria-pressed')) !== 'true') await advanced.click();
+  await advanced.waitFor({ state: 'visible' });
+  if ((await advanced.getAttribute('aria-pressed')) !== 'true') await advanced.click();
   await page.getByRole('button', { name: '协作与自动化', exact: true }).click();
   await page.getByRole('tab', { name: 'MCP 客户端' }).click();
   await expect(page.locator('.sa-ops-card')).toBeVisible();

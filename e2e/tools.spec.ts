@@ -20,8 +20,7 @@ test('工具页把内置浏览器加入允许策略', async ({ page }) => {
     return route.fulfill({ json: { policy } });
   });
 
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Agents', exact: true }).click();
+  await page.goto('/?view=tools');
   await page.getByRole('tab', { name: '工具', exact: true }).click();
   const browser = page.locator('.sa-card:not(.sa-tool-registry)').filter({ hasText: '受控浏览器' });
   await expect(browser).toContainText('可用');

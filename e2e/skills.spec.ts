@@ -73,3 +73,21 @@ test('技能：停用、启用、更新与卸载走对应接口', async ({ page 
   await expect.poll(() => calls).toContain('remove');
   await expect(page.getByText('还没有安装技能。去「发现」里选一个，或贴一个 GitHub 仓库地址。')).toBeVisible();
 });
+
+test('插件命令页按当前项目读取项目级插件命令', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await stage(page);
+  let commandQuery = '';
+  await page.route('**/api/work/projects**', route => route.fulfill({ json: { projects: [{ id: 'p1', name: '演示项目', path: 'D:\\demo', chats: [] }] } }));
+  await page.route('**/api/market/plugins**', route => route.fulfill({ json: { source: 'local', url: '', plugins: [] } }));
+  await page.route('**/api/work/market/installed', route => route.fulfill({ json: { plugins: [] } }));
+  await page.route('**/api/work/commands**', route => {
+    commandQuery = new URL(route.request().url()).search;
+    return route.fulfill({ json: { commands: [{ id: 'cmd-1', name: 'demo-command', description: '演示命令', body: '请先检查项目，再给出结论。', pluginName: 'demo-pack', scope: 'project', projectId: 'p1' }] } });
+  });
+
+  await page.goto('/?view=skills');
+  await page.getByRole('tab', { name: '命令', exact: true }).click();
+  await expect(page.locator('.sa-ops-row').filter({ hasText: 'demo-command' })).toBeVisible();
+  expect(commandQuery).toContain('projectId=p1');
+});

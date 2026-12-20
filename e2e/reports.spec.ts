@@ -35,8 +35,7 @@ test('报告页展示真实结论与产物，并可导出 Markdown', async ({ pa
   } }));
   await page.route('**/api/work/reports/r1/markdown', route => route.fulfill({ contentType: 'text/markdown', body: '# 完成报告\n\n鉴权结论：没有越权路径。\n' }));
 
-  await page.goto('/');
-  await page.getByRole('button', { name: '产物', exact: true }).first().click();
+  await page.goto('/?view=reports');
 
   await expect(page.getByRole('heading', { name: '产物', exact: true, level: 1 })).toBeVisible();
   await expect(page.locator('.sa-report-body')).toHaveText('鉴权结论：没有越权路径。');
