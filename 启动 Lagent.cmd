@@ -28,6 +28,10 @@ rem LAGENT_WORK_OUTBOX 让 Agent 超出并发上限时排队，而不是把第�
 set LAGENT_WORK_ENABLED=1
 set LAGENT_ALLOW_EXTERNAL_EXECUTORS=1
 set LAGENT_WORK_OUTBOX=1
+rem 外部 Agent 会话只读、模型接入引导与注意力收件箱页默认关闭，本机启动时一并打开。
+set LAGENT_EXTERNAL_SESSIONS=1
+set LAGENT_MODEL_ACCESS=1
+set LAGENT_INBOX=1
 echo.
 echo 启动后请打开 http://127.0.0.1:3001
 echo 按 Ctrl+C 停止服务。
