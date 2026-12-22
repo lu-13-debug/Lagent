@@ -103,8 +103,12 @@ export type MobileBootstrap = {
   lagent?: MobileLagent | null;
   policy?: { allowedExecutors?: string[] };
   notifications?: { unread?: number };
-  plans?: { id: string; goal: string; status: string; currentStep: number; totalSteps: number; updatedAt?: string }[];
+  plans?: MobilePlanSummary[];
 };
+export type MobilePlanSummary = { id: string; goal: string; status: string; currentStep: number; totalSteps: number; updatedAt?: string };
+export type MobilePlanStep = { id: string; title: string; status: string; executorName: string; dependsOn: number[]; blocked: boolean; errorSummary?: string };
+export type MobilePlanCostSummary = { totalTokens?: number; costEstimate?: number; calls?: number };
+export type MobilePlanDetail = MobilePlanSummary & { steps: MobilePlanStep[]; costSummary?: MobilePlanCostSummary };
 export type MobileModelProfile = { id: string; name: string; model: string; available: boolean; efforts: string[] };
 export type MobileRoutineSchedule = { kind: string; at?: string; intervalMs?: number; expression?: string; tz?: string };
 export type MobileRoutineInput = {

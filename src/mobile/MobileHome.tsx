@@ -13,10 +13,11 @@ import { RunsPage } from './RunsPage';
 import { ConversationHistoryPage } from './ConversationHistoryPage';
 import { MePage } from './MePage';
 import { MobileAgentSessions } from './MobileAgentSessions';
+import { PlanDetailPage } from './MobilePlans';
 import { TicketDetail } from './MobileTickets';
 import { ErrorState, Loading } from './components/MobileUi';
 import type {
-  MobileApproval, MobileBootstrap, MobileDetail, MobileDevice, MobileEvent
+  MobileApproval, MobileBootstrap, MobileDetail, MobileDevice, MobileEvent, MobilePlanSummary
 } from './types';
 
 const TAB_TITLES: Record<Exclude<MobileTab, 'home'>, string> = {
@@ -48,6 +49,10 @@ export function MobileHome({ device, onSignOut, onExpired }: {
 
   const [bootstrap, setBootstrap] = useState<MobileBootstrap | null>(null);
   const bootstrapRef = useRef<MobileBootstrap | null>(null);
+  const [plans, setPlans] = useState<MobilePlanSummary[] | null>(null);
+  const [plansError, setPlansError] = useState('');
+  const [plansAttempt, setPlansAttempt] = useState(0);
+  const seenEventKeys = useRef<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
@@ -70,6 +75,7 @@ export function MobileHome({ device, onSignOut, onExpired }: {
   const [sessionDetail, setSessionDetail] = useState(false);
 
   const bump = useCallback(() => setRefreshKey(key => key + 1), []);
+  const retryPlans = useCallback(() => { setPlansError(''); setPlansAttempt(key => key + 1); }, []);
   const showToast = useCallback((message: string, error = false) => {
     const id = Date.now();
     setToast({ id, message, error });
@@ -91,8 +97,29 @@ export function MobileHome({ device, onSignOut, onExpired }: {
     if (!event) return;
     setLastEvent(event);
     const payload = event.payload || {};
+    const status = typeof payload.status === 'string' ? payload.status : '';
+    // 跨端状态变化沿用页面 toast 提示；同一条 SSE 事件重放时不重复提醒。
+    const eventKey = Number.isSafeInteger(event.seq) ? `${event.seq}:${event.type}:${event.ticketId || ''}:${status}` : '';
+    if (!eventKey || !seenEventKeys.current.has(eventKey)) {
+      if (eventKey) {
+        seenEventKeys.current.add(eventKey);
+        if (seenEventKeys.current.size > 80) {
+          const oldest = seenEventKeys.current.values().next().value;
+          if (oldest) seenEventKeys.current.delete(oldest);
+        }
+      }
+      if (event.type === 'ticket' && status) {
+        const ticket = bootstrapRef.current?.tickets.find(item => item.id === event.ticketId);
+        const label = ticket?.title ? `「${ticket.title}」` : '工单';
+        if (status === 'completed') showToast(`${label}已完成`);
+        else if (status === 'failed' || status === 'blocked') showToast(`${label}执行失败`, true);
+        else if (status === 'awaiting_review') showToast(`${label}等待你审批`);
+      } else if (event.type === 'approval' && status === 'pending') {
+        showToast('有新的待审批事项');
+      }
+    }
     if (event.type === 'reset' || payload.status || payload.reportId || payload.approvalId || payload.activity) scheduleRefresh();
-  }, [scheduleRefresh]);
+  }, [scheduleRefresh, showToast]);
 
   const online = useServerEvents(token, onEvent, () => expiredRef.current());
 
@@ -144,6 +171,23 @@ export function MobileHome({ device, onSignOut, onExpired }: {
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [token, refreshKey]);
+
+  useEffect(() => {
+    let alive = true;
+    mobileApi.plans(token)
+      .then(result => {
+        if (!alive) return;
+        setPlans(Array.isArray(result.plans) ? result.plans : []);
+        setPlansError('');
+      })
+      .catch(cause => {
+        if (!alive) return;
+        // 设备失效沿用既有逻辑；网络错误/5xx 只保留旧数据并给出可重试提示，不触发登出。
+        if (cause instanceof MobileApiError && cause.status === 401) { expiredRef.current(); return; }
+        setPlansError((cause as Error).message || '计划列表读取失败，请稍后重试');
+      });
+    return () => { alive = false; };
+  }, [token, refreshKey, plansAttempt]);
 
   useEffect(() => {
     let alive = true;
@@ -232,13 +276,25 @@ export function MobileHome({ device, onSignOut, onExpired }: {
   const openTicket = useCallback((id: string) => {
     if (!id) return;
     scrollRestore.current = window.scrollY;
-    navigate({ ...routeRef.current, ticketId: id }, 'push');
+    navigate({ ...routeRef.current, ticketId: id, planId: '' }, 'push');
+  }, [navigate]);
+
+  const openPlan = useCallback((id: string) => {
+    if (!id) return;
+    scrollRestore.current = window.scrollY;
+    navigate({ ...routeRef.current, ticketId: '', planId: id }, 'push');
   }, [navigate]);
 
   const leaveDetail = useCallback(() => {
     const prev = routeRef.current;
     if ((window.history.state as HistoryState)?.mobNav) { window.history.back(); return; }
     navigate({ ...prev, ticketId: '' }, 'replace');
+  }, [navigate]);
+
+  const leavePlan = useCallback(() => {
+    const prev = routeRef.current;
+    if ((window.history.state as HistoryState)?.mobNav) { window.history.back(); return; }
+    navigate({ ...prev, planId: '' }, 'replace');
   }, [navigate]);
 
   const refreshDetail = useCallback(async (ticketId: string) => {
@@ -279,7 +335,7 @@ export function MobileHome({ device, onSignOut, onExpired }: {
       const nextId = result.ticket?.id;
       if (nextId && nextId !== ticketId) {
         scrollRestore.current = window.scrollY;
-        navigate({ ...routeRef.current, ticketId: nextId }, 'push');
+        navigate({ ...routeRef.current, ticketId: nextId, planId: '' }, 'push');
       } else {
         await refreshDetail(ticketId);
       }
@@ -336,7 +392,7 @@ export function MobileHome({ device, onSignOut, onExpired }: {
   const backToHome = useCallback(() => {
     const prev = routeRef.current;
     if ((window.history.state as HistoryState)?.mobNav) { window.history.back(); return; }
-    navigate({ ...prev, historyOpen: false, conversationId: '', ticketId: '' }, 'replace');
+    navigate({ ...prev, historyOpen: false, conversationId: '', ticketId: '', planId: '' }, 'replace');
   }, [navigate]);
 
   const backFromMeSub = useCallback(() => {
@@ -357,7 +413,7 @@ export function MobileHome({ device, onSignOut, onExpired }: {
 
   const goTab = (tab: MobileTab) => {
     const prev = routeRef.current;
-    if (prev.tab === tab && !prev.ticketId && !prev.historyOpen && !(tab === 'me' && prev.mePage)) {
+    if (prev.tab === tab && !prev.ticketId && !prev.planId && !prev.historyOpen && !(tab === 'me' && prev.mePage)) {
       if (tab === 'runs' && prev.runsSection !== 'tasks') {
         navigate({ ...prev, runsSection: 'tasks' }, 'replace');
         return;
@@ -366,14 +422,14 @@ export function MobileHome({ device, onSignOut, onExpired }: {
       return;
     }
     navigate({
-      ...prev, tab, mePage: '', historyOpen: false, ticketId: '', conversationId: '',
+      ...prev, tab, mePage: '', historyOpen: false, ticketId: '', planId: '', conversationId: '',
       runsSection: tab === 'runs' ? 'tasks' : prev.runsSection
     }, 'push');
   };
 
-  const openMe = () => navigate({ ...routeRef.current, tab: 'me', mePage: '', conversationId: '', historyOpen: false, ticketId: '' }, 'push');
-  const openNeeds = () => navigate({ ...routeRef.current, tab: 'needs', conversationId: '', historyOpen: false, ticketId: '' }, 'push');
-  const openHistory = () => navigate({ ...routeRef.current, tab: 'home', historyOpen: true, conversationId: '', ticketId: '' }, 'push');
+  const openMe = () => navigate({ ...routeRef.current, tab: 'me', mePage: '', conversationId: '', historyOpen: false, ticketId: '', planId: '' }, 'push');
+  const openNeeds = () => navigate({ ...routeRef.current, tab: 'needs', conversationId: '', historyOpen: false, ticketId: '', planId: '' }, 'push');
+  const openHistory = () => navigate({ ...routeRef.current, tab: 'home', historyOpen: true, conversationId: '', ticketId: '', planId: '' }, 'push');
 
   if (!bootstrap && loading) return <div className="mob-shell mob-ia">
     <main className="mob-content"><Loading label="正在连接指挥台…" /></main>
@@ -384,32 +440,36 @@ export function MobileHome({ device, onSignOut, onExpired }: {
 
   const ticketId = route.ticketId;
   const ticket = detail?.ticket || bootstrap?.tickets.find(item => item.id === ticketId);
-  const ticketDetailOpen = Boolean(ticketId);
-  const topbarVisible = ticketDetailOpen
+  const planDetailOpen = Boolean(route.planId);
+  const ticketDetailOpen = Boolean(ticketId) && !planDetailOpen;
+  const runningCount = (bootstrap?.tickets || []).filter(item => ['working', 'queued', 'waiting'].includes(item.status)).length;
+  const topbarVisible = planDetailOpen || ticketDetailOpen
     || route.tab === 'needs' || route.tab === 'runs'
     || (route.tab === 'sessions' && !sessionDetail)
     || (route.tab === 'me' && !route.mePage);
-  const topbarTitle = ticketDetailOpen ? '任务详情' : route.tab === 'home' ? '' : TAB_TITLES[route.tab];
-  const showNav = !ticketDetailOpen && !sessionDetail && !chatActive
+  const topbarTitle = planDetailOpen ? '计划详情' : ticketDetailOpen ? '任务详情' : route.tab === 'home' ? '' : TAB_TITLES[route.tab];
+  const showNav = !planDetailOpen && !ticketDetailOpen && !sessionDetail && !chatActive
     && !(route.tab === 'home' && (route.historyOpen || Boolean(route.conversationId)))
     && !(route.tab === 'me' && Boolean(route.mePage));
-  const drawerVisible = drawerOpen && route.tab === 'home' && !route.historyOpen && !ticketId;
+  const drawerVisible = drawerOpen && route.tab === 'home' && !route.historyOpen && !ticketId && !route.planId;
 
   let content: React.ReactNode;
-  if (ticketDetailOpen) {
+  if (planDetailOpen) {
+    content = <PlanDetailPage token={token} planId={route.planId} refreshKey={refreshKey} onOpenTicket={openTicket} onUnauthorized={() => expiredRef.current()} />;
+  } else if (ticketDetailOpen) {
     content = detailError && !ticket
       ? <section className="mob-page"><ErrorState title="无法打开任务" message={detailError} onRetry={bump} retrying={detailLoading} /></section>
       : <TicketDetail
         detail={detail} ticket={ticket} token={token} busy={Boolean(acting)}
         agents={bootstrap?.agents || []} allowed={bootstrap?.policy?.allowedExecutors || []}
-        onBack={leaveDetail} onOpen={openTicket} onAct={act} onHandoff={handoff} onToast={showToast}
+        onBack={leaveDetail} onOpen={openTicket} onOpenPlan={openPlan} onAct={act} onHandoff={handoff} onToast={showToast}
       />;
   } else if (route.tab === 'home') {
     content = route.historyOpen
       ? <ConversationHistoryPage
         conversations={bootstrap?.conversations || []} projects={bootstrap?.projects || []}
         activeConversationId={route.conversationId} onBack={backToHome}
-        onOpenConversation={id => navigate({ ...routeRef.current, tab: 'home', historyOpen: false, conversationId: id, ticketId: '' }, 'push')}
+        onOpenConversation={id => navigate({ ...routeRef.current, tab: 'home', historyOpen: false, conversationId: id, ticketId: '', planId: '' }, 'push')}
       />
       : <MobileChat
         token={token} bootstrap={bootstrap} event={lastEvent} refreshKey={refreshKey}
@@ -431,10 +491,11 @@ export function MobileHome({ device, onSignOut, onExpired }: {
     />;
   } else if (route.tab === 'runs') {
     content = <RunsPage
-      token={token} bootstrap={bootstrap} loading={loading} section={route.runsSection}
+      token={token} bootstrap={bootstrap} loading={loading} section={route.runsSection} plans={plans} plansError={plansError} onRetryPlans={retryPlans}
       onSectionChange={(section: RunsSection) => navigate({ ...routeRef.current, runsSection: section }, 'replace')}
       onOpenTicket={openTicket}
-      onGoHome={() => navigate({ ...routeRef.current, tab: 'home', ticketId: '', conversationId: '', historyOpen: false }, 'push')}
+      onOpenPlan={openPlan}
+      onGoHome={() => navigate({ ...routeRef.current, tab: 'home', ticketId: '', planId: '', conversationId: '', historyOpen: false }, 'push')}
       onToast={showToast}
     />;
   } else if (route.tab === 'sessions') {
@@ -445,12 +506,12 @@ export function MobileHome({ device, onSignOut, onExpired }: {
   } else {
     content = <MePage
       token={token} device={device} bootstrap={bootstrap} online={online} mePage={route.mePage} projectId={route.projectId}
-      onOpenPage={(page: MePageId) => navigate({ ...routeRef.current, tab: 'me', mePage: page, projectId: '' }, 'push')}
+      onOpenPage={(page: MePageId) => navigate({ ...routeRef.current, tab: 'me', mePage: page, projectId: '', planId: '', ticketId: '' }, 'push')}
       onOpenProject={openProject} onProjectBack={backFromProject}
       onBack={backFromMeSub} onSignOut={onSignOut} onOpenTicket={openTicket}
       onStartAgent={agentId => {
         setPresetAgentId(agentId);
-        navigate({ ...routeRef.current, tab: 'home', mePage: '', conversationId: '', historyOpen: false, ticketId: '' }, 'push');
+        navigate({ ...routeRef.current, tab: 'home', mePage: '', conversationId: '', historyOpen: false, ticketId: '', planId: '' }, 'push');
       }}
       onToast={showToast} refreshKey={refreshKey}
     />;
@@ -459,12 +520,13 @@ export function MobileHome({ device, onSignOut, onExpired }: {
   return <div className={`mob-shell mob-ia${showNav ? ' has-nav' : ''}`}>
     {topbarVisible && <header className="mob-topbar">
       <div className="mob-topbar-left">
-        {ticketDetailOpen && <button type="button" className="mob-icon" aria-label="返回" onClick={leaveDetail}><ArrowLeft size={18} /></button>}
+        {(planDetailOpen || ticketDetailOpen) && <button type="button" className="mob-icon" aria-label="返回" onClick={planDetailOpen ? leavePlan : leaveDetail}><ArrowLeft size={18} /></button>}
         <h1 className="mob-topbar-title">{topbarTitle}</h1>
       </div>
       <div className="mob-topbar-actions">
+        {runningCount > 0 && <button type="button" className="mob-running-pill" onClick={() => goTab('runs')}><span className="mob-num">{runningCount}</span> 个运行中</button>}
         <span className={`mob-online${online ? ' is-online' : ''}`}><i className="online-dot" aria-hidden="true" />{online ? '在线' : '重连中'}</span>
-        {!ticketDetailOpen && route.tab !== 'me' && <button type="button" className="mob-avatar" aria-label="我的" onClick={openMe}><UserRound size={18} /></button>}
+        {!ticketDetailOpen && !planDetailOpen && route.tab !== 'me' && <button type="button" className="mob-avatar" aria-label="我的" onClick={openMe}><UserRound size={18} /></button>}
       </div>
     </header>}
     <main className="mob-content">{content}</main>
@@ -487,16 +549,16 @@ export function MobileHome({ device, onSignOut, onExpired }: {
       onClose={closeDrawer}
       onNewConversation={() => {
         setChatRequest({ id: Date.now() });
-        navigate({ ...routeRef.current, tab: 'home', mePage: '', conversationId: '', historyOpen: false, ticketId: '' }, 'push');
+        navigate({ ...routeRef.current, tab: 'home', mePage: '', conversationId: '', historyOpen: false, ticketId: '', planId: '' }, 'push');
       }}
-      onOpenConversation={id => navigate({ ...routeRef.current, tab: 'home', mePage: '', conversationId: id, historyOpen: false, ticketId: '' }, 'push')}
+      onOpenConversation={id => navigate({ ...routeRef.current, tab: 'home', mePage: '', conversationId: id, historyOpen: false, ticketId: '', planId: '' }, 'push')}
       onChooseWorkspace={projectId => {
         setActiveProjectId(projectId);
         setChatRequest({ id: Date.now(), projectId });
-        navigate({ ...routeRef.current, tab: 'home', mePage: '', conversationId: '', historyOpen: false, ticketId: '' }, 'push');
+        navigate({ ...routeRef.current, tab: 'home', mePage: '', conversationId: '', historyOpen: false, ticketId: '', planId: '' }, 'push');
       }}
-      onViewAll={() => navigate({ ...routeRef.current, tab: 'home', mePage: '', historyOpen: true, conversationId: '', ticketId: '' }, 'push')}
-      onMe={() => navigate({ ...routeRef.current, tab: 'me', mePage: '', conversationId: '', historyOpen: false, ticketId: '' }, 'push')}
+      onViewAll={() => navigate({ ...routeRef.current, tab: 'home', mePage: '', historyOpen: true, conversationId: '', ticketId: '', planId: '' }, 'push')}
+      onMe={() => navigate({ ...routeRef.current, tab: 'me', mePage: '', conversationId: '', historyOpen: false, ticketId: '', planId: '' }, 'push')}
     />}
     {toast && <div className={`mob-toast${toast.error ? ' is-error' : ''}`} role="status" key={toast.id}>{toast.message}</div>}
   </div>;

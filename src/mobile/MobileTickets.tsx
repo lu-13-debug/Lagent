@@ -4,6 +4,7 @@ import { mobileApi, mobileRequest } from './mobile-api';
 import { FILE_KIND_LABELS, fileSize, statusNames, time } from './display';
 import { dayLabel, relativeTime } from './mobile-format';
 import { MobileMarkdown } from './MobileMarkdown';
+import { PlanCards } from './MobilePlans';
 import { Sheet } from './components/MobileUi';
 import type { MobileAgent, MobileActivityStep, MobileBootstrap, MobileDetail, MobileFile, MobileFileLink, MobileFilePreview, MobileFileTable, MobileReport, MobileTicket } from './types';
 
@@ -21,13 +22,15 @@ const FINISHED = ['completed', 'failed', 'cancelled', 'blocked'];
 
 function needsYou(ticket: MobileTicket) { return Boolean(ticket.attention) || ticket.status === 'awaiting_review'; }
 
-export function MobileRuns({ tickets, plans, loading, onOpen, onGoHome }: {
-  tickets: MobileTicket[]; plans: NonNullable<MobileBootstrap['plans']>; loading: boolean;
-  onOpen: (id: string) => void; onGoHome: () => void;
+export function MobileRuns({ tickets, plans, plansError, onRetryPlans, loading, onOpen, onOpenPlan, onGoHome }: {
+  tickets: MobileTicket[]; plans: NonNullable<MobileBootstrap['plans']>; plansError?: string; onRetryPlans?: () => void; loading: boolean;
+  onOpen: (id: string) => void; onOpenPlan: (id: string) => void; onGoHome: () => void;
 }) {
   const [filter, setFilter] = useState<RunFilter>('all');
   const activeCount = tickets.filter(ticket => RUNNING.includes(ticket.status)).length;
   const needsCount = tickets.filter(needsYou).length;
+  const doneCount = tickets.filter(ticket => FINISHED.includes(ticket.status)).length;
+  const filterCounts: Record<RunFilter, number> = { all: tickets.length, active: activeCount, needs: needsCount, done: doneCount };
   const shown = tickets
     .filter(ticket => filter === 'all' ? true
       : filter === 'needs' ? needsYou(ticket)
@@ -49,12 +52,13 @@ export function MobileRuns({ tickets, plans, loading, onOpen, onGoHome }: {
       {RUN_FILTERS.map(item => <button
         type="button" key={item.id} role="tab" aria-selected={filter === item.id}
         className={filter === item.id ? 'active' : ''} onClick={() => setFilter(item.id)}
-      >{item.label}</button>)}
+      >{item.label}<span className="mob-run-count mob-num">{filterCounts[item.id]}</span></button>)}
     </div>
-    {plans.length > 0 && <div className="mob-plan-list">{plans.slice(0, 2).map(plan => <div className={`mob-plan-card is-${plan.status}`} key={plan.id}>
-      <div><strong>{plan.goal}</strong><span>{plan.status === 'active' ? '进行中' : plan.status === 'completed' ? '已完成' : plan.status === 'cancelled' ? '已取消' : '已失败'} · 第 <span className="mob-num">{Math.min(plan.currentStep + 1, plan.totalSteps)}/{plan.totalSteps}</span> 步</span></div>
-      <span className="mob-plan-bar" aria-hidden="true"><i style={{ width: `${Math.round((Math.min(plan.currentStep + 1, plan.totalSteps) / Math.max(1, plan.totalSteps)) * 100)}%` }} /></span>
-    </div>)}</div>}
+    {plansError && <div className="mob-plan-error" role="status">
+      <span>计划列表暂时无法更新：{plansError}</span>
+      {onRetryPlans && <button type="button" className="mob-tiny" onClick={onRetryPlans}>重试</button>}
+    </div>}
+    <PlanCards plans={plans} onOpenPlan={onOpenPlan} />
     {loading && !tickets.length && <div className="mob-runs-skeleton"><div className="mob-skeleton is-card" /><div className="mob-skeleton is-card" /><div className="mob-skeleton is-card" /></div>}
     {!loading && !tickets.length && <div className="mob-empty mob-runs-empty"><ListChecks size={22} /><h2>还没有运行</h2><p>去工作台发一条指令。</p><button type="button" className="mob-primary" onClick={onGoHome}>去工作台</button></div>}
     {!loading && tickets.length > 0 && !shown.length && <div className="mob-empty-inline mob-runs-none"><span>这个筛选下还没有运行。</span></div>}
@@ -121,8 +125,8 @@ function ReportCard({ report, token, onToast }: { report: MobileReport; token: s
   </article>;
 }
 
-export function TicketDetail({ detail, ticket, token, busy, agents, allowed, onBack, onOpen, onAct, onHandoff, onToast }: {
-  detail: MobileDetail | null; ticket?: MobileTicket; token: string; busy: boolean; agents: MobileAgent[]; allowed: string[]; onBack: () => void; onOpen: (id: string) => void;
+export function TicketDetail({ detail, ticket, token, busy, agents, allowed, onBack, onOpen, onOpenPlan, onAct, onHandoff, onToast }: {
+  detail: MobileDetail | null; ticket?: MobileTicket; token: string; busy: boolean; agents: MobileAgent[]; allowed: string[]; onBack: () => void; onOpen: (id: string) => void; onOpenPlan: (id: string) => void;
   onAct: (ticketId: string, action: string, input?: Record<string, unknown>) => Promise<void>;
   onHandoff: (ticketId: string, executorId: string, text?: string) => Promise<void>;
   onToast: (message: string, error?: boolean) => void;
@@ -162,7 +166,9 @@ export function TicketDetail({ detail, ticket, token, busy, agents, allowed, onB
       <div><dt>执行者</dt><dd>{ticket.executor || '—'}</dd></div>
       <div><dt>来源</dt><dd>{ticket.source || '—'}</dd></div>
       <div><dt>时间</dt><dd className="mob-num">{time(ticket.updatedAt || ticket.createdAt)}</dd></div>
-      <div><dt>计划步骤</dt><dd className="mob-num">{ticket.planId && ticket.planTotal ? `第 ${(ticket.planStep ?? 0) + 1}/${ticket.planTotal} 步` : '—'}</dd></div>
+      <div><dt>计划步骤</dt><dd className="mob-num">{ticket.planId && ticket.planTotal
+        ? <button type="button" className="mob-meta-link" onClick={() => onOpenPlan(ticket.planId!)}>第 {(ticket.planStep ?? 0) + 1}/{ticket.planTotal} 步<ChevronRight size={14} /></button>
+        : '—'}</dd></div>
     </dl>
     {ticket.attention?.question && <div className="mob-callout mob-detail-approval"><AlertTriangle size={16} /><div><strong>需要确认</strong><p>{ticket.attention.question}</p></div></div>}
     <div className="mob-detail-actions">

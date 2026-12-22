@@ -143,6 +143,22 @@
   white-space: nowrap;
 }
 .mob-topbar-actions { display: flex; align-items: center; gap: var(--m-space-1); flex: none; }
+.mob-running-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--m-space-1);
+  min-height: var(--m-touch);
+  padding: 0 var(--m-space-3);
+  border: 0;
+  border-radius: var(--m-r-pill);
+  background: var(--sa-accent-soft);
+  color: var(--sa-accent);
+  font: inherit;
+  font-size: var(--m-fs-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
 .mob-online { display: inline-flex; align-items: center; gap: var(--m-space-2); color: var(--sa-muted); font-size: var(--m-fs-sm); white-space: nowrap; }
 .mob-online .online-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--sa-muted); flex: none; }
 .mob-online.is-online .online-dot { background: var(--sa-ok); }

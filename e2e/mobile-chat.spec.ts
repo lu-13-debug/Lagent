@@ -31,6 +31,8 @@ async function pair(page) {
 
 test('历史会话展示思考、报告全文与权限确认', async ({ page }) => {
   const permissionCalls: string[] = [];
+  await page.route('**/api/mobile/plans', route => route.fulfill({ json: { plans: [] } }));
+  await page.route('**/api/mobile/plans/*', route => route.fulfill({ status: 404, json: { error: '计划不存在', code: 'PLAN_NOT_FOUND' } }));
   await page.route('**/api/mobile/bootstrap', route => route.fulfill({
     json: {
       capabilities: { work: true }, tickets: [], attention: [], agents, policy: { allowedExecutors: agents.map(agent => agent.id) },
@@ -80,6 +82,8 @@ test('新会话选择项目、多 Agent 强度并发出请求', async ({ page })
   const created: Record<string, unknown>[] = [];
   const sent: Record<string, unknown>[] = [];
   const emptyConversation = { ...conversation, id: 'c2', title: '检查 CI', status: 'waiting', turnCount: 0 };
+  await page.route('**/api/mobile/plans', route => route.fulfill({ json: { plans: [] } }));
+  await page.route('**/api/mobile/plans/*', route => route.fulfill({ status: 404, json: { error: '计划不存在', code: 'PLAN_NOT_FOUND' } }));
   await page.route('**/api/mobile/bootstrap', route => route.fulfill({
     json: {
       capabilities: { work: true }, tickets: [], attention: [], agents, policy: { allowedExecutors: agents.map(agent => agent.id) },

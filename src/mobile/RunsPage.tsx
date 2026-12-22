@@ -1,16 +1,20 @@
 import { MobileRoutines, type RoutineExecutor } from './MobileRoutines';
 import { MobileRuns } from './MobileTickets';
 import { isAgentKind } from './display';
-import type { MobileBootstrap } from './types';
+import type { MobileBootstrap, MobilePlanSummary } from './types';
 import type { RunsSection } from './mobile-navigation';
 
-export function RunsPage({ token, bootstrap, loading, section, onSectionChange, onOpenTicket, onGoHome, onToast }: {
+export function RunsPage({ token, bootstrap, loading, section, plans, plansError, onRetryPlans, onSectionChange, onOpenTicket, onOpenPlan, onGoHome, onToast }: {
   token: string;
   bootstrap: MobileBootstrap | null;
   loading: boolean;
   section: RunsSection;
+  plans?: MobilePlanSummary[] | null;
+  plansError?: string;
+  onRetryPlans?: () => void;
   onSectionChange: (section: RunsSection) => void;
   onOpenTicket: (id: string) => void;
+  onOpenPlan: (id: string) => void;
   onGoHome: () => void;
   onToast: (message: string, error?: boolean) => void;
 }) {
@@ -30,9 +34,12 @@ export function RunsPage({ token, bootstrap, loading, section, onSectionChange, 
     {section === 'tasks'
       ? <MobileRuns
         tickets={bootstrap?.tickets || []}
-        plans={bootstrap?.plans || []}
+        plans={plans ?? bootstrap?.plans ?? []}
+        plansError={plansError}
+        onRetryPlans={onRetryPlans}
         loading={loading}
         onOpen={onOpenTicket}
+        onOpenPlan={onOpenPlan}
         onGoHome={onGoHome}
       />
       : <MobileRoutines token={token} projects={projects} executors={executors} onToast={onToast} />}

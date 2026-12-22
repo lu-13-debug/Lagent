@@ -1,6 +1,6 @@
 import type {
   MobileApproval, MobileBootstrap, MobileCapabilities, MobileChatSettings, MobileConversation, MobileConversationSummary, MobileDetail,
-  MobileEfforts, MobileModelProfile, MobileProject, MobileProjectDetail, MobileRoutine, MobileRoutineInput, MobileRoutineRun, MobileTicket, MobileTurn
+  MobileEfforts, MobileModelProfile, MobilePlanDetail, MobilePlanSummary, MobileProject, MobileProjectDetail, MobileRoutine, MobileRoutineInput, MobileRoutineRun, MobileTicket, MobileTurn
 } from './types';
 
 export class MobileApiError extends Error {
@@ -46,6 +46,9 @@ export const mobileApi = {
   ),
   capabilities: (token: string) => mobileRequest<MobileCapabilities>('/capabilities', token),
   projects: (token: string) => mobileRequest<{ projects: MobileProject[] }>('/projects', token),
+  plans: (token: string, projectId?: string) =>
+    mobileRequest<{ plans: MobilePlanSummary[] }>(`/plans${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`, token),
+  plan: (token: string, id: string) => mobileRequest<{ plan: MobilePlanDetail }>(`/plans/${encodeURIComponent(id)}`, token),
   project: (token: string, id: string) => mobileRequest<MobileProjectDetail>(`/projects/${encodeURIComponent(id)}`, token),
   setToolState: (token: string, id: string, enabled: boolean) =>
     mobileRequest<{ tool: MobileCapabilities['tools'][number] }>(`/tools/${encodeURIComponent(id)}/state`, token, { method: 'POST', body: JSON.stringify({ enabled }) }),

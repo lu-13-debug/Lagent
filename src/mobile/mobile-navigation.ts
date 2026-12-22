@@ -10,6 +10,7 @@ export type MobileRoute = {
   runsSection: RunsSection;
   conversationId: string;
   ticketId: string;
+  planId: string;
   historyOpen: boolean;
 };
 
@@ -38,6 +39,7 @@ export function parseMobileRoute(params: URLSearchParams): MobileRoute {
     runsSection: section,
     conversationId: params.get('conversation') || '',
     ticketId: params.get('ticket') || '',
+    planId: (params.get('plan') || '').slice(0, 120),
     historyOpen: tab === 'home' && params.get('history') === '1'
   };
 }
@@ -51,10 +53,11 @@ export function mobileRouteParams(route: MobileRoute): URLSearchParams {
   if (route.tab === 'home' && route.conversationId && !route.historyOpen) params.set('conversation', route.conversationId);
   if (route.tab === 'home' && route.historyOpen) params.set('history', '1');
   if (route.ticketId) params.set('ticket', route.ticketId);
+  if (route.planId) params.set('plan', route.planId);
   return params;
 }
 
-const MANAGED_KEYS = ['tab', 'page', 'project', 'section', 'conversation', 'history', 'ticket', 'focus'];
+const MANAGED_KEYS = ['tab', 'page', 'project', 'section', 'conversation', 'history', 'ticket', 'plan', 'focus'];
 
 export function syncMobileUrl(href: string, route: MobileRoute): string {
   const url = new URL(href);

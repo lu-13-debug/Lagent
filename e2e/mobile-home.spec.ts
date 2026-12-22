@@ -73,6 +73,8 @@ async function open(page: Page, path: string, options: OpenOptions = {}) {
     syncs.push(route.request().postDataJSON());
     return route.fulfill({ json: { enabled: true, accepted: [{ index: 0, item: {} }], duplicates: [], rejected: [], queueOnly: true } });
   });
+  await page.route('**/api/mobile/plans', route => route.fulfill({ json: { plans: [] } }));
+  await page.route('**/api/mobile/plans/*', route => route.fulfill({ status: 404, json: { error: '计划不存在', code: 'PLAN_NOT_FOUND' } }));
   await page.route('**/api/mobile/bootstrap', route => route.fulfill({
     json: {
       capabilities: { work: true }, tickets, attention,

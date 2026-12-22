@@ -48,7 +48,11 @@ async function install(page: Page) {
         conversation,
         { id: 'c2', title: '整理发布说明', goal: '整理发布说明', projectId: 'p1', participants: ['codex'], status: 'completed', turnCount: 3, createdAt: iso(day * 3), updatedAt: iso(day * 2) }
       ],
-      plans: [{ id: 'plan-1', goal: 'M10 手机版 2.0', status: 'active', currentStep: 6, totalSteps: 10 }],
+      plans: [
+        { id: 'plan-1', goal: 'M10 手机版 2.0', status: 'active', currentStep: 1, totalSteps: 5 },
+        { id: 'plan-2', goal: '发布 2.8 桌面版', status: 'active', currentStep: 2, totalSteps: 8 },
+        { id: 'plan-3', goal: '补手机计划页面', status: 'completed', currentStep: 1, totalSteps: 2 }
+      ],
       notifications: { unread: 1 },
       lagent: { name: 'Lagent', executorId: 'model', ready: true, configured: true }
     }
@@ -78,6 +82,26 @@ async function install(page: Page) {
   }));
   await page.route('**/api/mobile/tickets/t1/files', route => route.fulfill({
     json: { files: [{ name: 'mobile-2.0-review.md', path: 'docs/mobile-2.0-review.md', kind: 'markdown', size: 18234 }] }
+  }));
+  await page.route('**/api/mobile/plans', route => route.fulfill({
+    json: { plans: [
+      { id: 'plan-1', goal: 'M10 手机版 2.0', status: 'active', currentStep: 1, totalSteps: 5, updatedAt: iso(600000) },
+      { id: 'plan-2', goal: '发布 2.8 桌面版', status: 'active', currentStep: 2, totalSteps: 8, updatedAt: iso(1800000) },
+      { id: 'plan-3', goal: '补手机计划页面', status: 'completed', currentStep: 1, totalSteps: 2, updatedAt: iso(day) }
+    ] }
+  }));
+  await page.route('**/api/mobile/plans/plan-1', route => route.fulfill({
+    json: { plan: {
+      id: 'plan-1', goal: 'M10 手机版 2.0', status: 'active', currentStep: 1, totalSteps: 5, updatedAt: iso(600000),
+      costSummary: { totalTokens: 3200, costEstimate: 0.42, calls: 4 },
+      steps: [
+        { id: 't2', title: '整理发布说明', status: 'completed', executorName: 'Claude Code', dependsOn: [], blocked: false },
+        { id: 't3', title: '修复回归失败用例', status: 'failed', executorName: 'Codex CLI', dependsOn: [0], blocked: false, errorSummary: '三条移动端用例未通过' },
+        { id: 't4', title: '补截图基线', status: 'queued', executorName: 'Codex CLI', dependsOn: [1], blocked: true },
+        { id: 't5', title: '更新手机文档', status: 'queued', executorName: 'Claude Code', dependsOn: [2], blocked: true },
+        { id: 't6', title: '发布 2.0', status: 'queued', executorName: 'Codex CLI', dependsOn: [3], blocked: true }
+      ]
+    } }
   }));
   await page.route('**/api/mobile/push/config', route => route.fulfill({ json: { enabled: false, publicKey: '', subscriptions: 0 } }));
   await page.route('**/api/mobile/capabilities', route => route.fulfill({
@@ -123,6 +147,12 @@ test.describe('2.0 手机版视觉基线', () => {
         await shoot(page, width, theme, 'runs', '/m?tab=runs', async () => {
           await expect(page.getByRole('heading', { name: '运行', level: 1 })).toBeVisible();
           await expect(page.locator('.mob-run-row')).toHaveCount(4);
+          await expect(page.locator('.mob-plan-card')).toHaveCount(3);
+        });
+        await shoot(page, width, theme, 'plan-detail', '/m?tab=runs&plan=plan-1', async () => {
+          await expect(page.getByRole('heading', { name: 'M10 手机版 2.0', level: 1 })).toBeVisible();
+          await expect(page.locator('.mob-plan-progress')).toContainText('第 2/5 步');
+          await expect(page.locator('.mob-plan-step.is-failed .mob-plan-step-error')).toContainText('三条移动端用例未通过');
         });
         await shoot(page, width, theme, 'detail', '/m?ticket=t1', async () => {
           await expect(page.getByRole('heading', { name: '修复 2.0 回归测试', level: 1 })).toBeVisible();

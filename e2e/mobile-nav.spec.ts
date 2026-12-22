@@ -37,6 +37,8 @@ async function open(page: Page, path: string) {
   await page.route('**/api/mobile/notifications**', route => route.fulfill({ json: { notifications: [], unread: 0 } }));
   await page.route('**/api/mobile/approvals**', route => route.fulfill({ json: { approvals: [] } }));
   await page.route('**/api/mobile/agent-sessions**', route => route.fulfill({ json: { enabled: false, sessions: [], total: 0 } }));
+  await page.route('**/api/mobile/plans', route => route.fulfill({ json: { plans: [] } }));
+  await page.route('**/api/mobile/plans/*', route => route.fulfill({ status: 404, json: { error: '计划不存在', code: 'PLAN_NOT_FOUND' } }));
   await page.route('**/api/mobile/bootstrap', route => route.fulfill({
     json: {
       capabilities: { work: true }, tickets, attention, agents,

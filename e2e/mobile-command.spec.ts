@@ -31,6 +31,8 @@ test('手机配对后落地页、审批中心回退、任务与工具指令、�
   await page.route('**/api/runtime', route => route.fulfill({ json: { mode: 'cloud', authRequired: true, capabilities: { superagent: true } } }));
   await page.route('**/api/mobile/pair/claim', route => route.fulfill({ status: 201, json: { deviceId: 'device-mobile-1', deviceToken: 'A'.repeat(43), expiresAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString() } }));
   await page.route('**/api/mobile/events', route => route.abort());
+  await page.route('**/api/mobile/plans', route => route.fulfill({ json: { plans: baseBootstrap.plans } }));
+  await page.route('**/api/mobile/plans/*', route => route.fulfill({ status: 404, json: { error: '计划不存在', code: 'PLAN_NOT_FOUND' } }));
   await page.route('**/api/mobile/bootstrap', route => route.fulfill({ json: bootstrap }));
   await page.route('**/api/mobile/approvals**', route => route.fulfill({ status: 404, json: { error: '审批中心未启用', code: 'APPROVALS_DISABLED' } }));
   await page.route('**/api/mobile/notifications**', route => route.request().url().endsWith('/read-all') ? route.fulfill({ json: { ok: true, unread: 0 } }) : route.fulfill({ json: { notifications: [{ id: 'n1', ticketId: 't-1', title: '检查 GitHub 仓库状态', status: 'awaiting_review', summary: '等待确认。', createdAt: ticket.updatedAt, unread: true }], unread: 1 } }));

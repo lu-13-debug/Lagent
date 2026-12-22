@@ -47,6 +47,8 @@ test('手机端把已完成工单交接给另一个执行器', async ({ page }) 
   await page.route('**/api/runtime', route => route.fulfill({ json: { mode: 'cloud', authRequired: true, capabilities: { superagent: true } } }));
   await page.route('**/api/mobile/pair/claim', route => route.fulfill({ status: 201, json: { deviceId: 'device-handoff', deviceToken: 'B'.repeat(43), expiresAt: new Date(Date.now() + 86400000).toISOString() } }));
   await page.route('**/api/mobile/events', route => route.abort());
+  await page.route('**/api/mobile/plans', route => route.fulfill({ json: { plans: [] } }));
+  await page.route('**/api/mobile/plans/*', route => route.fulfill({ status: 404, json: { error: '计划不存在', code: 'PLAN_NOT_FOUND' } }));
   await page.route('**/api/mobile/bootstrap', route => route.fulfill({ json: bootstrap }));
   await page.route('**/api/mobile/notifications**', route => route.fulfill({ json: { notifications: [], unread: 0 } }));
   await page.route('**/api/mobile/approvals**', route => route.fulfill({ json: { approvals: [] } }));

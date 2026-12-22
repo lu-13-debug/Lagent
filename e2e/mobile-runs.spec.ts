@@ -18,6 +18,7 @@ const tickets = [
   {
     id: 't1', title: '修复 CI', summary: '测试失败需要定位', status: 'working', executor: 'claude-code',
     source: 'conversation', createdAt: iso(2000), updatedAt: iso(1000),
+    planId: 'plan-1', planStep: 1, planTotal: 4,
     attention: { question: '允许运行 npm test？', options: [{ action: 'approve', label: '允许一次' }, { action: 'deny', label: '拒绝' }] }
   },
   { id: 't2', title: '补测试', status: 'completed', executor: 'claude-code', source: 'manual', createdAt: iso(day), updatedAt: iso(day + 1000) },
@@ -27,14 +28,29 @@ const tickets = [
 const detail = (ticket: typeof tickets[number], activity = [{ kind: 'thought' as const, text: '先看失败用例', at: iso(900) }]) => ({
   ticket, assignments: [], reports: [], activity
 });
+const plans = [{ id: 'plan-1', goal: '发布 2.0', status: 'active', currentStep: 1, totalSteps: 4, updatedAt: iso(1000) }];
+const planDetail = {
+  ...plans[0],
+  steps: [
+    { id: 't-done', title: '准备发布', status: 'completed', executorName: 'Codex CLI', dependsOn: [], blocked: false },
+    { id: 't1', title: '修复 CI', status: 'working', executorName: 'Claude Code', dependsOn: [0], blocked: false },
+    { id: 't3', title: '更新文档', status: 'queued', executorName: 'Codex CLI', dependsOn: [1], blocked: true },
+    { id: 't4', title: '等待验收', status: 'queued', executorName: 'Codex CLI', dependsOn: [2], blocked: true }
+  ]
+};
+type PlansStub = { status?: number; body?: unknown };
 
-async function open(page: Page, path = '/m?tab=runs') {
+async function open(page: Page, path = '/m?tab=runs', plansStub?: PlansStub) {
   const actions: { url: string; body: unknown }[] = [];
   await page.addInitScript(value => localStorage.setItem('lagent:mobile:device:v1', JSON.stringify(value)), device);
   await page.route('**/api/runtime', route => route.fulfill({ json: { mode: 'cloud', authRequired: true, capabilities: { superagent: true } } }));
   await page.route('**/api/mobile/events', route => route.abort());
   await page.route('**/api/mobile/notifications**', route => route.fulfill({ json: { notifications: [], unread: 0 } }));
   await page.route('**/api/mobile/approvals**', route => route.fulfill({ json: { approvals: [] } }));
+  await page.route('**/api/mobile/plans', route => plansStub
+    ? route.fulfill({ status: plansStub.status || 200, json: plansStub.body ?? { error: '请求失败' } })
+    : route.fulfill({ json: { plans } }));
+  await page.route('**/api/mobile/plans/plan-1', route => route.fulfill({ json: { plan: planDetail } }));
   await page.route('**/api/mobile/bootstrap', route => route.fulfill({
     json: {
       capabilities: { work: true }, tickets, attention: [], agents,
@@ -113,4 +129,32 @@ test('已完成工单可以交给下一个 Agent', async ({ page }) => {
   await expect.poll(() => actions.length).toBe(1);
   expect(actions[0].body).toMatchObject({ action: 'handoff', input: { executorId: 'codex', text: '请复核测试覆盖' } });
   await expect(sheet).toHaveCount(0);
+});
+
+test('计划卡进入计划详情，所属工单可跳回计划', async ({ page }) => {
+  await open(page);
+  await expect(page.locator('.mob-plan-card')).toHaveCount(1);
+  await page.locator('.mob-plan-card').click();
+  await expect(page.getByRole('heading', { name: '计划详情' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '发布 2.0', level: 1 })).toBeVisible();
+  await expect(page.locator('.mob-plan-progress')).toContainText('第 2/4 步');
+  await expect(page.locator('.mob-plan-timeline')).toContainText('修复 CI');
+  await page.locator('.mob-plan-step.is-working').getByRole('button', { name: /查看工单/ }).click();
+  await expect(page.getByRole('heading', { name: '修复 CI', level: 1 })).toBeVisible();
+  await expect(page.locator('.mob-meta')).toContainText('计划步骤');
+  await page.locator('.mob-meta-link').filter({ hasText: '第 2/4 步' }).click();
+  await expect(page.getByRole('heading', { name: '发布 2.0', level: 1 })).toBeVisible();
+});
+
+test('plans 返回空数组时运行页仍展示任务列表', async ({ page }) => {
+  await open(page, '/m?tab=runs', { status: 200, body: { plans: [] } });
+  await expect(page.getByRole('heading', { name: '运行', level: 1 })).toBeVisible();
+  await expect(page.locator('.mob-plan-card')).toHaveCount(0);
+  await expect(page.locator('.mob-run-row')).toHaveCount(4);
+  await expect(page.locator('.mob-plan-error')).toHaveCount(0);
+});
+
+test('plans 返回 401 时按设备失效回配对页', async ({ page }) => {
+  await open(page, '/m?tab=runs', { status: 401, body: { error: '设备已失效' } });
+  await expect(page.getByRole('heading', { name: '连接你的指挥台' })).toBeVisible();
 });
