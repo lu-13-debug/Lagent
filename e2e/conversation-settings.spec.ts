@@ -65,6 +65,8 @@ test('内置 Agent 对话可以选择模型、思考强度和工作权限', asyn
 
   await page.goto('/');
   await expect(page.locator('.sa-shell')).toBeVisible();
+  // 落地页输入条聚焦后展开派活模式与模型/权限控件。
+  await page.locator('.sa-composer textarea').focus();
   // Lagent 是固定主控：单 Agent 模式由它执行，不需要再点选。
   await expect(page.getByRole('button', { name: '单 Agent', exact: true })).toHaveAttribute('aria-pressed', 'true');
 
@@ -93,6 +95,7 @@ test('多 Agent 对话可以给协作 Agent 分配模型，Lagent 仍是主控',
 
   await page.goto('/');
   await expect(page.locator('.sa-shell')).toBeVisible();
+  await page.locator('.sa-composer textarea').focus();
   await page.getByRole('button', { name: '多 Agent', exact: true }).click();
   await page.locator('.sa-agent-pick', { hasText: 'Claude Code' }).first().click();
 
@@ -161,11 +164,13 @@ test('简单任务选了协作 Agent 时建议仅用 Lagent，一键清空协作
   await mockConversationSend(page, commands, 'model');
 
   await page.goto('/');
+  await page.locator('.sa-composer textarea').focus();
   await page.getByRole('button', { name: '多 Agent', exact: true }).click();
   await page.locator('.sa-agent-pick', { hasText: 'Claude Code' }).first().click();
   await page.locator('.sa-composer textarea').fill('解释一下这个报错是什么原因');
   await expect(page.locator('.sa-lagent-suggestion')).toContainText('可以只用 Lagent');
   await page.getByRole('button', { name: '仅用 Lagent' }).click();
+  await page.locator('.sa-composer textarea').focus();
   await expect(page.getByRole('button', { name: '单 Agent', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.sa-lagent-suggestion')).toHaveCount(0);
 

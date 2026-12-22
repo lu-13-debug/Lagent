@@ -572,11 +572,13 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
 
     {!projectMode && <ExternalProjectsSection notify={notify} onImported={() => void loadProjects(true)} />}
 
-    <div className="pj-layout pj-layout-single">
+    <div className={`pj-layout${projectMode ? ' pj-layout-single' : ''}`}>
+      {!projectMode && <aside className="pj-master" aria-label="项目列表"><AsyncRegion loading={loading} error={loadError} empty={!loading && !loadError && !projects.length} loadingText="正在读取项目…" emptyText="导入一个本地文件夹开始。" onRetry={() => void loadProjects()}><ProjectCards projects={projects} gitById={gitById} activeId={activeProjectId} onOpen={id => { setEntryTab('overview'); setActiveProjectId(id); }} /></AsyncRegion></aside>}
       <div className="pj-main">
-        {!project ? <AsyncRegion loading={loading} error={loadError} empty={!loading && !loadError && (!projects.length || projectMode)} loadingText="正在读取项目…" emptyText={projectMode || projects.length ? '这个项目已不在列表里。' : '导入一个本地文件夹开始。'} onRetry={() => void loadProjects()}>
-          {!projectMode && <ProjectCards projects={projects} gitById={gitById} onOpen={id => { setEntryTab('overview'); setActiveProjectId(id); }} />}
-        </AsyncRegion> : <>
+        {!project ? (projectMode ? <AsyncRegion loading={loading} error={loadError} empty={!loading && !loadError} loadingText="正在读取项目…" emptyText="这个项目已不在列表里。" onRetry={() => void loadProjects()}>{null}</AsyncRegion>
+          : loading || loadError ? <AsyncRegion loading={loading} error={loadError} empty={false} loadingText="正在读取项目…" emptyText="" onRetry={() => void loadProjects()}>{null}</AsyncRegion>
+          : !projects.length ? null
+          : <div className="pj-master-empty"><FolderGit2 size={20} /><strong>选择一个项目</strong><p>从左侧选择项目查看概览、对话与文件。</p></div>) : <>
           {!projectMode && <div className="pj-project-head">
             <div>
               <h2>{project.name}</h2>

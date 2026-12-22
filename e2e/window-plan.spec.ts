@@ -17,6 +17,7 @@ test('AI 规划可以把窗口 Agent 作为步骤目标', async ({ page }) => {
   ] } }));
 
   await page.goto('/');
+  await page.locator('.sa-composer textarea').focus();
   await page.getByRole('button', { name: '多 Agent', exact: true }).click();
   await page.getByRole('button', { name: /窗口 · Codex/ }).first().click();
   await page.getByRole('button', { name: '手动编排多步计划', exact: true }).click();

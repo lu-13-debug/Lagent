@@ -271,16 +271,16 @@ test('撤销设备需要二次确认，确认后调用 DELETE 并回到配对页
 test('外观切换写入 boot 并在刷新后保持', async ({ page }) => {
   await open(page, '/m?tab=me');
   await page.getByRole('button', { name: /外观/ }).click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  await page.getByRole('radio', { name: '深色' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(page.getByRole('radio', { name: '深色' })).toHaveAttribute('aria-checked', 'true');
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('lagent:appearance:boot:v1') || 'null')?.theme)).toBe('dark');
-  await page.reload();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(page.getByRole('heading', { name: '外观', level: 1 })).toBeVisible();
   await page.getByRole('radio', { name: '浅色' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(page.getByRole('radio', { name: '浅色' })).toHaveAttribute('aria-checked', 'true');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('lagent:appearance:boot:v1') || 'null')?.theme)).toBe('light');
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(page.getByRole('heading', { name: '外观', level: 1 })).toBeVisible();
+  await page.getByRole('radio', { name: '深色' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 });
 
 test('离线速记展示本机队列、可手动同步并清空', async ({ page }) => {

@@ -7,13 +7,11 @@
 .plan-view-toggle { display: inline-flex; padding: var(--space-1); gap: var(--space-1); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); }
 .plan-view-toggle button { min-height: 30px; padding: 0 var(--space-3); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-13); cursor: pointer; }
 .plan-view-toggle button.is-active { background: var(--accent-soft); color: var(--text-1); font-weight: 500; }
-
 .plan-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3); padding: var(--space-6) var(--space-4); border: 1px solid var(--line); border-radius: var(--r-xl); background: var(--surface-1); color: var(--text-2); font-size: var(--fs-14); text-align: center; }
 .plan-state-error { color: var(--text-1); }
 .plan-state-error p { margin: 0; color: var(--text-3); font-size: var(--fs-13); }
 .plan-state-actions { display: flex; gap: var(--space-2); }
 .plan-empty-card { border: 1px solid var(--line); border-radius: var(--r-xl); background: var(--surface-1); }
-
 .plan-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-xl); background: var(--surface-1); overflow: hidden; }
 .plan-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--line); }
 .plan-row:last-child { border-bottom: 0; }
@@ -27,7 +25,6 @@
 .plan-row-step { color: var(--text-2); font-size: var(--fs-13); white-space: nowrap; }
 .plan-row-meta { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; color: var(--text-3); font-size: var(--fs-13); }
 .plan-row-actions { display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; }
-
 .plan-board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); align-items: start; }
 .plan-board-column { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--r-xl); background: var(--surface-2); min-width: 0; }
 .plan-board-head { display: flex; align-items: center; justify-content: space-between; color: var(--text-2); font-size: var(--fs-13); }
@@ -39,7 +36,6 @@
 .plan-board-card-top strong { color: var(--text-1); font-size: var(--fs-14); font-weight: 500; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .plan-board-card-meta, .plan-board-card-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); color: var(--text-3); font-size: var(--fs-12); }
 .plan-board-empty { margin: 0; padding: var(--space-4) var(--space-2); color: var(--text-3); font-size: var(--fs-13); text-align: center; }
-
 .plan-back { display: inline-flex; align-items: center; gap: var(--space-1); align-self: flex-start; border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-13); cursor: pointer; padding: 0; }
 .plan-back:hover { color: var(--accent); }
 .plan-detail-topline { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
@@ -85,7 +81,6 @@
 .plan-step-summary { margin: 0; color: var(--text-2); font-size: var(--fs-13); line-height: 1.55; }
 .plan-step-ticket, .plan-step-foot { display: flex; align-items: center; gap: var(--space-1); }
 .plan-step-foot { justify-content: space-between; color: var(--text-3); font-size: var(--fs-12); }
-
 .plan-side-card { gap: var(--space-3); }
 .plan-side-card h2 { margin: 0; color: var(--text-1); font-size: var(--fs-15); font-weight: 600; }
 .plan-side-card p { margin: 0; color: var(--text-2); font-size: var(--fs-13); line-height: 1.55; }
@@ -102,7 +97,6 @@
 .plan-evidence-list li > div { display: flex; flex-direction: column; gap: var(--space-1); flex: 1; min-width: 0; font-size: var(--fs-13); color: var(--text-2); }
 .plan-evidence-list small { color: var(--text-3); font-size: var(--fs-12); overflow-wrap: anywhere; }
 .plan-related-links { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); }
-
 .plan-editor { display: flex; flex-direction: column; gap: var(--space-4); }
 .plan-editor-note { margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--r-md); background: var(--accent-soft); color: var(--text-2); font-size: var(--fs-13); }
 .plan-goal-card { gap: var(--space-3); }
@@ -149,7 +143,6 @@
 .plan-editor-bar-actions { display: flex; align-items: center; gap: var(--space-2); }
 .plan-editor-error { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--r-sm); background: var(--danger-soft); color: var(--danger); font-size: var(--fs-13); }
 .plan-editor-saved { margin: 0; color: var(--text-3); font-size: var(--fs-12); text-align: right; }
-
 @media (max-width: 1100px) {
   .plan-detail-grid { grid-template-columns: minmax(0, 1fr); }
   .plan-board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -162,3 +155,52 @@
 @media (prefers-reduced-motion: reduce) {
   .plan-progress-track i { transition: none; }
 }
+/* LogTrace 风格计划页：紧凑列表、状态线看板与步骤时间线。 */
+.plan-page { max-width: 1320px; gap: var(--space-4); }
+.plan-list, .plan-state, .plan-empty-card { border-radius: var(--r-md); }
+.plan-row { min-height: 56px; padding: var(--space-2) var(--space-4); }
+.plan-row-main { gap: var(--space-1); }
+.plan-row-title { font-size: var(--fs-14); font-weight: 500; }
+.plan-row-step, .plan-row-meta { font-size: var(--fs-12); color: var(--text-3); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.plan-row-step { color: var(--text-2); }
+.plan-progress-track { height: 4px; background: var(--surface-3); }
+.plan-view-toggle button.is-active { background: var(--accent-soft); color: var(--accent); }
+.plan-board { gap: var(--space-4); }
+.plan-board-column { position: relative; overflow: hidden; padding: var(--space-3); gap: var(--space-3); border: 1px solid var(--line); border-top: 2px solid var(--text-3); border-radius: var(--r-md); background: var(--surface-1); }
+.plan-board-column[data-column="running"] { border-top-color: var(--accent); }
+.plan-board-column[data-column="attention"] { border-top-color: var(--warning); }
+.plan-board-column[data-column="done"] { border-top-color: var(--success); }
+.plan-board-head strong { font-size: var(--fs-13); font-weight: 600; }
+.plan-board-head > span { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 var(--space-1); border-radius: var(--r-full); background: var(--surface-2); color: var(--text-3); font-size: var(--fs-12); font-weight: 500; }
+.plan-board-card { gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); box-shadow: none; }
+.plan-board-card:hover { border-color: var(--line-strong); background: var(--surface-3); }
+.plan-board-card-top { gap: var(--space-2); }
+.plan-board-card-top strong { font-size: var(--fs-14); font-weight: 500; }
+.plan-board-card-top .ui-pill { align-self: flex-start; }
+.plan-board-card-meta, .plan-board-card-foot { font-size: var(--fs-12); color: var(--text-3); }
+.plan-detail-grid { gap: var(--space-5); }
+.plan-detail-progress, .plan-replan-card { padding: var(--space-4); border-radius: var(--r-md); }
+.plan-detail-progress-head strong { font-size: var(--fs-15); }
+.plan-detail-percent { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.plan-timeline { gap: var(--space-3); }
+.plan-step-card { gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); }
+.plan-step-card.is-current { border-color: var(--accent); background: var(--accent-soft); box-shadow: none; }
+.plan-step-card[data-status="failed"], .plan-step-card[data-status="blocked"] { border-color: var(--danger); }
+.plan-step-card[data-status="awaiting_review"] { border-color: var(--warning); }
+.plan-step-title h3 { font-size: var(--fs-15); font-weight: 500; }
+.plan-step-meta { font-size: var(--fs-12); color: var(--text-3); }
+.plan-step-node { width: 28px; height: 28px; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.plan-step-card.is-current .plan-step-node { background: var(--surface-1); color: var(--accent); }
+.plan-step-card.is-completed { align-items: center; padding: var(--space-2) var(--space-3); background: var(--surface-2); border-color: var(--line); }
+.plan-step-card.is-completed .plan-step-node { width: 22px; height: 22px; background: var(--success-soft); color: var(--success); font-size: var(--fs-12); }
+.plan-step-card.is-completed .plan-step-content { flex-direction: row; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.plan-step-card.is-completed .plan-step-head { flex: 1; align-items: center; }
+.plan-step-card.is-completed .plan-step-title h3 { font-size: var(--fs-13); font-weight: 500; color: var(--text-2); }
+.plan-step-card.is-completed .plan-step-meta, .plan-step-card.is-completed .plan-step-details { display: none; }
+.plan-side-card h2 { font-size: var(--fs-15); }
+.plan-editor-bar { border-radius: var(--r-md); box-shadow: none; }
+.plan-editor-step-title { font-size: var(--fs-14); }
+.plan-goal-field textarea { font-size: var(--fs-14); }
+.plan-mode-toggle button.is-active { background: var(--accent-soft); color: var(--accent); }
+@media (max-width: 1100px) { .plan-board { grid-template-columns: repeat(2, minmax(0, 1fr)); } .plan-detail-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px) { .plan-board { grid-template-columns: minmax(0, 1fr); } }

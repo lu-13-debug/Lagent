@@ -38,6 +38,7 @@ test('多步计划一次性创建并按步骤展示', async ({ page }) => {
 
   await page.goto('/');
   // 手动多步计划收在多 Agent 模式的高级入口里，不再是独立的派活模式。
+  await page.locator('.sa-composer textarea').focus();
   await page.getByRole('button', { name: '多 Agent', exact: true }).click();
   await page.getByRole('button', { name: /Codex CLI/ }).first().click();
   await page.getByRole('button', { name: '手动编排多步计划', exact: true }).click();

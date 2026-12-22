@@ -71,7 +71,7 @@ async function stage(page: Page) {
   await page.route('**/api/work/usage**', route => route.fulfill({ json: { range: { days: 30, from: '2026-11-23', to: '2026-12-22', timeZone: 'Asia/Shanghai' }, totals: { calls: 0, tokensIn: 0, tokensOut: 0, totalTokens: 0, durationMs: 0, costEstimate: 0 }, byExecutor: [], byDay: [], byTicket: [] } }));
 }
 
-test('工作台落地页：PageHeader + 四段 StatStrip + 2/3+1/3，无右坞与重复需要你，角标只给需要你与运行中', async ({ page }) => {
+test('工作台落地页：无大标题 hero + 四段 StatStrip + 2/3+1/3，无右坞与重复需要你，角标只给需要你与运行中', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 960 });
   await stage(page);
   await page.goto('/');
@@ -79,7 +79,8 @@ test('工作台落地页：PageHeader + 四段 StatStrip + 2/3+1/3，无右坞�
 
   const landing = page.locator('.wb-landing');
   await expect(landing).toBeVisible();
-  await expect(landing.locator('.ui-page-header h1')).toHaveText('2 件事等你决定');
+  await expect(landing.locator('.ui-page-header')).toHaveCount(0);
+  await expect(page.locator('.sa-topbar-title')).toHaveText('工作台');
   await expect(landing.locator('.ui-stat-strip[aria-label="工作台概览"] .ui-stat-cell')).toHaveCount(4);
   await expect(landing.locator('.ui-stat-label')).toHaveText(['待你决定', '运行中', '进行中计划', '今日完成']);
   await expect(landing.locator('.ui-stat-value')).toHaveText(['2', '1', '1', '1']);
@@ -168,4 +169,53 @@ test('顶栏 dock 开关与布局偏好持久化，有工单时才显示右坞',
   await expect(page.locator('.sa-workbench')).toBeVisible();
   await page.reload();
   await expect(page.locator('.sa-workbench')).toBeVisible();
+});
+
+test('视觉刷新亮暗对照截图（工作台 / 计划列表 / 看板 / 详情 / Agents / 设置）', async ({ page }) => {
+  test.skip(!process.env.VISUAL_REFRESH_SHOTS, '仅 VISUAL_REFRESH_SHOTS=1 时生成 docs/screenshots/visual-refresh');
+  await stage(page);
+  const sizes = [[1440, 900], [1280, 800], [1024, 768]] as const;
+  const ensureTheme = async (theme: 'light' | 'dark') => {
+    if ((await page.locator('html').getAttribute('data-theme')) !== theme) {
+      await page.getByRole('button', { name: theme === 'dark' ? '切换到深色主题' : '切换到浅色主题' }).click();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    }
+  };
+  const capture = async (name: string, theme: 'light' | 'dark') => {
+    await ensureTheme(theme);
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+      await page.waitForTimeout(180);
+      await page.screenshot({ path: `docs/screenshots/visual-refresh/desktop/${name}-${width}x${height}-${theme}.png`, animations: 'disabled' });
+    }
+  };
+  for (const theme of ['dark', 'light'] as const) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
+    await page.getByRole('button', { name: '新对话' }).click();
+    await expect(page.locator('.wb-landing')).toBeVisible();
+    await capture('workbench', theme);
+
+    await page.goto('/?view=plans');
+    await expect(page.getByRole('group', { name: '视图切换' })).toBeVisible();
+    await page.getByRole('button', { name: '列表', exact: true }).click();
+    await expect(page.locator('.plan-row')).toHaveCount(1);
+    await capture('plans-list', theme);
+    await page.getByRole('button', { name: '看板', exact: true }).click();
+    await expect(page.getByRole('group', { name: '计划看板（只读，拖拽不改状态）' })).toBeVisible();
+    await capture('plans-board', theme);
+
+    await page.goto('/?view=plan&plan=plan-1');
+    await expect(page.getByRole('region', { name: '步骤时间线' })).toBeVisible();
+    await capture('plan-detail', theme);
+
+    await page.goto('/?view=agents');
+    await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
+    await capture('agents', theme);
+
+    await page.goto('/?view=settings');
+    await expect(page.locator('.sa-settings-page')).toBeVisible();
+    await capture('settings', theme);
+  }
 });

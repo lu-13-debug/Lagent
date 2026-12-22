@@ -82,9 +82,9 @@ test('四条规则令牌生效：间距刻度、两种字体分工、海盐蓝�
   expect(tokens.spaces).toEqual(['4px', '8px', '12px', '16px', '24px', '32px']);
   expect(tokens.sans).toContain('system-ui');
   expect(tokens.mono).toContain('IBM Plex Mono');
-  expect(tokens.accent).toMatch(/#2c628a|rgb\(44, 98, 138\)/i);
-  expect(tokens.accent2nd).toMatch(/#3f6b5c|rgb\(63, 107, 92\)/i);
-  expect(tokens.accent3rd).toMatch(/#7a5f86|rgb\(122, 95, 134\)/i);
+  expect(tokens.accent).toMatch(/#1b1d21|rgb\(27, 29, 33\)/i);
+  expect(tokens.accent2nd).toMatch(/#675dc4|rgb\(103, 93, 196\)/i);
+  expect(tokens.accent3rd).toMatch(/#586471|rgb\(88, 100, 113\)/i);
   expect(tokens.touch).toBe('44px');
   expect(tokens.row).toBe('52px');
 

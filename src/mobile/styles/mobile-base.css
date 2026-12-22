@@ -272,15 +272,15 @@ body { margin: 0; background: var(--surface-0); }
 /* 卡片：线框、无阴影；外圆角 20 = 内 8 + 内边距 12 */
 .mob-card, .mob-settings-card {
   border: 1px solid var(--sa-line);
-  border-radius: var(--m-r-xl);
+  border-radius: var(--m-r-md);
   background: var(--sa-surface);
   padding: var(--m-space-3);
   display: grid;
   gap: var(--m-space-2);
 }
-.mob-card.is-compact { border-radius: var(--m-r-lg); padding: var(--m-space-2); }
-.mob-settings-card { margin-top: var(--m-space-3); gap: var(--m-space-3); background: var(--sa-tint-neutral); }
-.mob-settings-card h2 { display: flex; align-items: center; gap: var(--m-space-2); margin: 0; color: var(--sa-accent); font-size: var(--m-fs-md); font-weight: 600; }
+.mob-card.is-compact { border-radius: var(--m-r-sm); padding: var(--m-space-2); }
+.mob-settings-card { margin-top: var(--m-space-3); gap: var(--m-space-3); background: var(--sa-surface); }
+.mob-settings-card h2 { display: flex; align-items: center; gap: var(--m-space-2); margin: 0; color: var(--sa-ink); font-size: var(--m-fs-md); font-weight: 600; }
 .mob-settings-card h3 { display: flex; align-items: center; gap: var(--m-space-2); margin: var(--m-space-4) 0 0; color: var(--sa-ink); font-size: var(--m-fs-base); font-weight: 600; }
 .mob-settings-card p { margin: 0; color: var(--sa-ink-2); font-size: var(--m-fs-sm); line-height: 1.6; }
 .mob-kv { display: grid; gap: var(--m-space-2); margin: 0; }
@@ -292,8 +292,8 @@ body { margin: 0; background: var(--surface-0); }
   gap: var(--m-space-3);
   border: 1px solid var(--sa-line);
   border-left: 3px solid var(--sa-warn);
-  border-radius: var(--m-r-lg);
-  background: var(--m-warn-soft);
+  border-radius: var(--m-r-md);
+  background: var(--sa-surface);
   padding: var(--m-space-3);
   color: var(--sa-warn);
 }
@@ -306,8 +306,8 @@ body { margin: 0; background: var(--surface-0); }
   margin: 0 auto;
   padding: var(--m-space-6) var(--m-space-5);
   border: 1px solid var(--sa-line);
-  border-radius: var(--m-r-xl);
-  background: var(--sa-tint-2);
+  border-radius: var(--m-r-md);
+  background: var(--sa-surface);
   text-align: center;
   color: var(--sa-ink-2);
   display: grid;

@@ -63,13 +63,16 @@ test('Super-agent 指挥台：导航、派活模式、审批与移动端', async
 
   // 工作台：新建对话回到落地页。
   await page.getByRole('button', { name: '新对话' }).click();
-  await expect(page.locator('.sa-landing-v2 h1')).toHaveText('1 件事等你决定');
+  await expect(page.locator('.sa-landing-v2 .ui-page-header')).toHaveCount(0);
+  await expect(page.locator('.sa-landing-v2 .ui-stat-strip')).toBeVisible();
+  await expect(page.locator('.sa-topbar-title')).toHaveText('工作台');
   await page.getByRole('button', { name: '搜索与命令' }).click();
   await expect(page.getByRole('dialog', { name: '命令面板' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog', { name: '命令面板' })).toHaveCount(0);
 
   // 两种派活模式：单 Agent 只由 Lagent 执行；多 Agent 由 Lagent 拆解分发、协作方互相验收。
+  await page.locator('.sa-composer textarea').focus();
   await expect(page.getByRole('button', { name: '单 Agent', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.sa-note')).toContainText('仅 Lagent 执行，不调用其他执行器。');
   await page.getByRole('button', { name: '多 Agent', exact: true }).click();

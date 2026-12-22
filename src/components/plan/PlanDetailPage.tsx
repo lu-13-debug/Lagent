@@ -179,7 +179,7 @@ export function PlanDetailPage({ planId, projects = [], capabilities, onBack, on
     const deliverables = step.contract?.deliverables || [];
     const isCurrent = upcoming?.index === step.index;
     const tone = stepTone(step.status);
-    return <article key={step.index} className={`plan-step-card${isCurrent ? ' is-current' : ''}`} data-status={step.status || 'waiting'}>
+    return <article key={step.index} className={`plan-step-card${isCurrent ? ' is-current' : ''}${step.status === 'completed' ? ' is-completed' : ''}`} data-status={step.status || 'waiting'}>
       <div className="plan-step-node" aria-hidden="true">{step.index + 1}</div>
       <div className="plan-step-content">
         <header className="plan-step-head">

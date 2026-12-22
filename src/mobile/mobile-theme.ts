@@ -14,7 +14,7 @@ export function applyTheme(mode: ThemeMode): 'light' | 'dark' {
   document.documentElement.dataset.theme = theme;
   document.documentElement.dataset.themeFix = '';
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', theme === 'dark' ? '#0A1117' : '#F5F7F9');
+  if (meta) meta.setAttribute('content', theme === 'dark' ? '#111214' : '#F3F4F6');
   try { localStorage.setItem(BOOT_APPEARANCE_KEY, JSON.stringify({ theme: mode, view: 'concise' })); } catch { /* 忽略。 */ }
   try { window.LagentShell?.setTheme?.(theme); } catch { /* 旧外壳没有主题桥接。 */ }
   return theme;
@@ -24,8 +24,8 @@ export function readThemeMode(storage: Pick<Storage, 'getItem'> = localStorage):
   try {
     const stored = JSON.parse(storage.getItem(BOOT_APPEARANCE_KEY) || 'null') as { theme?: string } | null;
     if (stored?.theme === 'system' || stored?.theme === 'dark' || stored?.theme === 'light') return stored.theme;
-  } catch { /* 读不到时跟随系统。 */ }
-  return 'system';
+  } catch { /* 读不到时使用默认深色。 */ }
+  return 'dark';
 }
 
 export function useTheme() {

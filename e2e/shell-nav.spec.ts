@@ -173,7 +173,9 @@ test('首页模板只填充输入；需要你最多 2 条，最近任务最多 5
 
   await page.goto('/');
   await page.getByRole('button', { name: '新对话' }).click();
-  await expect(page.locator('.sa-landing-v2 h1')).toHaveText('3 件事等你决定');
+  await expect(page.locator('.sa-landing-v2 .ui-page-header')).toHaveCount(0);
+  await expect(page.locator('.sa-landing-v2 .ui-stat-strip')).toBeVisible();
+  await expect(page.locator('.sa-topbar-title')).toHaveText('工作台');
   await expect(page.locator('.sa-landing-needs .sa-bcard')).toHaveCount(2);
   await expect(page.locator('.sa-landing-recent .sa-recent-item')).toHaveCount(5);
 

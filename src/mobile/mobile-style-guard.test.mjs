@@ -114,7 +114,7 @@ test('字号全部走 --m-fs-* 令牌且不低于 12px', () => {
   }
   const violations = [];
   for (const { file, root } of roots) root.walkDecls('font-size', decl => {
-    if (!/^var\(--m-fs-(?:xs|sm|base|md|lg|xl|metric)\)$/.test(decl.value.trim())) {
+    if (!/^var\(--m-fs-(?:xs|sm|base|md|lg|xl|metric|row|stat)\)$/.test(decl.value.trim())) {
       violations.push(`${file}: ${decl.parent.selector} { font-size: ${decl.value} }`);
     }
   });

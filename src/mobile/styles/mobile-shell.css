@@ -187,9 +187,8 @@
   grid-template-columns: repeat(5, 1fr);
   min-height: calc(var(--m-nav) + var(--m-safe-bottom));
   padding: 0 var(--m-space-1) var(--m-safe-bottom);
-  background: color-mix(in srgb, var(--sa-bg) 94%, transparent);
+  background: var(--sa-bg);
   border-top: 1px solid var(--sa-line);
-  backdrop-filter: blur(12px);
 }
 .mob-nav button {
   position: relative;

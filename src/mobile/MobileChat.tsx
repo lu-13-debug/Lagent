@@ -624,6 +624,9 @@ export function MobileChat({
   const recentConversations = [...(bootstrap?.conversations || [])]
     .sort((left, right) => new Date(right.updatedAt || 0).getTime() - new Date(left.updatedAt || 0).getTime())
     .slice(0, 5);
+  const runningCount = (bootstrap?.tickets || []).filter(ticket => ticket.status === 'working' || ticket.status === 'queued').length;
+  const activePlanCount = (bootstrap?.plans || []).filter(plan => plan.status === 'active').length;
+  const completedToday = (bootstrap?.tickets || []).filter(ticket => ticket.status === 'completed' && ticket.updatedAt && new Date(ticket.updatedAt).toDateString() === now.toDateString()).length;
 
   return <div className={`mob-chat${landing ? ' is-landing' : ''}`}>
     {landing ? <header className="mob-chat-head">
@@ -655,6 +658,12 @@ export function MobileChat({
           <h1>今天要做什么？</h1>
           <p className="mob-lead">发一条指令，Lagent 会分派给合适的 Agent。</p>
         </header>
+        <div className="mob-stat-grid" role="group" aria-label="工作台概览">
+          <div className={`mob-stat${pendingNeeds.length ? ' is-warn' : ''}`}><span>待你决定</span><strong className="mob-num">{pendingNeeds.length}</strong><small>需要你拍板</small></div>
+          <div className="mob-stat"><span>运行中</span><strong className="mob-num">{runningCount}</strong><small>正在执行</small></div>
+          <div className="mob-stat"><span>进行中计划</span><strong className="mob-num">{activePlanCount}</strong><small>多步计划</small></div>
+          <div className={`mob-stat${completedToday ? ' is-ok' : ''}`}><span>今日完成</span><strong className="mob-num">{completedToday}</strong><small>已结束任务</small></div>
+        </div>
         {pendingNeeds.length > 0 && <section className="mob-home-section" aria-label="需要你确认">
           <div className="mob-home-section-head">
             <h2>需要你</h2>

@@ -28,15 +28,17 @@
   --m-nav: 56px;
 
   /* 规则二：两种字体各司其职 */
-  --m-font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --m-font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
   --m-font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --m-fs-xs: 12px;
+  --m-fs-row: 14px;
   --m-fs-sm: 13px;
   --m-fs-base: 15px;
   --m-fs-md: 16px;
   --m-fs-lg: 20px;
   --m-fs-xl: 24px;
   --m-fs-metric: 22px;
+  --m-fs-stat: 20px;
   --m-lh-tight: 1.3;
   --m-lh-body: 1.65;
 

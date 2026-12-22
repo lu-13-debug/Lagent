@@ -50,9 +50,9 @@
     },
     "src/ia-theme.css": {
       "color": 6,
-      "spacing": 88,
-      "radius": 30,
-      "fontSize": 61
+      "spacing": 64,
+      "radius": 19,
+      "fontSize": 16
     },
     "src/memory.css": {
       "color": 0,
@@ -62,9 +62,9 @@
     },
     "src/projects.css": {
       "color": 314,
-      "spacing": 381,
-      "radius": 80,
-      "fontSize": 156
+      "spacing": 265,
+      "radius": 58,
+      "fontSize": 76
     },
     "src/readability.css": {
       "color": 0,
@@ -86,15 +86,15 @@
     },
     "src/superagent.css": {
       "color": 31,
-      "spacing": 956,
-      "radius": 63,
-      "fontSize": 222
+      "spacing": 683,
+      "radius": 21,
+      "fontSize": 21
     },
     "src/v3.css": {
       "color": 6,
-      "spacing": 142,
-      "radius": 46,
-      "fontSize": 82
+      "spacing": 113,
+      "radius": 24,
+      "fontSize": 30
     },
     "src/workflow-settings.css": {
       "color": 4,

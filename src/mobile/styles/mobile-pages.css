@@ -1,6 +1,6 @@
 /* 页面：工作台、对话、需要你、运行、详情、会话、我的与长尾组件。 */
 .mob-page {width: min(100%, 640px); margin: 0 auto; padding: var(--m-space-4) var(--m-space-4) var(--m-space-5);}
-.mob-page h1 {font-size: var(--m-fs-xl); line-height: var(--m-lh-tight); letter-spacing: -.02em; font-weight: 600; margin: 0 0 var(--m-space-2);}
+.mob-page h1 {font-size: var(--m-fs-lg); line-height: var(--m-lh-tight); letter-spacing: 0; font-weight: 600; margin: 0 0 var(--m-space-2);}
 .mob-page > .mob-back {margin-top: calc(var(--m-space-2) * -1);}
 .mob-back {display: inline-flex; align-items: center; gap: var(--m-space-1); min-height: var(--m-touch); margin: 0 0 var(--m-space-2); padding: 0 var(--m-space-1); border: 0; background: transparent; color: var(--sa-ink-2); font: inherit; font-size: var(--m-fs-sm); cursor: pointer;}
 .mob-page-head {display: flex; align-items: center; justify-content: space-between; gap: var(--m-space-3); margin-bottom: var(--m-space-3);}
@@ -9,22 +9,28 @@
 
 /* ── 工作台落地页 ─────────────────────────────────────────── */
 .mob-home {display: grid; gap: var(--m-space-5);}
-.mob-home-head {display: grid; gap: var(--m-space-2); margin: calc(var(--m-space-4) * -1) calc(var(--m-space-4) * -1) 0; padding: var(--m-space-4); border-bottom: 1px solid var(--sa-line); border-radius: 0 0 var(--m-r-xl) var(--m-r-xl); background: var(--sa-tint-1);}
+.mob-home-head {display: grid; gap: var(--m-space-2); margin: calc(var(--m-space-4) * -1) calc(var(--m-space-4) * -1) 0; padding: var(--m-space-4); border-bottom: 1px solid var(--sa-line); border-radius: 0; background: transparent;}
 .mob-home-head .mob-kicker {margin: 0;}
-.mob-home-head h1 {margin: 0; font-size: var(--m-fs-xl); line-height: var(--m-lh-tight); letter-spacing: -.02em; font-weight: 600;}
+.mob-home-head h1 {margin: 0; font-size: var(--m-fs-lg); line-height: var(--m-lh-tight); letter-spacing: 0; font-weight: 600;}
 .mob-home-greeting-row {display: flex; align-items: center; justify-content: space-between; gap: var(--m-space-3);}
 .mob-home-leading {display: flex; align-items: center; gap: var(--m-space-3); min-width: 0; flex: 1;}
 .mob-home-section {display: grid; gap: var(--m-space-3);}
+.mob-stat-grid {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--m-space-2);}
+.mob-stat {display: grid; gap: var(--m-space-1); min-width: 0; padding: var(--m-space-3); border: 1px solid var(--sa-line); border-radius: var(--m-r-md); background: var(--sa-surface);}
+.mob-stat span {color: var(--sa-muted); font-size: var(--m-fs-xs); font-weight: 500; letter-spacing: .04em;}
+.mob-stat strong {color: var(--sa-ink); font-family: var(--m-font-mono); font-variant-numeric: tabular-nums; font-size: var(--m-fs-stat); font-weight: 600; line-height: 1.15; letter-spacing: -.01em;}
+.mob-stat small {color: var(--sa-muted); font-size: var(--m-fs-xs);}
+.mob-stat.is-warn strong {color: var(--sa-warn);}
+.mob-stat.is-ok strong {color: var(--sa-ok);}
 .mob-home-section-head {display: flex; align-items: center; justify-content: space-between; gap: var(--m-space-2); min-height: var(--m-touch);}
-.mob-home-section-head h2 {margin: 0; color: var(--sa-ink-2); font-family: var(--m-font-mono); font-size: var(--m-fs-sm); font-weight: 500; letter-spacing: .04em;}
+.mob-home-section-head h2 {margin: 0; color: var(--sa-ink-2); font-family: var(--m-font-sans); font-size: var(--m-fs-sm); font-weight: 600; letter-spacing: 0;}
 .mob-home-section-head span {color: var(--sa-muted); font-size: var(--m-fs-sm);}
 .mob-home-attention {display: grid; gap: var(--m-space-3);}
 .mob-home-more {min-height: var(--m-touch); padding: 0 var(--m-space-2); border: 0; background: transparent; color: var(--sa-muted); font: inherit; font-size: var(--m-fs-sm); cursor: pointer;}
 .mob-template-row {display: flex; flex-wrap: wrap; gap: var(--m-space-2);}
 .mob-template-row button {min-height: var(--m-touch); padding: 0 var(--m-space-4); border-radius: var(--m-r-pill); border: 1px solid var(--sa-line-strong); background: var(--sa-surface); color: var(--sa-ink); font: inherit; font-size: var(--m-fs-sm); cursor: pointer;}
-.mob-template-row button:nth-child(3n+1) {border-color: var(--sa-accent-soft); background: var(--sa-tint-1);}
-.mob-template-row button:nth-child(3n+2) {border-color: var(--sa-accent-2nd-soft); background: var(--sa-tint-2);}
-.mob-template-row button:nth-child(3n) {border-color: var(--sa-accent-3rd-soft); background: var(--sa-tint-3);}
+.mob-template-row button:nth-child(n) {border-color: var(--sa-line-strong); background: var(--sa-surface);}
+.mob-template-row button:active {background: var(--sa-surface-2);}
 .mob-template-row button:active {border-color: var(--sa-line-strong); color: var(--sa-ink);}
 
 /* 列表通用：行内距 12/16、行高 52、右侧贴边 */
@@ -33,16 +39,16 @@
 .mob-conv-row:last-child {border-bottom: 0;}
 .mob-conv-row .mob-dot {margin-top: 0;}
 .mob-conv-main {flex: 1; min-width: 0; display: grid; gap: var(--m-space-1);}
-.mob-conv-row strong, .mob-conv-title {overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--m-fs-base); font-weight: 500;}
+.mob-conv-row strong, .mob-conv-title {overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--m-fs-row); font-weight: 500;}
 .mob-conv-meta {display: flex; align-items: center; gap: var(--m-space-2); color: var(--sa-muted); font-size: var(--m-fs-sm);}
-.mob-conv-meta time {margin-left: auto;}
+.mob-conv-meta time {margin-left: auto; font-family: var(--m-font-mono); font-variant-numeric: tabular-nums;}
 .mob-conv-row > svg {flex: none; color: var(--sa-muted);}
-.mob-empty-inline {display: flex; align-items: center; gap: var(--m-space-2); min-height: var(--m-row); padding: var(--m-space-3); border: 1px dashed var(--sa-line-strong); border-radius: var(--m-r-lg); background: var(--sa-tint-2); color: var(--sa-ink-2); font-size: var(--m-fs-sm);}
+.mob-empty-inline {display: flex; align-items: center; gap: var(--m-space-2); min-height: var(--m-row); padding: var(--m-space-3); border: 1px solid var(--sa-line); border-radius: var(--m-r-md); background: var(--sa-surface); color: var(--sa-ink-2); font-size: var(--m-fs-sm);}
 .mob-empty-inline svg {color: var(--sa-ok); flex: none;}
 
 /* 待确认摘要卡：标准卡 20 = 内 8 + 内边距 12，左侧 3px 语义条 */
 .mob-attention-list {display: grid; gap: var(--m-space-3);}
-.mob-attention {border: 1px solid var(--sa-line); border-left: 3px solid var(--sa-warn); background: var(--m-warn-soft); border-radius: var(--m-r-xl); padding: var(--m-space-3); display: grid; gap: var(--m-space-3);}
+.mob-attention {border: 1px solid var(--sa-line); border-left: 3px solid var(--sa-warn); background: var(--sa-surface); border-radius: var(--m-r-md); padding: var(--m-space-3); display: grid; gap: var(--m-space-3);}
 .mob-attention-head {display: flex; align-items: flex-start; gap: var(--m-space-3); color: var(--sa-warn);}
 .mob-attention-head > svg {flex: none; margin-top: var(--m-space-1);}
 .mob-attention-head > div {flex: 1; min-width: 0; color: var(--sa-ink);}
@@ -102,7 +108,7 @@
 .mob-step {display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--m-space-2); font-size: var(--m-fs-sm); line-height: 1.55; color: var(--sa-ink-2); overflow-wrap: anywhere;}
 .mob-step.is-tool, .mob-step.is-observation {font-family: var(--m-font-mono); font-size: var(--m-fs-xs);}
 .mob-step.is-error {color: var(--sa-danger);}
-.mob-step.is-permission {padding: var(--m-space-2); border: 1px solid var(--sa-line); border-left: 3px solid var(--sa-warn); border-radius: var(--m-r-sm); background: var(--m-warn-soft);}
+.mob-step.is-permission {padding: var(--m-space-2); border: 1px solid var(--sa-line); border-left: 3px solid var(--sa-warn); border-radius: var(--m-r-sm); background: var(--sa-surface);}
 .mob-step-dot {width: 6px; height: 6px; margin-top: var(--m-space-1); border-radius: 50%; background: var(--sa-muted); flex: none;}
 .mob-step.is-tool .mob-step-dot {background: var(--sa-accent);}
 .mob-step.is-observation .mob-step-dot {background: var(--sa-accent-2nd);}
@@ -115,7 +121,7 @@
 /* 输入区：底部固定 / 工作台内嵌；外圆角 20 = 内 8 + 内边距 12 */
 .mob-composer-bar {border-top: 1px solid var(--sa-line); background: var(--sa-bg); padding: var(--m-space-2) var(--m-space-4) calc(var(--m-space-2) + var(--m-safe-bottom)); display: grid; gap: var(--m-space-2);}
 .mob-landing-composer {display: grid; gap: var(--m-space-2);}
-.mob-composer-card {border: 1px solid var(--sa-line-strong); border-radius: var(--m-r-xl); background: var(--sa-surface); padding: var(--m-space-3); display: grid; gap: var(--m-space-2);}
+.mob-composer-card {border: 1px solid var(--sa-line-strong); border-radius: var(--m-r-md); background: var(--sa-surface); padding: var(--m-space-3); display: grid; gap: var(--m-space-2);}
 .mob-composer-input {display: flex; align-items: flex-end; gap: var(--m-space-2);}
 .mob-composer-input textarea {flex: 1; min-width: 0; resize: none; min-height: var(--m-touch); max-height: 132px; border: 0; border-radius: var(--m-r-sm); background: transparent; color: var(--sa-ink); padding: var(--m-space-2) var(--m-space-1); font: inherit; font-size: var(--m-fs-md); line-height: 1.5; outline: none;}
 .mob-composer-input textarea::placeholder {color: var(--sa-muted);}
@@ -133,13 +139,14 @@
 .mob-mode-tabs button {min-height: var(--m-touch); border: 1px solid var(--sa-line); background: var(--sa-surface); color: var(--sa-ink-2); font: inherit; font-size: var(--m-fs-sm); border-radius: var(--m-r-pill); padding: 0 var(--m-space-3); cursor: pointer;}
 .mob-mode-tabs button.active {background: var(--sa-accent-soft); color: var(--sa-accent); border-color: var(--sa-accent-soft);}
 .mob-composer-bar .mob-error, .mob-landing-composer .mob-error {padding: 0 var(--m-space-1);}
+.mob-landing-composer {display: grid; gap: var(--m-space-2);}
 
 /* ── 需要你：统一审批中心 ─────────────────────────────────── */
 .mob-needs {display: grid; gap: var(--m-space-5);}
 .mob-need-list {display: grid; gap: var(--m-space-3);}
-.mob-need-card {border: 1px solid var(--sa-line); border-left: 3px solid var(--sa-warn); border-radius: var(--m-r-xl); background: var(--m-warn-soft); padding: var(--m-space-3); display: grid; gap: var(--m-space-3);}
-.mob-need-card.is-high {border-left-color: var(--sa-danger); background: var(--m-danger-soft);}
-.mob-need-card.is-low {border-left-color: var(--sa-line-strong); background: var(--sa-tint-neutral);}
+.mob-need-card {border: 1px solid var(--sa-line); border-left: 3px solid var(--sa-warn); border-radius: var(--m-r-md); background: var(--sa-surface); padding: var(--m-space-3); display: grid; gap: var(--m-space-3);}
+.mob-need-card.is-high {border-left-color: var(--sa-danger); background: var(--sa-surface);}
+.mob-need-card.is-low {border-left-color: var(--sa-line-strong); background: var(--sa-surface);}
 .mob-need-head {display: flex; align-items: center; gap: var(--m-space-2);}
 .mob-need-kind {color: var(--sa-ink-2); font-size: var(--m-fs-sm);}
 .mob-need-head time {margin-left: auto; color: var(--sa-muted); font-size: var(--m-fs-sm);}
@@ -188,12 +195,12 @@
 .mob-run-filters button.active .mob-run-count {color: var(--sa-accent);}
 .mob-run-filters button.active {color: var(--sa-accent); border-bottom-color: var(--sa-accent); font-weight: 500;}
 .mob-plan-list {display: grid; gap: var(--m-space-3);}
-.mob-plan-card {width: 100%; min-width: 0; display: grid; gap: var(--m-space-2); padding: var(--m-space-3); border: 1px solid var(--sa-line); border-radius: var(--m-r-xl); background: var(--sa-surface); color: var(--sa-ink); text-align: left; font: inherit; cursor: pointer; box-shadow: inset 3px 0 0 var(--sa-line-strong);}
-.mob-plan-card.is-active {box-shadow: inset 3px 0 0 var(--sa-accent);}
-.mob-plan-card.is-completed {box-shadow: inset 3px 0 0 var(--sa-ok);}
-.mob-plan-card.is-failed {box-shadow: inset 3px 0 0 var(--sa-danger);}
-.mob-plan-card.is-cancelled {box-shadow: inset 3px 0 0 var(--sa-warn);}
-.mob-plan-card.is-partial {box-shadow: inset 3px 0 0 var(--sa-warn);}
+.mob-plan-card {width: 100%; min-width: 0; display: grid; gap: var(--m-space-2); padding: var(--m-space-3); border: 1px solid var(--sa-line); border-left: 3px solid var(--sa-line-strong); border-radius: var(--m-r-md); background: var(--sa-surface); color: var(--sa-ink); text-align: left; font: inherit; cursor: pointer; box-shadow: none;}
+.mob-plan-card.is-active {border-left-color: var(--sa-accent);}
+.mob-plan-card.is-completed {border-left-color: var(--sa-ok);}
+.mob-plan-card.is-failed {border-left-color: var(--sa-danger);}
+.mob-plan-card.is-cancelled {border-left-color: var(--sa-warn);}
+.mob-plan-card.is-partial {border-left-color: var(--sa-warn);}
 .mob-plan-card-top {display: flex; align-items: center; justify-content: space-between; gap: var(--m-space-3); min-width: 0;}
 .mob-plan-card strong {flex: 1 1 auto; min-width: 0; font-size: var(--m-fs-base); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
 .mob-plan-card-meta {display: inline-flex; align-items: center; gap: var(--m-space-1); color: var(--sa-muted); font-size: var(--m-fs-sm);}
@@ -280,7 +287,7 @@
 .mob-meta > div:nth-child(4n+4) {background: var(--sa-tint-neutral);}
 .mob-meta dt {color: var(--sa-muted); font-size: var(--m-fs-sm); margin-bottom: var(--m-space-1);}
 .mob-meta dd {margin: 0; color: var(--sa-ink); font-size: var(--m-fs-sm); white-space: normal; overflow-wrap: anywhere;}
-.mob-callout {display: flex; gap: var(--m-space-3); margin-top: var(--m-space-4); border: 1px solid var(--sa-line); border-left: 3px solid var(--sa-warn); border-radius: var(--m-r-lg); background: var(--m-warn-soft); padding: var(--m-space-3); color: var(--sa-warn);}
+.mob-callout {display: flex; gap: var(--m-space-3); margin-top: var(--m-space-4); border: 1px solid var(--sa-line); border-left: 3px solid var(--sa-warn); border-radius: var(--m-r-md); background: var(--sa-surface); padding: var(--m-space-3); color: var(--sa-warn);}
 .mob-callout > svg {flex: none; margin-top: var(--m-space-1);}
 .mob-callout strong {color: var(--sa-ink); font-size: var(--m-fs-sm);}
 .mob-callout p {margin: var(--m-space-1) 0 0; color: var(--sa-ink-2); font-size: var(--m-fs-sm); line-height: 1.6;}
@@ -497,7 +504,7 @@
 
 /* 工具指令表单 */
 .mob-command {display: grid; gap: var(--m-space-3);}
-.mob-composer {border: 1px solid var(--sa-line); background: var(--sa-surface); border-radius: var(--m-r-xl); padding: var(--m-space-4); display: grid; gap: var(--m-space-3);}
+.mob-composer {border: 1px solid var(--sa-line); background: var(--sa-surface); border-radius: var(--m-r-md); padding: var(--m-space-4); display: grid; gap: var(--m-space-3);}
 .mob-composer textarea {width: 100%; min-height: 104px; resize: vertical; border: 1px solid var(--sa-line); border-radius: var(--m-r-md); background: var(--sa-surface-2); color: var(--sa-ink); padding: var(--m-space-3); font: inherit; font-size: var(--m-fs-md); line-height: 1.6; outline: none;}
 .mob-composer textarea:focus {border-color: var(--sa-accent); box-shadow: 0 0 0 3px var(--sa-accent-soft);}
 .mob-composer select, .mob-composer input {width: 100%; min-height: var(--m-touch); border: 1px solid var(--sa-line); border-radius: var(--m-r-md); background: var(--sa-surface-2); color: var(--sa-ink); padding: 0 var(--m-space-3); font: inherit; font-size: var(--m-fs-md);}
@@ -524,11 +531,11 @@
 .mob-plan-timeline {list-style: none; margin: 0; padding: 0; display: grid; gap: var(--m-space-3);}
 .mob-plan-step {display: flex; align-items: flex-start; gap: var(--m-space-3); min-width: 0;}
 .mob-plan-step-node {flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--sa-line-strong); background: var(--sa-surface-2); color: var(--sa-ink-2); font-size: var(--m-fs-xs);}
-.mob-plan-step-body {flex: 1; min-width: 0; display: grid; gap: var(--m-space-2); padding: var(--m-space-3); border: 1px solid var(--sa-line); border-radius: var(--m-r-lg); background: var(--sa-surface); box-shadow: inset 3px 0 0 var(--sa-line-strong);}
-.mob-plan-step.is-working .mob-plan-step-body, .mob-plan-step.is-awaiting_review .mob-plan-step-body {box-shadow: inset 3px 0 0 var(--sa-accent);}
-.mob-plan-step.is-completed .mob-plan-step-body {box-shadow: inset 3px 0 0 var(--sa-ok);}
-.mob-plan-step.is-failed .mob-plan-step-body, .mob-plan-step.is-blocked .mob-plan-step-body, .mob-plan-step.is-blocked .mob-plan-step-body {box-shadow: inset 3px 0 0 var(--sa-danger);}
-.mob-plan-step.is-cancelled .mob-plan-step-body {box-shadow: inset 3px 0 0 var(--sa-warn);}
+.mob-plan-step-body {flex: 1; min-width: 0; display: grid; gap: var(--m-space-2); padding: var(--m-space-3); border: 1px solid var(--sa-line); border-left: 3px solid var(--sa-line-strong); border-radius: var(--m-r-md); background: var(--sa-surface); box-shadow: none;}
+.mob-plan-step.is-working .mob-plan-step-body, .mob-plan-step.is-awaiting_review .mob-plan-step-body {border-left-color: var(--sa-accent);}
+.mob-plan-step.is-completed .mob-plan-step-body {border-left-color: var(--sa-ok);}
+.mob-plan-step.is-failed .mob-plan-step-body, .mob-plan-step.is-blocked .mob-plan-step-body, .mob-plan-step.is-blocked .mob-plan-step-body {border-left-color: var(--sa-danger);}
+.mob-plan-step.is-cancelled .mob-plan-step-body {border-left-color: var(--sa-warn);}
 .mob-plan-step-head {display: flex; align-items: flex-start; justify-content: space-between; gap: var(--m-space-2); min-width: 0;}
 .mob-plan-step-head strong {flex: 1; min-width: 0; font-size: var(--m-fs-sm); font-weight: 500; overflow-wrap: anywhere;}
 .mob-plan-step-meta {margin: 0; color: var(--sa-muted); font-size: var(--m-fs-sm); line-height: 1.5; overflow-wrap: anywhere;}

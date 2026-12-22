@@ -9,7 +9,7 @@ const systemDark = () => typeof window.matchMedia === 'function' && window.match
 export function AppearanceProvider({ children, userId }: { children: ReactNode; userId?: string }) {
   const origin = window.location.origin;
   const [preference, setPreference] = useState(() => {
-    try { return readAppearance(localStorage, origin, userId); } catch { return { theme: 'system' as const, view: 'concise' as const }; }
+    try { return readAppearance(localStorage, origin, userId); } catch { return { theme: 'dark' as const, view: 'concise' as const }; }
   });
   const [dark, setDark] = useState(systemDark);
   const [railPreference, setRailPreference] = useState<boolean | null>(() => { try { return readRail(localStorage, origin, userId); } catch { return null; } });
@@ -34,7 +34,7 @@ export function AppearanceProvider({ children, userId }: { children: ReactNode; 
     const root = document.documentElement;
     root.dataset.theme = current.resolvedTheme; root.dataset.view = current.view;
     if (current.theme === 'system') delete root.dataset.themeFix; else root.dataset.themeFix = '';
-    document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.setAttribute('content', current.resolvedTheme === 'dark' ? '#0A1117' : '#F5F7F9');
+    document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.setAttribute('content', current.resolvedTheme === 'dark' ? '#111214' : '#F3F4F6');
     root.dataset.appearanceReady = '';
     try { saveAppearance(localStorage, origin, userId, preference); localStorage.setItem('lagent:appearance:boot:v1', JSON.stringify(preference)); } catch { /* 存储不可用时仍可切换。 */ }
     try { window.lagentDesktop?.setTheme?.(current.theme); } catch { /* 旧客户端仍使用页面主题。 */ }

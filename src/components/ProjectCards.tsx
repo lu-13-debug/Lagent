@@ -33,10 +33,11 @@ export function projectAuthTag(project: WorkProject) {
   return '授权：跟随全局';
 }
 
-export function ProjectCards({ projects, gitById, onOpen }: {
+export function ProjectCards({ projects, gitById, onOpen, activeId = null }: {
   projects: WorkProject[];
   gitById: Record<string, WorkProjectGitStatus | null>;
   onOpen: (id: string) => void;
+  activeId?: string | null;
 }) {
   return <div className="pj-cards" aria-label="项目列表">
     {projects.map(item => {
@@ -54,9 +55,10 @@ export function ProjectCards({ projects, gitById, onOpen }: {
       const enter = () => onOpen(item.id);
       return <article
         key={item.id}
-        className="pj-card"
+        className={`pj-card${activeId === item.id ? ' is-active' : ''}`}
         role="button"
         tabIndex={0}
+        aria-current={activeId === item.id ? 'true' : undefined}
         aria-label={`进入项目 ${item.name}`}
         onClick={enter}
         onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); enter(); } }}

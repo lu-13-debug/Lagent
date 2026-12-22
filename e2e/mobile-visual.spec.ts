@@ -31,7 +31,10 @@ const conversation = {
   id: 'c1', title: '修复 2.0 回归测试', goal: '修复 2.0 回归测试', projectId: null, participants: ['claude-code'],
   status: 'working', turnCount: 1, lastPrompt: '修复 2.0 回归测试', lastMode: 'auto', createdAt: iso(3600000), updatedAt: iso(600000)
 };
-const projects = [{ id: 'p1', name: '发布文档', path: 'D:\\work\\release-docs' }];
+const projects = [
+  { id: 'p1', name: '发布文档', path: 'D:\\work\\release-docs', gitBranch: 'main' },
+  { id: 'p2', name: '内部工具', path: 'D:\\work\\tools' }
+];
 const reportText = '## 结论\n\n已完成三处修复，main 上的测试全部通过。\n\n- 修正了分页游标\n- 补了两条回归测试\n- 详情返回恢复列表位置';
 
 async function install(page: Page) {
@@ -104,6 +107,19 @@ async function install(page: Page) {
     } }
   }));
   await page.route('**/api/mobile/push/config', route => route.fulfill({ json: { enabled: false, publicKey: '', subscriptions: 0 } }));
+  await page.route('**/api/mobile/projects**', route => {
+    const rest = new URL(route.request().url()).pathname.replace(/^\/api\/mobile\/projects/, '').replace(/\/$/, '');
+    if (!rest) return route.fulfill({ json: { projects } });
+    const id = decodeURIComponent(rest.slice(1));
+    const project = projects.find(item => item.id === id) || projects[0];
+    return route.fulfill({ json: {
+      project,
+      settings: { enabled: id === 'p1', defaultExecutorId: 'claude-code', rulesSyncEnabled: false, updatedAt: iso(3600000) },
+      bible: { enabled: id === 'p1', projectId: id, projectName: project.name, version: id === 'p1' ? 3 : 0, updatedAt: id === 'p1' ? iso(3600000) : null,
+        doc: id === 'p1' ? { goal: '稳定发布移动端与桌面端', rules: ['每次改动先跑测试'], style: ['简洁、无装饰色'], glossary: [], references: [], decisions: [], prohibitions: ['不提交密钥'], verifyCommands: ['npm run check:changed'], milestones: [{ title: '视觉刷新', status: 'doing' }], notes: '' } : null },
+      memory: { digest: id === 'p1' ? '项目记忆（最近 1 条）' : '', entries: id === 'p1' ? [{ id: 'm1', title: '对齐中性石墨色板', summary: '统一桌面与手机令牌。', kind: 'change', scope: 'src', executorId: 'claude-code', status: 'completed', tags: ['UI'], files: [], improvements: [], openQuestions: [], createdAt: iso(7200000), updatedAt: iso(3600000) }] : [] }
+    } });
+  });
   await page.route('**/api/mobile/capabilities', route => route.fulfill({
     json: {
       tools: [
@@ -124,9 +140,11 @@ async function shoot(page: Page, width: number, theme: string, screen: string, p
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, `${screen} @ ${width} ${theme} 不应横向溢出`).toBeLessThanOrEqual(1);
   // 默认只写入测试产物；MOBILE_SHOTS=1 时才更新仓库里的验收截图。
-  const target = process.env.MOBILE_SHOTS
-    ? `docs/screenshots/2.0-mobile/after/${screen}-${width}-${theme}.png`
-    : test.info().outputPath(`${screen}-${width}-${theme}.png`);
+  const target = process.env.VISUAL_REFRESH_SHOTS
+    ? `docs/screenshots/visual-refresh/mobile/${screen}-${width}x844-${theme}.png`
+    : process.env.MOBILE_SHOTS
+      ? `docs/screenshots/2.0-mobile/after/${screen}-${width}-${theme}.png`
+      : test.info().outputPath(`${screen}-${width}-${theme}.png`);
   await page.screenshot({ path: target, animations: 'disabled' });
 }
 
@@ -166,6 +184,14 @@ test.describe('2.0 手机版视觉基线', () => {
         await shoot(page, width, theme, 'me', '/m?tab=me', async () => {
           await expect(page.getByRole('heading', { name: '我的', level: 1 })).toBeVisible();
           await expect(page.locator('.mob-me-row').filter({ hasText: '能力' })).toBeVisible();
+        });
+        await shoot(page, width, theme, 'projects', '/m?tab=me&page=projects', async () => {
+          await expect(page.getByRole('heading', { name: '项目与工作区', level: 1 })).toBeVisible();
+          await expect(page.locator('.mob-proj-row')).toHaveCount(2);
+        });
+        await shoot(page, width, theme, 'project-detail', '/m?tab=me&page=projects&project=p1', async () => {
+          await expect(page.getByRole('heading', { name: '发布文档', level: 1 })).toBeVisible();
+          await expect(page.getByText('Project Bible')).toBeVisible();
         });
         await shoot(page, width, theme, 'chat', '/m?conversation=c1', async () => {
           await expect(page.locator('.mob-msg.user').filter({ hasText: '修复 2.0 回归测试' })).toBeVisible();

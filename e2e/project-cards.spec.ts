@@ -100,3 +100,26 @@ test('项目卡展示 4 指标与状态 tags，整卡可点并保留按钮区，
   await expect(git2).toContainText('不是 Git 仓库');
   await expect(git2).not.toContainText(/\+0 \/ -0/);
 });
+
+test('视觉刷新亮暗对照截图：项目主从布局', async ({ page }) => {
+  test.skip(!process.env.VISUAL_REFRESH_SHOTS, '仅 VISUAL_REFRESH_SHOTS=1 时生成 docs/screenshots/visual-refresh');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await stage(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: '项目', exact: true }).click();
+  await expect(page.locator('.pj-card')).toHaveCount(2);
+  await page.locator('.pj-card').first().click();
+  await expect(page.locator('.pj-project-head')).toBeVisible();
+  for (const theme of ['dark', 'light'] as const) {
+    if ((await page.locator('html').getAttribute('data-theme')) !== theme) {
+      await page.getByRole('button', { name: theme === 'dark' ? '切换到深色主题' : '切换到浅色主题' }).click();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    }
+    for (const [width, height] of [[1440, 900], [1280, 800], [1024, 768]] as const) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+      await page.waitForTimeout(180);
+      await page.screenshot({ path: `docs/screenshots/visual-refresh/desktop/projects-${width}x${height}-${theme}.png`, animations: 'disabled' });
+    }
+  }
+});
