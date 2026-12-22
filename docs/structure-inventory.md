@@ -226,3 +226,11 @@ server/
 ## 9. 结论
 
 Lagent 的问题不是“文件多”，而是**业务概念没有落到目录**：核心用例挤在 `engine.js`，协议、持久化、外部进程混在一起。按本文 Phase 1–7 迁移后，`application/<概念>/` 回答“规则在哪、用例有哪些”，`adapter/` 回答“换 Web/换库/换执行器改哪里”，`engine.js` 退化为装配门面。
+
+## 10. 2026-12-22 UI 与计划体系复核
+
+- 计划体系已从 `engine.js` 拆出纯/边界模块：`server/work/plan-events.js`（追加式 JSONL 事件、脱敏、重放与损坏行容错）、`server/work/plan-query.js`（计划列表 status/projectId/cursor 校验）、`server/work/plan-replan.js`（失败/取消计划重规划）、`server/application/plan/projection.js`（对外投影与旧计划回退）；`engine.js` 保留装配与门面，行数棘轮 4215 行。
+- 项目与外部会话边界：`server/work/project-git.js`（只读 Git 状态）、`server/work/project-metrics.js`（项目列表聚合指标）、`server/work/session-actions.js`（外部会话归档/任务引用/转交，默认关闭）、`server/work/session-actions-routes.js`（转交 HTTP 路由）。
+- 前端页面组件集中在 `src/components/`（计划在 `plan/`、Agents 在 `agents/`、工作台停靠在 `rail/`，共用 UI 件在 `src/ui/` 与 `src/ui-primitives.css`）；手机在 `src/mobile/`。
+- 质量守卫：桌面样式规则 `scripts/desktop-style-rules.mjs` + `config/desktop-style-baseline.json`（含 accent/状态色容器规则与 `--inventory` 清单）；CSS 行数/文件数/大文件数棘轮在 `scripts/check-ratchets.mjs` 与 `config/*-baseline.txt`；手机样式守卫在 `src/mobile/mobile-style-guard.test.mjs`。
+- Phase 3 仍未完成的部分（工单/项目/执行等大块从 `engine.js` 外移）与 Phase 4–7 保持原计划，不在本轮 UI 批次范围内。

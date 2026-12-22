@@ -279,6 +279,8 @@ data/                 本地运行数据（自动生成，不进入版本控制�
 
 提交前运行 `npm run check:changed`：TypeScript 类型检查、`npm run gate:arch`（分层依赖 + 质量棘轮）和完整测试。质量基线在 `config/`，只能下降；工程约定见 `AGENTS.md`。
 
+桌面样式由 `scripts/desktop-style-rules.mjs`（`src/desktop-style-guard.test.mjs`）守卫：新样式必须引用 `src/appearance.css` 的间距/字号/圆角/语义色令牌，accent 不铺卡片等大容器、状态色不铺满整卡；存量违规记在 `config/desktop-style-baseline.json`，用 `node scripts/desktop-style-rules.mjs --inventory` 查看清单，只随页面迁移逐步下降。CSS 总行数、桌面 CSS 行数、`superagent.css` 行数、超 1000 行 CSS 文件数与 CSS 文件数由 `config/*-baseline.txt` 棘轮限制，不再新增杂物 CSS 文件。
+
 
 ## 多模型与阶段 Skill 工作流（源码新增）
 
