@@ -81,7 +81,9 @@ export class Accounts {
       CREATE TABLE IF NOT EXISTS trusted_devices (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, device_hash TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY(user_id,device_hash));
       CREATE TABLE IF NOT EXISTS auth_audit (id TEXT PRIMARY KEY, user_id TEXT, action TEXT NOT NULL, result TEXT NOT NULL, phone_hash TEXT, ip_hash TEXT, device_hash TEXT, reason TEXT, created_at INTEGER NOT NULL);
       -- 云端作用域 MCP 令牌索引：外部 Agent 只带令牌，没有会话，需要先查到令牌属于哪个账号。
-      CREATE TABLE IF NOT EXISTS mcp_token_index (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, revoked INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS mcp_token_index (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, revoked INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+      -- 内置模型网关密钥索引：外部 CLI 只带网关密钥访问 /api/model-gateway/v1，需要先定位账号工作区。
+      CREATE TABLE IF NOT EXISTS model_gateway_token_index (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, revoked INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);`);
     // 存量库只补列，不动已有账号；老账号 phone 为空时仍可用用户名密码登录。
     const columns = new Set(this.db.prepare('PRAGMA table_info(users)').all().map(row => row.name));
     if (!columns.has('phone')) this.db.exec('ALTER TABLE users ADD COLUMN phone TEXT');
@@ -168,6 +170,18 @@ export class Accounts {
   }
   mcpTokenUser(tokenHash) {
     return this.db.prepare('SELECT user_id FROM mcp_token_index WHERE token_hash=? AND revoked=0').get(tokenHash)?.user_id || null;
+  }
+  // 内置模型网关密钥索引：同样只存哈希；每个账号同一时间只有一个有效密钥。
+  registerModelGatewayToken(tokenHash, userId) {
+    this.db.prepare('UPDATE model_gateway_token_index SET revoked=1 WHERE user_id=? AND revoked=0').run(userId);
+    this.db.prepare('INSERT INTO model_gateway_token_index(token_hash,user_id,revoked,created_at) VALUES(?,?,0,?) ON CONFLICT(token_hash) DO UPDATE SET user_id=excluded.user_id,revoked=0')
+      .run(tokenHash, userId, this.now());
+  }
+  revokeModelGatewayToken(tokenHash) {
+    this.db.prepare('UPDATE model_gateway_token_index SET revoked=1 WHERE token_hash=?').run(tokenHash);
+  }
+  modelGatewayTokenUser(tokenHash) {
+    return this.db.prepare('SELECT user_id FROM model_gateway_token_index WHERE token_hash=? AND revoked=0').get(tokenHash)?.user_id || null;
   }
   register(username, displayName, passwordHash, attribution = {}, { phone = null, phoneVerifiedAt = null } = {}) {
     const user = { id: randomUUID(), username, display_name: displayName, password_hash: passwordHash, created_at: new Date(this.now()).toISOString(), phone: phone || null, phone_verified_at: phone ? (phoneVerifiedAt || user.created_at) : null };

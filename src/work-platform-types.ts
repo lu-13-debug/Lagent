@@ -70,6 +70,22 @@ export type WorkModelAccessStatus = {
   cloudModelHostsEnforced: boolean; gateway: WorkUsageGatewayStatus; tools: WorkModelAccessTool[]; note: string;
 };
 export type WorkModelAccessSnippet = { id: string; label: string; target: string; manualOnly: boolean; warning: string; snippet: string };
+export type WorkModelGatewayProfile = {
+  id: string; name: string; model: string; protocol: string; provider: string; host: string; unavailable: boolean; isDefault: boolean;
+};
+export type WorkModelGatewayUsage = {
+  at: string; profileId: string; profileName: string; model: string; protocol: string; ok: boolean; status: number; stream: boolean; latencyMs: number;
+  inputTokens: number; outputTokens: number; totalTokens: number; error?: string;
+};
+export type WorkModelGatewayStats = {
+  requests: number; failures: number; inputTokens: number; outputTokens: number; totalTokens: number;
+  byProfile: Record<string, { name: string; model: string; protocol: string; requests: number; failures: number; inputTokens: number; outputTokens: number; totalTokens: number; lastUsedAt: string }>;
+  recent: WorkModelGatewayUsage[]; updatedAt: string;
+};
+export type WorkModelGatewayState = {
+  enabled: boolean; flag: string; schema: string; endpoint: string; anthropicBase: string;
+  token: string; tokenCreatedAt: string; profiles: WorkModelGatewayProfile[]; stats: WorkModelGatewayStats; note: string;
+};
 export type WorkWidgetPlacement = { id: string; size: string; order: number };
 
 export type WorkSessionActionsStatus = {

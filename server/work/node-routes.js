@@ -9,7 +9,7 @@ import { signNodeToken, verifyNodeToken } from './node-hub.js';
  * 本机执行节点的 HTTP 入口。挂在应用根部（/api/node），
  * 本地模式没有登录概念，云端模式用会话注册、用节点令牌做后续请求。
  */
-export function registerNodeRoutes(mount, { resolveHub, authenticate, secret, isKnownUser = () => true, now = Date.now } = {}) {
+export function registerNodeRoutes(mount, { resolveHub, authenticate, secret, isKnownUser = () => true, now = Date.now, onExternalSessions = null } = {}) {
   if (typeof resolveHub !== 'function') throw new TypeError('节点路由需要 resolveHub');
   if (typeof authenticate !== 'function') throw new TypeError('节点路由需要 authenticate');
   if (typeof secret !== 'string' || secret.length < 16) throw new TypeError('节点路由需要至少 16 位的密钥');
@@ -133,10 +133,21 @@ export function registerNodeRoutes(mount, { resolveHub, authenticate, secret, is
       const context = nodeContext(req, res);
       if (!context) return;
       const wait = Number(req.query.wait);
-      const kind = req.query.kind === 'file' || req.query.kind === 'agent' ? req.query.kind : undefined;
+      const kind = ['file', 'agent', 'session'].includes(req.query.kind) ? req.query.kind : undefined;
       const job = await context.hub.nextJob(context.nodeId, Number.isFinite(wait) ? wait * 1000 : 25_000, kind);
       if (!job) return res.status(204).end();
       res.json(job);
+    } catch (error) { next(error); }
+  });
+
+  // 本机节点上报外部 Agent 会话摘要（只读）：云端据此渲染列表，正文仍按需从节点读取。
+  router.post('/external-sessions', (req, res, next) => {
+    try {
+      const context = nodeContext(req, res);
+      if (!context) return;
+      if (typeof onExternalSessions !== 'function') return res.status(404).json({ error: '外部会话桥接未启用' });
+      const result = onExternalSessions({ userId: context.userId, nodeId: context.nodeId, body: req.body || {} });
+      res.json({ ok: true, accepted: Number(result?.accepted) || 0 });
     } catch (error) { next(error); }
   });
 

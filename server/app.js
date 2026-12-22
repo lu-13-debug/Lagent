@@ -138,7 +138,9 @@ export function createApp(options = {}) {
   const nodeRouter = express.Router();
   app.use('/api/node', nodeRouter);
   // GitHub webhook 需要原始字节验签；只在连接器路径上保留一份原文。
-  app.use(express.json({ limit: '128kb', verify: (req, _res, buffer) => { if (req.path === '/api/work/connectors/github/webhook') req.rawBody = Buffer.from(buffer); } }));
+  const jsonBody = express.json({ limit: '128kb', verify: (req, _res, buffer) => { if (req.path === '/api/work/connectors/github/webhook') req.rawBody = Buffer.from(buffer); } });
+  // 内置模型网关的请求可能带图片和长上下文，跳过全局 128kb 解析，由网关自己的解析器处理。
+  app.use((req, res, next) => req.path === '/api/model-gateway/v1' || req.path.startsWith('/api/model-gateway/v1/') ? next() : jsonBody(req, res, next));
   app.use('/api', (req, res, next) => {
     if (hasDeviceToken(req) && req.path.startsWith('/work/')) return res.status(401).json({ error: '设备 token 仅可用于移动 Work API' });
     next();
@@ -213,7 +215,7 @@ export function createApp(options = {}) {
     ownsMobileGateway = !options.mobileGateway;
     // 云端由外层应用统一注册配对接口，子工作区应用不重复注册同一组路由。
     if (!options.cloud) registerMobilePairingRoutes(app, mobileGateway, { desktopOwner: options.mobileDesktopOwner || (() => mobileOwnerId) });
-    closeWork = registerWork(app, store, executors, { isSessionValid: options.isSessionValid, onConnect: options.onTaskEventConnect, mobileGateway, mobileOwnerId, onMobileEventConnect: options.onMobileEventConnect, workspace: workCwd, brain: workBrain, planner: options.workPlanner ?? (async input => { try { return await modelHub.suggestWorkPlan(input); } catch (error) { try { return await agentPlanner(input); } catch (fallbackError) { throw fallbackError?.message ? Object.assign(error, { message: `${error.message}；本机 Agent 也无法拆解：${fallbackError.message}` }) : error; } } }), windowBridge, providerRegistry, externalSessions, externalChat, referenceAnalyzer: options.referenceAnalyzer ?? (async input => modelHub.analyzeReference(input)), ideaCompiler: options.ideaCompiler ?? (input => modelHub.compileIdea(input)), ownerId: options.userId || 'local', allowFilesystemBrowser: !options.cloud, mcpTokenIndex: options.mcpTokenIndex, home: workHome, marketDir: pluginMarketDir, marketRemoteUrl: pluginMarketUrl, customClis });
+    closeWork = registerWork(app, store, executors, { isSessionValid: options.isSessionValid, onConnect: options.onTaskEventConnect, mobileGateway, mobileOwnerId, onMobileEventConnect: options.onMobileEventConnect, workspace: workCwd, brain: workBrain, planner: options.workPlanner ?? (async input => { try { return await modelHub.suggestWorkPlan(input); } catch (error) { try { return await agentPlanner(input); } catch (fallbackError) { throw fallbackError?.message ? Object.assign(error, { message: `${error.message}；本机 Agent 也无法拆解：${fallbackError.message}` }) : error; } } }), windowBridge, providerRegistry, externalSessions, externalChat, referenceAnalyzer: options.referenceAnalyzer ?? (async input => modelHub.analyzeReference(input)), ideaCompiler: options.ideaCompiler ?? (input => modelHub.compileIdea(input)), ownerId: options.userId || 'local', allowFilesystemBrowser: !options.cloud, mcpTokenIndex: options.mcpTokenIndex, modelGatewayTokenIndex: options.modelGatewayTokenIndex, modelHub, fetchImpl: options.fetchImpl || fetch, home: workHome, marketDir: pluginMarketDir, marketRemoteUrl: pluginMarketUrl, customClis });
     // 本机执行节点：桌面端连上来后，它电脑上的 CLI 会作为执行器出现在这个工作区里。
     const nodeSecret = options.nodeSecret || loadNodeSecret(storeDir, process.env);
     const nodeHub = createNodeHub({

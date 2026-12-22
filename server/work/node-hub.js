@@ -23,6 +23,7 @@ const MAX_FILE_PATHS = 100;
 const MAX_WORKSPACES = 20;
 const MAX_WORKSPACE_LENGTH = 500;
 const NODE_FILE_TIMEOUT_MS = 30_000;
+const NODE_SESSION_TIMEOUT_MS = 20_000;
 export const NODE_TOKEN_TTL_MS = 180 * 24 * 60 * 60 * 1000;
 export const NODE_IDLE_MS = 90_000;
 
@@ -33,7 +34,7 @@ const normalizeWorkspace = value => typeof value === 'string'
 
 function cleanFeatures(input) {
   if (!Array.isArray(input)) return [];
-  return [...new Set(input.filter(item => item === 'files' || item === 'files-list'))];
+  return [...new Set(input.filter(item => item === 'files' || item === 'files-list' || item === 'external-sessions'))];
 }
 
 // 节点在注册时上报自己允许执行的项目目录。只有声明过的目录才接受工单与文件请求；
@@ -163,6 +164,9 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
   const graceMs = Number.isFinite(offlineGraceMs) && offlineGraceMs > 0 ? offlineGraceMs : 0;
   // 文件请求不走执行器：服务器把 op 放进节点队列，节点读取后回传 JSON 或原始字节。
   const fileWaiters = new Map();
+  // 外部会话正文按需从节点读取，不随摘要一起落到云端。
+  const sessionWaiters = new Map();
+  const jobKindOf = job => job?.kind === 'file' ? 'file' : job?.kind === 'session' ? 'session' : 'agent';
   const shortId = value => value.replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase() || 'node';
 
   const persist = job => {
@@ -210,7 +214,7 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
         index -= 1;
         continue;
       }
-      if (kind && (job.kind === 'file' ? 'file' : 'agent') !== kind) continue;
+      if (kind && jobKindOf(job) !== kind) continue;
       node.queue.splice(index, 1);
       job.status = 'running';
       job.startedAt = now();
@@ -334,11 +338,13 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
       clearTimeout(waiter.timer);
       waiter.resolve(null);
     }
-    for (const [jobId, waiter] of [...fileWaiters]) {
-      if (waiter.nodeId !== nodeId) continue;
-      fileWaiters.delete(jobId);
-      clearTimeout(waiter.timer);
-      waiter.reject(Object.assign(new Error('本机节点已离线'), { status: 503, code: 'NODE_OFFLINE' }));
+    for (const waiters of [fileWaiters, sessionWaiters]) {
+      for (const [jobId, waiter] of [...waiters]) {
+        if (waiter.nodeId !== nodeId) continue;
+        waiters.delete(jobId);
+        clearTimeout(waiter.timer);
+        waiter.reject(Object.assign(new Error('本机节点已离线'), { status: 503, code: 'NODE_OFFLINE' }));
+      }
     }
     const executorIds = [...node.executors.values()];
     for (const executorId of executorIds) {
@@ -363,7 +369,7 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
         job.error = reason;
         job.updatedAt = now();
         persist(job);
-        if (job.kind !== 'file') publishTask(job);
+        if (jobKindOf(job) === 'agent') publishTask(job);
       }
     }
     nodes.delete(nodeId);
@@ -431,7 +437,7 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
           job.error = '本机节点已重启，原任务中断，请重试';
           job.updatedAt = now();
           persist(job);
-          if (job.kind !== 'file') publishTask(job);
+          if (jobKindOf(job) === 'agent') publishTask(job);
         }
       } catch { /* 清理失败不影响节点注册。 */ }
     }
@@ -461,7 +467,7 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
   function nextJob(nodeId, waitMs = 25_000, kind) {
     const node = touch(nodeId);
     if (!node) return Promise.resolve(null);
-    const filter = kind === 'file' || kind === 'agent' ? kind : undefined;
+    const filter = kind === 'file' || kind === 'agent' || kind === 'session' ? kind : undefined;
     const payload = job => ({ job: publicJob(job), task: taskOf(job) });
     const job = takeQueued(node, filter);
     if (job) return Promise.resolve(payload(job));
@@ -591,6 +597,49 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
     });
   }
 
+  // 让本机节点按需返回外部会话正文；摘要由节点主动上报，正文不落云端存储。
+  function requestSession(nodeId, input = {}, timeoutMs = NODE_SESSION_TIMEOUT_MS) {
+    const node = touch(nodeId);
+    if (!node) throw Object.assign(new Error('本机节点已离线'), { status: 503, code: 'NODE_OFFLINE' });
+    if (!node.features.includes('external-sessions')) throw Object.assign(new Error('本机节点未开启外部会话，请在那台电脑设置 LAGENT_EXTERNAL_SESSIONS=1 后重启 Lagent'), { status: 409, code: 'NODE_SESSIONS_UNSUPPORTED' });
+    const id = typeof input?.id === 'string' ? input.id.trim().slice(0, 160) : '';
+    const limit = Math.min(200, Math.max(1, Number(input?.limit) || 100));
+    if (!id) throw Object.assign(new Error('会话请求参数无效'), { status: 400 });
+    if (node.queue.length >= MAX_QUEUE) throw Object.assign(new Error('本机节点任务队列已满'), { status: 429, code: 'NODE_BUSY' });
+    const job = {
+      id: `node-session-${randomUUID()}`,
+      kind: 'session',
+      nodeId: node.nodeId,
+      userId: node.userId,
+      executorId: 'node-session',
+      agentId: 'session',
+      ticketId: '',
+      session: { op: 'messages', id, limit },
+      status: 'queued',
+      activity: [],
+      createdAt: now(),
+      updatedAt: now()
+    };
+    persist(job);
+    node.queue.push(job.id);
+    settleWaiters(node, 'session');
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (!sessionWaiters.delete(job.id)) return;
+        const latest = readJob(job.id);
+        if (latest && latest.status === 'queued') {
+          latest.status = 'failed';
+          latest.error = '本机节点没有及时返回会话内容';
+          latest.updatedAt = now();
+          persist(latest);
+        }
+        reject(Object.assign(new Error('本机节点没有及时返回会话内容'), { status: 504, code: 'NODE_SESSION_TIMEOUT' }));
+      }, Math.max(1000, Math.min(Number.isFinite(timeoutMs) ? timeoutMs : NODE_SESSION_TIMEOUT_MS, 60_000)));
+      timer.unref?.();
+      sessionWaiters.set(job.id, { resolve, reject, timer, nodeId: node.nodeId });
+    });
+  }
+
   // 节点把原始文件 POST 上来后，由路由落盘，再把临时文件交给等待中的手机请求。
   function deliverFile(nodeId, jobId, file, cleanup) {
     const node = touch(nodeId);
@@ -610,8 +659,9 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
   function publicJob(job) {
     return {
       id: job.id,
-      kind: job.kind === 'file' ? 'file' : 'agent',
+      kind: jobKindOf(job),
       ...(job.kind === 'file' ? { file: job.file } : {}),
+      ...(job.kind === 'session' ? { session: job.session } : {}),
       executorId: job.executorId,
       agentId: job.agentId,
       ticketId: job.ticketId,
@@ -636,7 +686,7 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
       updatedAt: now()
     };
     persist(next);
-    if (job.kind !== 'file') publishTask(next);
+    if (jobKindOf(job) === 'agent') publishTask(next);
     if (job.kind === 'file' && ['completed', 'failed', 'cancelled'].includes(next.status)) {
       const waiter = fileWaiters.get(job.id);
       if (waiter) {
@@ -644,6 +694,15 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
         clearTimeout(waiter.timer);
         if (next.status === 'completed') waiter.resolve(patch?.result && typeof patch.result === 'object' ? patch.result : {});
         else waiter.reject(Object.assign(new Error(typeof patch?.error === 'string' && patch.error.trim() ? patch.error.slice(0, 300) : '本机读取文件失败'), { status: 422, code: 'NODE_FILE_FAILED' }));
+      }
+    }
+    if (job.kind === 'session' && ['completed', 'failed', 'cancelled'].includes(next.status)) {
+      const waiter = sessionWaiters.get(job.id);
+      if (waiter) {
+        sessionWaiters.delete(job.id);
+        clearTimeout(waiter.timer);
+        if (next.status === 'completed') waiter.resolve(patch?.result && typeof patch.result === 'object' ? patch.result : null);
+        else waiter.reject(Object.assign(new Error(typeof patch?.error === 'string' && patch.error.trim() ? patch.error.slice(0, 300) : '本机读取会话内容失败'), { status: 422, code: 'NODE_SESSION_FAILED' }));
       }
     }
     return { status: next.status, cancelled: next.status === 'cancelled' };
@@ -673,7 +732,7 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
         job.error = '本机节点离线超时，任务未执行';
         job.updatedAt = now();
         persist(job);
-        if (job.kind !== 'file') publishTask(job);
+        if (jobKindOf(job) === 'agent') publishTask(job);
       }
     } catch { /* 任务表不可读时下个周期再试。 */ }
   }
@@ -697,6 +756,7 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
     nodeForTask,
     requestFile,
     deliverFile,
+    requestSession,
     hasNodes,
     listNodes,
     expireOfflineJobs,

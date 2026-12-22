@@ -11,6 +11,7 @@ import { createPhoneAuth, createSmsSender } from './phone-auth.js';
 import { MobileGateway, hasDeviceToken, mobileFileOwner, registerMobilePairingRoutes } from './mobile-gateway.js';
 import { loadNodeSecret } from './work/node-hub.js';
 import { registerNodeRoutes } from './work/node-routes.js';
+import { createExternalSessionBridge } from './work/external-session-bridge.js';
 import { registerPublicMarketRoutes } from './work/market/public-routes.js';
 import { randomBytes } from 'node:crypto';
 
@@ -56,6 +57,8 @@ export function createCloudApp(options = {}) {
   const now = options.now || Date.now;
   const enableWork = workEnabled(options);
   const mobileGateway = enableWork ? new MobileGateway({ dataDir: path.join(dataDir, 'mobile-gateway'), now }) : null;
+  // 外部会话桥接：节点上报的会话摘要保存在实例内存里，按账号隔离；正文从节点按需读取。
+  const externalSessionBridge = enableWork ? createExternalSessionBridge({ now }) : null;
   const accounts = new Accounts(dataDir, { now, sessionTtlMs: options.sessionTtlMs });
   const hasher = new PasswordHasher({ maxConcurrent: options.maxKdfConcurrent || 2, maxQueue: options.maxKdfQueue ?? 16 });
   const limiter = new AuthRateLimiter(options.authRateLimit, now);
@@ -102,6 +105,14 @@ export function createCloudApp(options = {}) {
       mobileGateway, mobileOwnerId: userId, onMobileEventConnect: releaseStream,
       // 作用域令牌要能脱离浏览器会话使用：把哈希登记到账号库，外层据此找到账号。
       mcpTokenIndex: { onIssue: hash => accounts.registerMcpToken(hash, userId), onRevoke: hash => accounts.revokeMcpToken(hash) },
+      modelGatewayTokenIndex: { onIssue: hash => accounts.registerModelGatewayToken(hash, userId), onRevoke: hash => accounts.revokeModelGatewayToken(hash) },
+      externalSessionService: externalSessionBridge ? externalSessionBridge.serviceFor(userId, {
+        requestMessages: ({ nodeId, id, limit }) => {
+          const hub = workspaces.get(userId)?.app?.locals?.nodeHub;
+          if (!hub) return Promise.reject(Object.assign(new Error('本机节点已离线，请在那台电脑上重新打开 Lagent'), { status: 503, code: 'NODE_OFFLINE' }));
+          return hub.requestSession(nodeId, { op: 'messages', id, limit });
+        }
+      }) : null,
       getTaskEventOrigin: (_req, res) => res.locals.cloudRequestOrigin,
       onTaskEventConnect: releaseStream,
       getKey: (req, baseUrl) => req.cloudSession?.hash ? accounts.getKey(req.cloudSession.hash, baseUrl) : '', setKey: (req, key, baseUrl) => { if (!req.cloudSession?.hash) throw authError('移动端无模型凭据写权限', 403); accounts.setKey(req.cloudSession.hash, key, baseUrl); }, assertModelSettings: policy.assert });
@@ -135,14 +146,17 @@ export function createCloudApp(options = {}) {
   // 本机执行节点的上报体带任务快照，先于全局解析器挂载，避免被 128kb 截断。
   const nodeRouter = express.Router();
   app.use('/api/node', nodeRouter);
-  app.use(express.json({ limit: '128kb', verify: (req, _res, buffer) => { if (req.path === '/api/work/connectors/github/webhook') req.rawBody = Buffer.from(buffer); } }));
+  const jsonBody = express.json({ limit: '128kb', verify: (req, _res, buffer) => { if (req.path === '/api/work/connectors/github/webhook') req.rawBody = Buffer.from(buffer); } });
+  // 内置模型网关允许图片与长上下文（上限 25MB），由网关自己的解析器处理。
+  app.use((req, res, next) => req.path === '/api/model-gateway/v1' || req.path.startsWith('/api/model-gateway/v1/') ? next() : jsonBody(req, res, next));
   if (enableWork) {
     registerNodeRoutes(nodeRouter, {
       resolveHub: userId => workspaceFor(userId).app.locals.nodeHub,
       authenticate: req => requireSession(req).user.id,
       // 账号被删除/重建后，旧节点令牌不能再落到一个没人看得到的工作区。
       isKnownUser: userId => Boolean(accounts.userById(userId)),
-      secret: loadNodeSecret(dataDir, process.env)
+      secret: loadNodeSecret(dataDir, process.env),
+      onExternalSessions: payload => externalSessionBridge.push(payload)
     });
   }
   if (enableWork) registerMobilePairingRoutes(app, mobileGateway, { desktopOwner: req => requireSession(req).user.id });
@@ -347,6 +361,10 @@ export function createCloudApp(options = {}) {
     if (method === 'DELETE' && /^\/api\/mobile\/attachments\/[^/]+$/.test(route)) return true;
     return method === 'POST' && (route === '/api/mobile/command' || route === '/api/mcp' || route === '/api/mobile/notifications/read-all' || route === '/api/mobile/conversations' || route === '/api/mobile/routines' || route === '/api/mobile/offline/queue' || route === '/api/mobile/offline/sync' || route === '/api/mobile/offline/apply' || route === '/api/mobile/push/subscribe' || route === '/api/mobile/push/unsubscribe' || /^\/api\/mobile\/conversations\/[^/]+\/messages$/.test(route) || /^\/api\/mobile\/routines\/[^/]+\/run$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+\/file\/link$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+\/actions$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+\/permissions\/[^/]+$/.test(route) || /^\/api\/mobile\/notifications\/[^/]+\/read$/.test(route) || /^\/api\/mobile\/approvals\/[^/]+\/decision$/.test(route) || /^\/api\/mobile\/agent-sessions\/[^/]+\/archive$/.test(route) || /^\/api\/mobile\/tools\/[^/]+\/state$/.test(route) || /^\/api\/mobile\/market\/[^/]+\/install$/.test(route));
   };
+  const gatewayAuthError = (req, res, message) => {
+    if (req.path.startsWith('/api/model-gateway/v1/messages')) return res.status(401).json({ type: 'error', error: { type: 'authentication_error', message } });
+    return res.status(401).json({ error: { message, type: 'authentication_error', code: 'authentication_error' } });
+  };
   app.use((req, res, next) => {
     if (!req.path.toLowerCase().startsWith('/api/')) return next();
     if (req.path.startsWith('/api/mobile/') && !mobileWorkRoute(req)) return res.status(404).json({ error: '移动接口不存在' });
@@ -355,6 +373,9 @@ export function createCloudApp(options = {}) {
     const downloadToken = req.method === 'GET' ? /^\/api\/mobile\/files\/([^/]+)$/.exec(req.path)?.[1] || '' : '';
     // 作用域 MCP 令牌：外部 Agent 通常没有浏览器会话，用令牌哈希在账号库里反查归属账号。
     const scoped = /^Bearer\s+(lagent_mcp_[A-Za-z0-9_-]{43})$/i.exec(String(req.get('authorization') || '').trim())?.[1] || '';
+    // 内置模型网关密钥：外部 CLI（Claude Code / Codex 等）用它访问 /api/model-gateway/v1。
+    const gatewayPath = req.path === '/api/model-gateway/v1' || req.path.startsWith('/api/model-gateway/v1/');
+    const gatewayToken = /^Bearer\s+(.+)$/i.exec(String(req.get('authorization') || '').trim())?.[1]?.trim() || String(req.get('x-api-key') || '').trim();
     if (downloadToken) {
       const ownerId = mobileFileOwner(downloadToken);
       if (!ownerId) return res.status(401).json({ error: '下载链接已过期或无效，请重新打开文件' });
@@ -365,6 +386,13 @@ export function createCloudApp(options = {}) {
       const ownerId = accounts.mcpTokenUser(tokenHash(scoped));
       if (!ownerId) return res.status(401).json({ error: 'MCP 令牌无效或已撤销' });
       userId = ownerId;
+    } else if (gatewayPath) {
+      if (!/^lgw_[A-Za-z0-9_-]{43}$/.test(gatewayToken)) return gatewayAuthError(req, res, '请在 Authorization: Bearer 或 x-api-key 中提供 Lagent 模型网关密钥');
+      const ownerId = accounts.modelGatewayTokenUser(tokenHash(gatewayToken));
+      if (!ownerId) return gatewayAuthError(req, res, '网关密钥无效或已重置，请在 Lagent 的「模型接入」中查看当前密钥');
+      userId = ownerId;
+    } else if (/^lgw_/.test(gatewayToken)) {
+      return gatewayAuthError(req, res, '模型网关密钥仅可用于 /api/model-gateway/v1 接口');
     } else if (hasDeviceToken(req)) {
       if (!mobileWorkRoute(req)) return res.status(401).json({ error: '设备 token 仅可用于移动 Work API' });
       const device = mobileGateway.authenticateRequest(req);

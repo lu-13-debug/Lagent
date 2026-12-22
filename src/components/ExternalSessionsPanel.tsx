@@ -107,6 +107,13 @@ export function ExternalSessionsPanel({ notify, focusSessionId = '' }: { notify:
 
   useEffect(() => { void loadList(); }, [loadList]);
 
+  // 云端页面可能在节点首次上报前打开：未开启时每 10 秒复查一次，节点上线后自动切到列表。
+  useEffect(() => {
+    if (enabled !== false) return;
+    const timer = setInterval(() => { void loadList(); }, 10_000);
+    return () => clearInterval(timer);
+  }, [enabled, loadList]);
+
   const selected = useMemo(() => sessions.find(item => item.id === selectedId) || null, [sessions, selectedId]);
 
   useEffect(() => {
@@ -215,9 +222,9 @@ export function ExternalSessionsPanel({ notify, focusSessionId = '' }: { notify:
       <div>
         <p className="sa-eyebrow">外部 Agent · 只读</p>
         <h1>Agent 会话</h1>
-        <p>本机读取 Claude Code、Codex、OpenCode 与 GitHub Copilot CLI 的会话、进度和用量；正文默认只在本机读取，不上云。</p>
+        <p>本机读取 Claude Code、Codex、OpenCode 与 GitHub Copilot CLI 的会话、进度和用量；摘要同步到当前账号，正文按需从本机读取、不在云端落盘。</p>
       </div>
-      <button type="button" className="sa-button" onClick={() => void loadList()} disabled={loading || enabled === false}>
+      <button type="button" className="sa-button" onClick={() => void loadList()} disabled={loading}>
         <RefreshCw size={15} /> {loading ? '刷新中…' : '刷新'}
       </button>
     </header>
@@ -225,7 +232,10 @@ export function ExternalSessionsPanel({ notify, focusSessionId = '' }: { notify:
     {enabled === false ? <article className="sa-card es-disabled">
       <h2>外部会话尚未开启</h2>
       <p>这是默认关闭的只读能力。在运行 Lagent 的本机设置环境变量 <code>LAGENT_EXTERNAL_SESSIONS=1</code> 后重启，即可在这里看到其他 Agent 的会话与进度。</p>
-      <p>云端的 Lagent 不读取本机文件，因此该页面只在桌面端或本机节点运行时可用。</p>
+      <p>云端模式需要桌面端或本机节点运行新版 Lagent 并开启该开关；节点上报后本页会自动出现会话，正文按需从本机读取。</p>
+      <button type="button" className="sa-button" onClick={() => void loadList()} disabled={loading}>
+        <RefreshCw size={15} /> {loading ? '检查中…' : '重新检查'}
+      </button>
     </article> : <>
       <div className="es-toolbar">
         <label className="es-search">
@@ -304,7 +314,7 @@ export function ExternalSessionsPanel({ notify, focusSessionId = '' }: { notify:
               <div className="es-card">
                 <span>模型</span>
                 <strong>{selected.model || '未记录'}</strong>
-                <small>{selected.messageCount} 条消息 · 本地文件只读</small>
+                <small>{Math.max(selected.messageCount, messageTotal)} 条消息 · 本地文件只读</small>
               </div>
             </div>
 

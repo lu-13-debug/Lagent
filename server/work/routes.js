@@ -85,6 +85,7 @@ import { createEvalBaselineService } from './eval-baseline.js';
 import { registerEvalBaselineRoutes } from './eval-baseline-routes.js';
 import { createModelAccessService } from './local-proxy.js';
 import { registerModelAccessRoutes } from './model-access-routes.js';
+import { registerModelGatewayRoutes } from './model-gateway.js';
 import { createLedgerGitService } from './ledger-git.js';
 import { registerLedgerGitRoutes } from './ledger-git-routes.js';
 import { createWidgetService } from './widgets.js';
@@ -114,7 +115,7 @@ export function projectStateOf(workspace) {
   }
 }
 
-export function registerWork(app,store,executor,{isSessionValid,onConnect,mobileGateway,mobileOwnerId,onMobileEventConnect,planner,windowBridge,providerRegistry,externalSessions=null,externalChat=null,referenceAnalyzer=null,ideaCompiler=null,workspace,brain,ownerId='local',allowFilesystemBrowser=false,mcpTokenIndex=null,webPush:webPushImpl=null,home,marketDir,marketRemoteUrl,orchestratorFactory,customClis=null}={}) {
+export function registerWork(app,store,executor,{isSessionValid,onConnect,mobileGateway,mobileOwnerId,onMobileEventConnect,planner,windowBridge,providerRegistry,externalSessions=null,externalChat=null,referenceAnalyzer=null,ideaCompiler=null,workspace,brain,ownerId='local',allowFilesystemBrowser=false,mcpTokenIndex=null,modelGatewayTokenIndex=null,modelHub=null,fetchImpl=fetch,webPush:webPushImpl=null,home,marketDir,marketRemoteUrl,orchestratorFactory,customClis=null}={}) {
   // P0.1：双写 run-event，并让 SSE 带上 id/after_seq。默认开启；LAGENT_RUN_EVENTS=0 退回旧路径。
   const runEventsOn=(process.env.LAGENT_RUN_EVENTS||'').trim()!=='0';
   // 记忆分层 P0 默认关闭；LAGENT_MEMORY_LAYERS=1 时才注册路由与注入。
@@ -1124,6 +1125,8 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   registerSandboxRoutes(app,{sandbox});
   registerEvalBaselineRoutes(app,{baseline:evalBaseline});
   registerModelAccessRoutes(app,{modelAccess});
+  const gatewayHub=modelHub||app.locals.modelHub;
+  if(gatewayHub)registerModelGatewayRoutes(app,{store,modelHub:gatewayHub,ownerId,fetchImpl,onIssue:modelGatewayTokenIndex?.onIssue,onRevoke:modelGatewayTokenIndex?.onRevoke});
   registerLedgerGitRoutes(app,{ledgerGit});
   registerWidgetRoutes(app,{widgets});
   registerSessionActionsRoutes(app,{actions:sessionActions});
@@ -1809,7 +1812,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
       req.on('close',cleanup);res.on('error',cleanup);
       send();
     });
-    app.get('/api/work/external-sessions/:id/messages',(req,res)=>{const result=externalSessions.messages(req.params.id,{limit:Number(req.query?.limit)||200});if(!result)return res.status(404).json({error:'会话不存在或外部会话功能未开启'});res.json(result);});
+    app.get('/api/work/external-sessions/:id/messages',async(req,res)=>{try{const result=await externalSessions.messages(req.params.id,{limit:Number(req.query?.limit)||200});if(!result)return res.status(404).json({error:'会话不存在或外部会话功能未开启'});res.json(result);}catch(error){res.status(error?.status||502).json({error:error?.message||'读取外部会话正文失败',...(error?.code?{code:error.code}:{})});}});
     app.get('/api/work/external-sessions/:id',(req,res)=>{const session=externalSessions.get(req.params.id);if(!session)return res.status(404).json({error:'会话不存在或外部会话功能未开启'});res.json({session});});
   }
   if(windowBridge){

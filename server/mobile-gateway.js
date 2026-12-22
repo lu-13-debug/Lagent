@@ -1637,15 +1637,17 @@ export function registerMobileWorkRoutes(app, gateway, { engine, executors, owne
       ...(result.archiveFilter !== undefined ? { archiveFilter: result.archiveFilter } : {})
     });
   });
-  app.get('/api/mobile/agent-sessions/:id/messages', (req, res) => {
-    auth(req);
-    res.setHeader('Cache-Control', 'no-store');
-    if (!externalSessions) throw mobileError('外部会话功能未开启', 404);
-    const result = externalSessions.messages(req.params.id, { limit: Math.min(100, Number(req.query?.limit) || 100) });
-    if (!result) throw mobileError('外部会话不存在', 404);
-    const archived = sessionActions && typeof sessionActions.isArchived === 'function' ? sessionActions.isArchived(result.session.id) : undefined;
-    const session = archived === undefined ? result.session : { ...result.session, archived };
-    res.json({ enabled: true, session: mobileExternalSession(session), messages: result.messages.map(item => ({ role: item.role, kind: item.kind, text: item.text, ...(item.toolName ? { toolName: item.toolName } : {}), ...(item.ts ? { ts: item.ts } : {}) })), total: result.total, truncated: result.truncated });
+  app.get('/api/mobile/agent-sessions/:id/messages', async (req, res, next) => {
+    try {
+      auth(req);
+      res.setHeader('Cache-Control', 'no-store');
+      if (!externalSessions) throw mobileError('外部会话功能未开启', 404);
+      const result = await externalSessions.messages(req.params.id, { limit: Math.min(100, Number(req.query?.limit) || 100) });
+      if (!result) throw mobileError('外部会话不存在', 404);
+      const archived = sessionActions && typeof sessionActions.isArchived === 'function' ? sessionActions.isArchived(result.session.id) : undefined;
+      const session = archived === undefined ? result.session : { ...result.session, archived };
+      res.json({ enabled: true, session: mobileExternalSession(session), messages: result.messages.map(item => ({ role: item.role, kind: item.kind, text: item.text, ...(item.toolName ? { toolName: item.toolName } : {}), ...(item.ts ? { ts: item.ts } : {}) })), total: result.total, truncated: result.truncated });
+    } catch (error) { next(error); }
   });
   app.post('/api/mobile/agent-sessions/:id/archive', (req, res) => {
     auth(req);

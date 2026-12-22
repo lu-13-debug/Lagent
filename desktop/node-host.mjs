@@ -23,6 +23,8 @@ import { createProviderRegistry } from '../server/work/providers.js';
 import { createProjectFiles } from '../server/work/project-files.js';
 
 const origin = String(process.env.LAGENT_NODE_URL || '').replace(/\/+$/, '');
+// 外部 Agent 会话桥接默认关闭；打开后节点扫描本机会话摘要上报，正文按需从本机读取。
+const externalSessionsFlag = /^(?:1|true|on)$/i.test(String(process.env.LAGENT_EXTERNAL_SESSIONS || '').trim());
 const stateDir = process.env.LAGENT_NODE_STATE || path.join(homedir(), '.lagent-node');
 const workspace = process.env.LAGENT_NODE_WORKSPACE || path.join(homedir(), 'Lagent Workspace');
 // 声明允许派发的工作区：主电脑只能把项目绑定到这些目录，节点拒绝其它路径。
@@ -99,6 +101,19 @@ if (!agents.length) {
 }
 log(`检测到本机 Agent：${agents.map(agent => agent.name).join('、')}；工作目录：${workspace}`);
 
+let externalSessionService = null;
+if (externalSessionsFlag) {
+  try {
+    const { createExternalSessionService } = await import('../server/work/external-sessions/index.js');
+    externalSessionService = createExternalSessionService({ env: process.env });
+    if (!externalSessionService.enabled) externalSessionService = null;
+  } catch (error) {
+    log(`外部会话扫描初始化失败：${error?.message || error}`);
+    externalSessionService = null;
+  }
+}
+if (externalSessionService) log('外部会话桥接已启用：摘要会上报，正文按需从本机读取。');
+
 // 云端探测跑在服务器上，看不到这台电脑装了什么。节点用同一套探测在本机跑一遍，
 // 把「装了但暂时没有可调用适配器」的产品（WorkBuddy、桌面版、仅识别的 CLI）也报上去。
 const providerRegistry = createProviderRegistry({ env: process.env });
@@ -172,7 +187,8 @@ async function acceptRegistration(response) {
 
 async function register(previous) {
   // fresh 只在新进程的第一次注册时上报：服务端据此把上一进程遗留的「运行中」任务标失败。
-  const base = { agents, detected: await detectedProducts, features: ['files', 'files-list'], workspaces: declaredWorkspaces(), ...(registeredOnce ? {} : { fresh: true }) };
+  const features = ['files', 'files-list', ...(externalSessionService ? ['external-sessions'] : [])];
+  const base = { agents, detected: await detectedProducts, features, workspaces: declaredWorkspaces(), ...(registeredOnce ? {} : { fresh: true }) };
   // 注册时永远带上桌面端当前登录会话：换了账号后服务端才能把节点转到新账号，而不是继续用旧令牌。
   const cookie = readCookie();
   registeredCookie = cookie;
@@ -393,6 +409,68 @@ async function main() {
     }
   };
   void fileLoop();
+
+  // 外部会话摘要上报：服务端的列表/进度读这份快照，正文不在这里上传。
+  const externalSessionsLoop = async () => {
+    if (!externalSessionService) return;
+    for (;;) {
+      const current = await ensureState();
+      try {
+        const scanned = externalSessionService.scan({ force: false });
+        if (scanned.enabled) {
+          const response = await call('/api/node/external-sessions', {
+            method: 'POST', body: JSON.stringify({ sessions: scanned.sessions, generatedAt: scanned.generatedAt })
+          }, current);
+          if (response.status === 401 || response.status === 409) state = null;
+        }
+      } catch (error) {
+        log(`上报外部会话失败：${error?.message || error}`);
+      }
+      await sleep(8000);
+    }
+  };
+  void externalSessionsLoop();
+
+  // 外部会话正文按需读取：请求来自云端页面的消息查看，结果只走任务回传。
+  const runSessionJob = async (current, job) => {
+    const request = job.session || {};
+    try {
+      if (!externalSessionService) throw new Error('这台电脑未开启外部会话读取');
+      if (request.op !== 'messages') throw new Error('不支持的会话请求');
+      const result = externalSessionService.messages(request.id, { limit: request.limit });
+      if (!result) throw new Error('会话不存在或已被清理');
+      const response = await call(`/api/node/jobs/${encodeURIComponent(job.id)}`, {
+        method: 'POST', body: JSON.stringify({ status: 'completed', result })
+      }, current);
+      if (!response.ok) throw new Error(`会话结果回传失败：HTTP ${response.status}`);
+    } catch (error) {
+      try {
+        await call(`/api/node/jobs/${encodeURIComponent(job.id)}`, {
+          method: 'POST', body: JSON.stringify({ status: 'failed', error: error?.message || '读取会话失败' })
+        }, current);
+      } catch { /* 节点已断开时服务器会自行超时。 */ }
+      log(`会话请求 ${job.id} 失败：${error?.message || error}`);
+    }
+  };
+  const sessionLoop = async () => {
+    if (!externalSessionService) return;
+    for (;;) {
+      const current = await ensureState();
+      let response;
+      try {
+        response = await call('/api/node/next?wait=25&kind=session', { method: 'GET' }, current);
+      } catch {
+        await sleep(3000);
+        continue;
+      }
+      if (response.status === 401 || response.status === 409) { state = null; continue; }
+      if (response.status === 204) continue;
+      if (!response.ok) { await sleep(3000); continue; }
+      const body = await response.json().catch(() => null);
+      if (body?.job?.kind === 'session') await runSessionJob(current, body.job);
+    }
+  };
+  void sessionLoop();
 
   for (;;) {
     const current = await ensureState();

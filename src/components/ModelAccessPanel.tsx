@@ -1,30 +1,32 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
-import type { WorkModelAccessSnippet, WorkModelAccessStatus, WorkModelAccessTool, WorkUsageGatewayStatus } from '../api';
+import type { WorkModelGatewayState } from '../api';
 
 type LedgerSyncResult = Awaited<ReturnType<typeof api.workLedgerGitSync>>;
 
+const PROTOCOL_LABEL: Record<string, string> = { 'chat-completions': 'OpenAI 兼容', anthropic: 'Anthropic', responses: 'Responses' };
+const numberText = (value: number) => new Intl.NumberFormat('zh-CN').format(Number(value) || 0);
+const timeText = (value: string) => {
+  const stamp = Date.parse(value);
+  if (!Number.isFinite(stamp)) return '–';
+  return new Date(stamp).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+};
+
 export function ModelAccessPanel({ notify }: { notify: (text: string, error?: boolean) => void }) {
-  const [status, setStatus] = useState<WorkModelAccessStatus | null>(null);
-  const [tools, setTools] = useState<WorkModelAccessTool[]>([]);
-  const [baseUrl, setBaseUrl] = useState('http://127.0.0.1:8787/v1');
-  const [snippets, setSnippets] = useState<WorkModelAccessSnippet[]>([]);
-  const [testResult, setTestResult] = useState<{ ok: boolean; message: string; latencyMs: number; models?: string[]; statusCode?: number } | null>(null);
-  const [gateway, setGateway] = useState<WorkUsageGatewayStatus | null>(null);
+  const [gateway, setGateway] = useState<WorkModelGatewayState | null>(null);
+  const [showToken, setShowToken] = useState(false);
   const [ledgerEnabled, setLedgerEnabled] = useState(false);
   const [repo, setRepo] = useState('');
   const [syncResult, setSyncResult] = useState<LedgerSyncResult | null>(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
 
+  const origin = typeof window === 'undefined' ? '' : window.location.origin;
+
   const load = useCallback(async () => {
     try {
-      const [nextStatus, nextTools] = await Promise.all([api.workModelAccess(), api.workModelAccessTools()]);
-      setStatus(nextStatus);
-      setGateway(nextStatus.gateway);
-      setTools(nextTools.tools || []);
-      const firstProxy = (nextTools.tools || []).find(item => item.id === 'local-proxy' && item.url);
-      if (firstProxy?.url) setBaseUrl(firstProxy.url.endsWith('/v1') ? firstProxy.url : `${firstProxy.url.replace(/\/$/, '')}/v1`);
+      const next = await api.workModelGateway();
+      setGateway(next);
       setError('');
     } catch (cause) { setError((cause as Error).message); }
     try {
@@ -43,27 +45,19 @@ export function ModelAccessPanel({ notify }: { notify: (text: string, error?: bo
     finally { setBusy(''); }
   };
 
-  const makeSnippets = () => run('snippets', async () => {
-    const result = await api.workModelAccessSnippets({ baseUrl: baseUrl.trim() });
-    setSnippets(result.snippets || []);
+  const rotateToken = () => run('token', async () => {
+    if (gateway?.token && typeof window !== 'undefined' && !window.confirm('重置后旧密钥立即失效，需要把新密钥重新填到各客户端，继续吗？')) return;
+    const next = await api.workModelGatewayToken();
+    setGateway(next);
+    setShowToken(true);
+    notify(gateway?.token ? '已生成新的网关密钥，旧密钥已失效' : '已生成网关密钥');
   });
 
-  const testProxy = () => run('test', async () => {
-    const result = await api.workModelAccessTest({ url: baseUrl.trim() });
-    setTestResult(result);
-    notify(result.message, !result.ok);
-  });
-
-  const copySnippet = async (snippet: string) => {
-    try { await navigator.clipboard?.writeText(snippet); notify('已复制，请自行粘贴到你的终端或配置中'); }
+  const copy = async (text: string, label: string) => {
+    if (!text) return;
+    try { await navigator.clipboard?.writeText(text); notify(`已复制${label}`); }
     catch { notify('复制失败，请手动选中复制', true); }
   };
-
-  const toggleGateway = () => run('gateway', async () => {
-    const result = gateway?.running ? await api.workModelAccessGatewayStop() : await api.workModelAccessGatewayStart({ port: 0 });
-    setGateway(result.gateway);
-    notify(result.gateway.running ? `只读用量网关已启动：${result.gateway.url}` : '只读用量网关已停止');
-  });
 
   const ledgerAction = (kind: 'inspect' | 'sync') => run(`ledger:${kind}`, async () => {
     if (!repo.trim()) { notify('请填写你自管的 Git 仓库绝对路径', true); return; }
@@ -78,9 +72,49 @@ export function ModelAccessPanel({ notify }: { notify: (text: string, error?: bo
     notify(result.committed ? `已提交到你的仓库${result.commitHash ? `（${result.commitHash.slice(0, 8)}）` : ''}` : '账本已写入并暂存，没有新的提交');
   });
 
-  if (status && !status.enabled) {
+  const usableProfiles = useMemo(() => (gateway?.profiles || []).filter(profile => !profile.unavailable && profile.protocol), [gateway]);
+  const snippets = useMemo(() => {
+    if (!gateway?.token) return [];
+    const anthropic = usableProfiles.find(profile => profile.protocol === 'anthropic');
+    const chat = usableProfiles.find(profile => profile.protocol === 'chat-completions');
+    const responses = usableProfiles.find(profile => profile.protocol === 'responses');
+    const list: { id: string; label: string; hint: string; snippet: string }[] = [];
+    if (anthropic) {
+      list.push({
+        id: 'claude', label: 'Claude Code（Anthropic）', hint: `终端里设置以下环境变量后启动 claude；模型填配置档「${anthropic.name}」里的 ${anthropic.model}。`,
+        snippet: [
+          `export ANTHROPIC_BASE_URL="${origin}${gateway.anthropicBase}"`,
+          `export ANTHROPIC_AUTH_TOKEN="${gateway.token}"`,
+          `export ANTHROPIC_MODEL="${anthropic.model}"`
+        ].join('\n')
+      });
+    }
+    if (chat) {
+      list.push({
+        id: 'openai', label: 'Codex / OpenAI 兼容客户端', hint: `Base URL 指向网关的 /v1；模型名可写 ${chat.model}，写其它名字会按默认配置档转发。`,
+        snippet: [
+          `export OPENAI_BASE_URL="${origin}${gateway.endpoint}"`,
+          `export OPENAI_API_KEY="${gateway.token}"`
+        ].join('\n')
+      });
+    }
+    if (responses) {
+      list.push({
+        id: 'responses', label: 'Responses 接口测试', hint: '也可以把 /v1 作为对端地址，模型名对应 Responses 配置档。',
+        snippet: [
+          `curl "${origin}${gateway.endpoint}/responses" \\`,
+          `  -H "Authorization: Bearer ${gateway.token}" \\`,
+          `  -H "Content-Type: application/json" \\`,
+          `  -d '{"model":"${responses.model}","input":"你好"}'`
+        ].join('\n')
+      });
+    }
+    return list;
+  }, [gateway, usableProfiles, origin]);
+
+  if (gateway && !gateway.enabled) {
     return <section className="sa-page">
-      <header className="sa-page-head"><div><p className="sa-eyebrow">本机模型入口</p><h1>模型接入</h1><p>检测本机 Magpie / cc-switch / 本地代理，提供手动复制片段。</p></div></header>
+      <header className="sa-page-head"><div><p className="sa-eyebrow">内置模型网关</p><h1>模型接入</h1><p>用 Lagent 里已保存的模型凭据，对外提供 OpenAI / Anthropic 兼容接口。</p></div></header>
       <div className="sa-card">
         <h2>模型接入未开启</h2>
         <p>在服务端设置 <code>LAGENT_MODEL_ACCESS=1</code> 并重启后可用。Lagent 不会自动修改 <code>~/.claude/settings.json</code> 或 <code>~/.codex/config.toml</code>。</p>
@@ -89,68 +123,91 @@ export function ModelAccessPanel({ notify }: { notify: (text: string, error?: bo
     </section>;
   }
 
+  const stats = gateway?.stats;
+  const profilesByUsage = Object.entries(stats?.byProfile || {});
+
   return <section className="sa-page">
     <header className="sa-page-head">
-      <div><p className="sa-eyebrow">本机模型入口</p><h1>模型接入</h1><p>只检测与生成手动复制片段；不会静默改写任何全局 CLI 配置。</p></div>
+      <div><p className="sa-eyebrow">内置模型网关</p><h1>模型接入</h1><p>复用「模型与 API」中的凭据与配置档，对外提供兼容端点；CLI 工具只需填地址和网关密钥，不会改写任何全局配置。</p></div>
       <button type="button" className="sa-button" onClick={() => void load()}>刷新</button>
     </header>
     {error && <p className="sa-error-text" role="alert">{error}</p>}
+
     <div className="sa-card-grid">
       <div className="sa-card">
-        <h2>本机工具检测</h2>
-        <p>只读检查安装痕迹与回环代理配置，不读取其中的密钥。</p>
-        {tools.map(tool => <div key={tool.id} className="sa-inbox-card" style={{ marginTop: 10 }}>
-          <div className="sa-inbox-card-head">
-            <strong>{tool.name}</strong>
-            <span className="sa-inbox-chip">{tool.detected ? '已发现' : '未发现'}</span>
-          </div>
-          <p>{tool.note}</p>
-          {tool.evidence.length > 0 && <p className="sa-mono"><code>{tool.evidence.join('；')}</code></p>}
-          {tool.id === 'local-proxy' && tool.url && <button type="button" className="sa-button" disabled={busy === 'test'} onClick={() => { setBaseUrl(tool.url!.endsWith('/v1') ? tool.url! : `${tool.url!.replace(/\/$/, '')}/v1`); }}>使用该地址</button>}
-        </div>)}
-        {!tools.length && <p>尚未发现本机工具。可设置 <code>LAGENT_LOCAL_PROXY_URL=http://127.0.0.1:&lt;端口&gt;</code> 指向你的本地代理。</p>}
+        <h2>网关密钥</h2>
+        {!gateway?.token ? <>
+          <p>还没有生成网关密钥。生成后，把它填到客户端的 <code>Authorization: Bearer</code> 或 <code>x-api-key</code>。</p>
+          <button type="button" className="sa-button sa-primary" disabled={busy === 'token'} onClick={() => void rotateToken()}>{busy === 'token' ? '生成中…' : '生成网关密钥'}</button>
+        </> : <>
+          <p>填到客户端的 <code>Authorization: Bearer</code> 或 <code>x-api-key</code>；重置后旧密钥立即失效。</p>
+          <label className="sa-field"><span>网关密钥（生成于 {timeText(gateway.tokenCreatedAt)}）</span>
+            <input readOnly type={showToken ? 'text' : 'password'} value={gateway.token} onFocus={event => event.currentTarget.select()} />
+          </label>
+          <p className="sa-inbox-actions">
+            <button type="button" className="sa-button sa-primary" onClick={() => void copy(gateway.token, '网关密钥')}>复制密钥</button>
+            <button type="button" className="sa-button" onClick={() => setShowToken(value => !value)}>{showToken ? '隐藏' : '显示'}</button>
+            <button type="button" className="sa-button sa-danger" disabled={busy === 'token'} onClick={() => void rotateToken()}>{busy === 'token' ? '重置中…' : '重置密钥'}</button>
+          </p>
+        </>}
       </div>
       <div className="sa-card">
-        <h2>本地代理地址与一键测试</h2>
-        <label className="sa-field"><span>回环地址（仅 127.0.0.1 / localhost / ::1）</span>
-          <input value={baseUrl} onChange={event => setBaseUrl(event.target.value)} placeholder="http://127.0.0.1:8787/v1" />
-        </label>
-        <p className="sa-inbox-actions">
-          <button type="button" className="sa-button sa-primary" disabled={busy === 'test'} onClick={() => void testProxy()}>{busy === 'test' ? '测试中…' : '一键测试'}</button>
-          <button type="button" className="sa-button" disabled={busy === 'snippets'} onClick={() => void makeSnippets()}>{busy === 'snippets' ? '生成中…' : '生成手动复制片段'}</button>
-        </p>
-        {testResult && <p className={testResult.ok ? 'sa-inbox-chip' : 'sa-error-text'} role="status">
-          {testResult.message}{testResult.statusCode ? `（HTTP ${testResult.statusCode}，${testResult.latencyMs}ms）` : `（${testResult.latencyMs}ms）`}
-          {testResult.models && testResult.models.length > 0 ? `：${testResult.models.join('、')}` : ''}
-        </p>}
+        <h2>接口地址</h2>
+        <dl className="sa-inbox-dl">
+          <div><dt>OpenAI 兼容 / Codex Base URL</dt><dd><code>{origin}{gateway?.endpoint || '/api/model-gateway/v1'}</code> <button type="button" className="sa-button" onClick={() => void copy(`${origin}${gateway?.endpoint || '/api/model-gateway/v1'}`, '地址')}>复制</button></dd></div>
+          <div><dt>Anthropic Base URL（Claude Code）</dt><dd><code>{origin}{gateway?.anthropicBase || '/api/model-gateway'}</code> <button type="button" className="sa-button" onClick={() => void copy(`${origin}${gateway?.anthropicBase || '/api/model-gateway'}`, '地址')}>复制</button></dd></div>
+          <div><dt>模型列表</dt><dd><code>{origin}{gateway?.endpoint || '/api/model-gateway/v1'}/models</code></dd></div>
+        </dl>
+        <p>{gateway?.note || '网关复用「模型与 API」中的凭据与配置档，不保存对话正文。'}</p>
       </div>
     </div>
 
-    {snippets.length > 0 && <section className="sa-card" style={{ marginTop: 14 }}>
-      <h2>手动复制配置片段</h2>
-      <p>请由你自己复制并粘贴到终端或客户端设置；Lagent 不会自动写入。</p>
-      {snippets.map(item => <div key={item.id} className="sa-inbox-card" style={{ marginTop: 10 }}>
-        <div className="sa-inbox-card-head">
-          <strong>{item.label}</strong>
-          <button type="button" className="sa-button" onClick={() => void copySnippet(item.snippet)}>复制</button>
-        </div>
-        <p>{item.warning}（目标：{item.target}）</p>
-        <pre className="sa-mono" style={{ whiteSpace: 'pre-wrap', overflowX: 'auto', margin: 0 }}><code>{item.snippet}</code></pre>
-      </div>)}
-    </section>}
+    <section className="sa-card" style={{ marginTop: 14 }}>
+      <h2>可用模型（来自「模型与 API」配置档）</h2>
+      {!gateway?.profiles?.length ? <p>还没有模型配置档。请先到「模型与 API」添加凭据并创建配置档，网关会自动按协议选用。</p> : <>
+        <p>请求按协议与模型名匹配配置档，并替换成配置档里的模型；未命中时回落到该协议的默认配置档。</p>
+        {gateway.profiles.map(profile => <div key={profile.id} className="sa-inbox-card" style={{ marginTop: 10 }}>
+          <div className="sa-inbox-card-head">
+            <strong>{profile.name}</strong>
+            <span className="sa-inbox-chip">{profile.unavailable ? '不可用' : (PROTOCOL_LABEL[profile.protocol] || profile.protocol || '未绑定')}</span>
+          </div>
+          <p><code>{profile.model}</code>{profile.provider ? ` · ${profile.provider}` : ''}{profile.host ? ` · ${profile.host}` : ''}{profile.isDefault ? ' · 默认' : ''}{profile.unavailable ? ' · 引用的凭据或 Key 池已删除，请重新关联' : ''}</p>
+        </div>)}
+      </>}
+    </section>
 
     <section className="sa-card" style={{ marginTop: 14 }}>
-      <h2>只读本地用量网关</h2>
-      <p>由你显式启动，只绑定 <code>127.0.0.1</code>，只记录用量数字，不转发模型请求、不改写配置、不接收提示词或密钥。</p>
-      {gateway && <dl className="sa-inbox-dl">
-        <div><dt>状态</dt><dd>{gateway.running ? `运行中 · ${gateway.url}` : '未启动'}</dd></div>
-        <div><dt>已记录</dt><dd>{gateway.records} 条 · {gateway.totalTokens} tokens · ${gateway.totalCostUsd}</dd></div>
-      </dl>}
-      <p className="sa-inbox-actions">
-        <button type="button" className={`sa-button ${gateway?.running ? 'sa-danger' : 'sa-primary'}`} disabled={busy === 'gateway'} onClick={() => void toggleGateway()}>
-          {gateway?.running ? '停止只读网关' : '启动只读网关'}
-        </button>
-      </p>
+      <h2>接入片段</h2>
+      {!gateway?.token ? <p>生成网关密钥后，这里会给出可直接复制的接入片段。</p>
+        : snippets.length === 0 ? <p>缺少对应协议的模型配置档。请先到「模型与 API」用 Anthropic / OpenAI 协议的凭据创建配置档。</p>
+          : snippets.map(item => <div key={item.id} className="sa-inbox-card" style={{ marginTop: 10 }}>
+            <div className="sa-inbox-card-head">
+              <strong>{item.label}</strong>
+              <button type="button" className="sa-button" onClick={() => void copy(item.snippet, '接入片段')}>复制</button>
+            </div>
+            <p>{item.hint}</p>
+            <pre className="sa-mono" style={{ whiteSpace: 'pre-wrap', overflowX: 'auto', margin: 0 }}><code>{item.snippet}</code></pre>
+          </div>)}
+    </section>
+
+    <section className="sa-card" style={{ marginTop: 14 }}>
+      <h2>网关用量</h2>
+      {!stats?.requests ? <p>还没有通过网关的请求。客户端接入后，这里的请求数和 Token 用量会自动累计。</p> : <>
+        <dl className="sa-inbox-dl">
+          <div><dt>请求</dt><dd>{numberText(stats.requests)} 次{stats.failures ? `（失败 ${numberText(stats.failures)} 次）` : ''}</dd></div>
+          <div><dt>Token</dt><dd>输入 {numberText(stats.inputTokens)} · 输出 {numberText(stats.outputTokens)} · 合计 {numberText(stats.totalTokens)}</dd></div>
+          {stats.updatedAt && <div><dt>最近更新</dt><dd>{timeText(stats.updatedAt)}</dd></div>}
+        </dl>
+        {profilesByUsage.length > 0 && <div style={{ marginTop: 10 }}>
+          {profilesByUsage.map(([id, row]) => <p key={id} style={{ margin: '4px 0' }}><strong>{row.name}</strong>（{row.model}）：{numberText(row.requests)} 次 · 失败 {numberText(row.failures)} · 合计 {numberText(row.totalTokens)} tokens</p>)}
+        </div>}
+        {stats.recent.length > 0 && <div style={{ marginTop: 10 }}>
+          <p>最近请求</p>
+          {stats.recent.slice(0, 8).map((item, index) => <p key={`${item.at}-${index}`} className="sa-mono" style={{ margin: '4px 0' }}>
+            {timeText(item.at)} · {item.profileName}（{item.model}）· {item.ok ? (item.stream ? '流式' : '成功') : `失败 HTTP ${item.status}`} · {numberText(item.totalTokens)} tokens · {item.latencyMs}ms{item.error ? ` · ${item.error}` : ''}
+          </p>)}
+        </div>}
+      </>}
     </section>
 
     <section className="sa-card" style={{ marginTop: 14 }}>

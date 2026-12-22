@@ -1,5 +1,11 @@
 # 更新记录
 
+## 2.8.3 — 2026-12-22
+
+- 内置模型网关（「模型接入」页重做）：不再检测 Magpie / cc-switch 等本机工具，改为在 Lagent 内部提供类似 Magpie 的模型入口——复用「模型与 API」里配置的凭据、配置档与 Key 池，对外提供 OpenAI Chat Completions（`/api/model-gateway/v1/chat/completions`）、OpenAI Responses（`/v1/responses`）、Anthropic Messages（`/v1/messages`、`/v1/messages/count_tokens`）与 `/v1/models` 兼容端点；按协议与模型名路由到配置档并替换模型、透传流式响应、Key 池自动故障转移、累计网关用量；用 `lgw_` 网关密钥鉴权（`Authorization: Bearer` 或 `x-api-key`），云端把哈希登记到账号库定位账号工作区，重置后旧密钥立即失效。仍受 `LAGENT_MODEL_ACCESS=1` 开关控制（默认关闭）。页面展示密钥（复制/显示/重置）、接入地址、配置档列表、可直接复制的环境变量/curl 片段与用量统计。
+- 云端 Agent 会话（外部会话）可见：桌面端本机节点打开 `LAGENT_EXTERNAL_SESSIONS=1` 后，以 `external-sessions` 能力上报会话摘要（白名单字段、按账号隔离、只存实例内存），云端桌面/手机页面可看到本机 Claude Code / Codex / OpenCode / Copilot 会话列表与状态；消息正文按需通过节点任务从本机读取、不落云端存储，离线或未开启时给出明确错误。
+- 测试与文档：新增 `server/model-gateway.test.js`、`server/external-session-bridge.test.js`；同步 `docs/api-contract.md`。
+
 ## 2.8.2 — 2026-12-22
 
 - 视觉重做「海盐蓝灰」：从 8 套配色示例中选定方案 7，桌面端与手机版统一改为蓝灰/深蓝墨中性底 + 雾蓝 `--accent`、海盐绿 `--accent-2`、灰紫 `--accent-3` 三强调色，状态使用 `--success/--warning/--danger` 的 soft 底与同色文字；令牌唯一定义在 `src/appearance.css`，同步清理 `concise-theme.css` 与 `appearance-overrides.css` 的重复/打印色值块，图表补齐 chart-4/chart-5。桌面落地侧栏 accent-soft 选中 + 3px accent 左条、按名称轮换三色的工作区头像、tint 工作台提示与指标卡、状态软胶囊、按类型着色的轨迹/时间线、聊天用户气泡 accent-soft、全部图表多色；手机落地工作台 tint 问候区、模板 pill 三色轮换、底部导航 accent-soft 胶囊选中、状态卡与时间线类型色、指标 tint 卡、我的分组卡与离线页同步。`theme-color` 改为 `#F5F7F9` / `#0A1117`，Service Worker 壳缓存升到 `v4`。新增三强调色对比度单测并更新 `appearance.test.mjs`、`theme-a.test.mjs`、`concise-theme.test.mjs` 与 `e2e/mobile-design.spec.ts`。
