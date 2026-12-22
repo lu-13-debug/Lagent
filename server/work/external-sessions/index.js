@@ -192,7 +192,7 @@ export function createExternalSessionService({
       sourcePath: session.sourcePath,
       nativeId: session.nativeId,
       projectPath: session.projectPath || '',
-      projectName: session.projectPath ? path.basename(session.projectPath) : '',
+      projectName: session.projectPath ? String(session.projectPath).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '' : '',
       title: session.title,
       createdAt: session.createdAt,
       updatedAt: session.updatedAt,

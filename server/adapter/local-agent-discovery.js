@@ -130,7 +130,7 @@ export function expandAgentPath(raw, { env = process.env, home = '', platform = 
   let value = String(raw || '');
   if (!value) return '';
   if (value === '~') value = home;
-  else if (value.startsWith('~/') || value.startsWith('~\\')) value = path.join(home, value.slice(2));
+  else if (value.startsWith('~/') || value.startsWith('~\\')) value = (platform === 'win32' ? path.win32 : path.posix).join(home, value.slice(2));
   value = value.replace(/%([^%]+)%/g, (_, key) => env[key] ?? env[key.toUpperCase()] ?? env[key.toLowerCase()] ?? '');
   if (platform !== 'win32') value = value.replace(/\\/g, '/');
   return value;
