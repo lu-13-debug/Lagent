@@ -1,5 +1,7 @@
 import type { ModelUsageReport, Bootstrap, PublicReport, ModelCatalog, Runtime, Settings, User } from './types';
 import type { WorkAction, WorkAcceptance, WorkApproval, WorkAttentionSettings, WorkAttentionSnapshot, WorkBootstrap, WorkCheckpoint, WorkCheckpointPreview, WorkCheckpointRestore, WorkWorktree, WorkDiff, WorkLineReview, WorkLineReviewPrompt, WorkLineReviewSendResult, WorkReviewFiles, WorkPullRequestPreview, WorkAgentBundle, WorkMarketRemote, WorkToolEntry, WorkToolSmoke, WorkToolSummary, WorkWorkflow, WorkWorkflowStep, WorkEval, WorkConversation, WorkConversationUsage, WorkConversationSummary, WorkImChannel, WorkImConfig, WorkLibraryPreview, WorkLibrarySync, WorkLiveFrame, WorkLiveSession, WorkMcpServer, WorkMcpToken, WorkMcpResource, WorkMcpResourceRead, WorkPlan, WorkPlanStep, WorkPlugins, WorkMarketCatalog, WorkMarketPlugin, WorkInstalledPlugin, WorkCommand, WorkCommandInvocation, WorkCommandPalette, WorkPolicy, WorkProfile, WorkProfilesActive, WorkProject, WorkProjectBrief, WorkProjectChange, WorkProjectChat, WorkProjectFileList, WorkProjectFilePreview, WorkProjectFileSearch, WorkProjectMemory, WorkProjectSession, WorkPromptOption, WorkReportDetail, WorkReportList, WorkReview, WorkRoomMessage, WorkRosterEntry, WorkRoutine, WorkRun, WorkSkill, WorkSkillCatalogEntry, WorkSkillPreview, WorkSkillScope, WorkTaskAnalysis, WorkRouting, WorkDecisionRule, WorkCustomCli, WorkTaskContract, WorkOrchestrationAttempt, WorkOrchestrationGate, WorkOrchestrationTask, WorkWorkersView, WorkGithubConnectorStatus, WorkGithubConnectorUpdate, WorkBotProfile, WorkNode, WorkEnvironment, WorkPairingCode, WorkTeam, WorkTeamRoom, WorkTeamTemplate, WorkThread, WorkThreadSummary, WorkThreadTimelineRow, WorkTicket, WorkTicketDetail, WorkTrace, WorkUsageReport, WorkEvalReport, WorkEvalReportMeta, WorkEvalEnvironment, WorkVerifySpec, WorkMemoryNote, WorkMemorySetting, WorkMemorySnapshot, WorkMemoryStats, WorkMemoryDream, WorkMemoryDreamRun, WorkMemoryPage, WorkMemoryPageGraph } from './superagent';
+import type { WorkMemoryLedgerEvent, WorkMemoryLedgerNote, WorkMemoryLedgerSearchHit, WorkMemoryLedgerSuggestion, WorkMemoryLedgerEvalCase, WorkSandboxProfile, WorkSandboxStatus, WorkSandboxPlan, WorkNodeCapability, WorkSandboxRequirement, WorkSandboxRoute, WorkEvalBaselineTask, WorkEvalBaselineRun, WorkEvalBaselineRow, WorkUsageGatewayStatus, WorkModelAccessTool, WorkModelAccessStatus, WorkModelAccessSnippet, WorkWidgetPlacement, WorkSessionActionsStatus, WorkProjectSessionSettings, WorkSessionLocation, WorkExternalSessionTaskRef, WorkExternalSessionTaskResult } from './work-platform-types';
+export type { WorkMemoryLedgerEvent, WorkMemoryLedgerNote, WorkMemoryLedgerSearchHit, WorkMemoryLedgerSuggestion, WorkMemoryLedgerEvalCase, WorkSandboxProfile, WorkSandboxStatus, WorkSandboxPlan, WorkNodeCapability, WorkSandboxRequirement, WorkSandboxRoute, WorkEvalBaselineTask, WorkEvalBaselineRun, WorkEvalBaselineRow, WorkUsageGatewayStatus, WorkModelAccessTool, WorkModelAccessStatus, WorkModelAccessSnippet, WorkWidgetPlacement, WorkSessionActionsStatus, WorkProjectSessionSettings, WorkSessionLocation, WorkExternalSessionTaskRef, WorkExternalSessionTaskResult } from './work-platform-types';
 
 const sessionExpiredListeners = new Set<() => void>();
 let sessionBoundary = 0;
@@ -37,7 +39,7 @@ export const api = {
   workCreateConversation: (input: { title?: string; goal?: string; projectId?: string; agentIds?: string[] }) => request<{ conversation: WorkConversationSummary }>('/work/conversations', { method: 'POST', body: JSON.stringify(input) }),
   workRenameConversation: (id: string, title: string) => request<{ conversation: WorkConversationSummary }>(`/work/conversations/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ title }) }),
   workDeleteConversation: (id: string) => request<{ id: string; ticketIds: string[] }>(`/work/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  workConversationMessage: (id: string, input: { text: string; mode?: 'auto' | 'review' | 'plan' | 'multi'; agentIds?: string[]; settings?: { profileId?: string; model?: string; effort?: string; permission?: 'read' | 'workspace' | 'full' }; executorInputs?: Record<string, unknown>; command?: WorkCommandInvocation; attachments?: string[]; clientRequestId?: string; autoRun?: boolean; autoTeam?: boolean }) => request<{ conversation: WorkConversationSummary; turn: unknown; tickets?: WorkTicket[]; plan?: WorkPlan }>(`/work/conversations/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify(input) }),
+  workConversationMessage: (id: string, input: { text: string; mode?: 'auto' | 'review' | 'plan' | 'multi'; agentIds?: string[]; settings?: { profileId?: string; model?: string; effort?: string; permission?: 'read' | 'workspace' | 'full' }; executorInputs?: Record<string, unknown>; command?: WorkCommandInvocation; attachments?: string[]; references?: string[]; clientRequestId?: string; autoRun?: boolean; autoTeam?: boolean }) => request<{ conversation: WorkConversationSummary; turn: unknown; tickets?: WorkTicket[]; plan?: WorkPlan }>(`/work/conversations/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify(input) }),
   workConversationSynthesize: (id: string, turnId: string, agentId: string) => request<{ conversation: WorkConversationSummary; ticket: WorkTicket }>(`/work/conversations/${encodeURIComponent(id)}/turns/${encodeURIComponent(turnId)}/synthesize`, { method: 'POST', body: JSON.stringify({ agentId }) }),
   // 报告中心：列表按会话/工单聚合，详情与导出共用同一份结论提取。
   workReports: (options: { group?: 'conversation' | 'ticket' | 'report'; projectId?: string; conversationId?: string; ticketId?: string; executorId?: string; kind?: string; q?: string; limit?: number; cursor?: string | null } = {}) => {
@@ -210,7 +212,7 @@ export const api = {
   workRenameProjectChat: (id: string, title: string) => request<{ chat: WorkProjectChat }>(`/work/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ title }) }),
   // 每条会话自己的权限档位；传空字符串表示回到「跟随设置」。
   workChatPermission: (id: string, permission: '' | 'read' | 'workspace' | 'full') => request<{ chat: WorkProjectChat }>(`/work/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ permission }) }),
-  workProjectChatMessage: (id: string, text: string, clientRequestId?: string, options?: { profileId?: string; model?: string; effort?: string; executorId?: string; executorIds?: string[]; command?: WorkCommandInvocation; attachments?: string[] }) => request<{ ticket: WorkTicket; tickets?: WorkTicket[]; conversationId?: string }>(`/work/chats/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify({ text, ...(clientRequestId ? { clientRequestId } : {}), ...(options?.executorIds?.length ? { executorIds: options.executorIds } : options?.executorId ? { executorId: options.executorId } : {}), ...(options?.profileId ? { profileId: options.profileId } : {}), ...(options?.model ? { model: options.model } : {}), ...(options?.effort ? { effort: options.effort } : {}), ...(options?.command ? { command: options.command } : {}), ...(options?.attachments?.length ? { attachments: options.attachments } : {}) }) }),
+  workProjectChatMessage: (id: string, text: string, clientRequestId?: string, options?: { profileId?: string; model?: string; effort?: string; executorId?: string; executorIds?: string[]; command?: WorkCommandInvocation; attachments?: string[]; references?: string[] }) => request<{ ticket: WorkTicket; tickets?: WorkTicket[]; conversationId?: string }>(`/work/chats/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify({ text, ...(clientRequestId ? { clientRequestId } : {}), ...(options?.executorIds?.length ? { executorIds: options.executorIds } : options?.executorId ? { executorId: options.executorId } : {}), ...(options?.profileId ? { profileId: options.profileId } : {}), ...(options?.model ? { model: options.model } : {}), ...(options?.effort ? { effort: options.effort } : {}), ...(options?.command ? { command: options.command } : {}), ...(options?.attachments?.length ? { attachments: options.attachments } : {}), ...(options?.references?.length ? { references: options.references } : {}) }) }),
   workAction: (id: string, action: WorkAction, input?: Record<string, unknown>) => request<{ ticket: WorkTicket }>(`/work/tickets/${encodeURIComponent(id)}/actions`, { method: 'POST', body: JSON.stringify({ action, ...(input ? { input } : {}) }) }),
   workPermissionDecision: (id: string, requestId: string, decision: 'allow' | 'deny') => request<{ ticket: WorkTicket; approval?: WorkApproval }>(`/work/tickets/${encodeURIComponent(id)}/permissions/${encodeURIComponent(requestId)}`, { method: 'POST', body: JSON.stringify({ decision }) }),
   // P0.2 审批中心：列表默认 pending；detail 才带原始输入。
@@ -324,6 +326,24 @@ export const api = {
     if (options?.includeHistory) params.set('includeHistory', '1');
     return request<Blob>(`/work/usage.csv?${params.toString()}`, {}, false, 'blob');
   },
+  workUsageLedger: (options?: { projectId?: string; executorId?: string; from?: string; to?: string; includeHistory?: boolean }) => {
+    const params = new URLSearchParams();
+    if (options?.projectId) params.set('projectId', options.projectId);
+    if (options?.executorId) params.set('executorId', options.executorId);
+    if (options?.from) params.set('from', options.from);
+    if (options?.to) params.set('to', options.to);
+    if (options?.includeHistory === false) params.set('includeHistory', '0');
+    return request<{ enabled: boolean; generatedAt: string; summary: { calls: number; tokensIn: number; tokensOut: number; cacheRead: number; cacheWrite: number; totalTokens: number; costEstimateUsd: number; records: number; sessions: number }; byDay: { day: string; totalTokens: number; calls: number }[]; byAgent: { executorId: string; totalTokens: number; calls: number }[]; byProject: { projectId: string; projectPath: string; name: string; totalTokens: number; calls: number }[]; byModel: { model: string; totalTokens: number; calls: number }[]; bySession: { sessionId: string; executorId: string; model: string; totalTokens: number; calls: number; lastRecordedAt: string }[] }>(`/work/usage/ledger?${params.toString()}`);
+  },
+  workUsageLedgerJsonl: (options?: { projectId?: string; executorId?: string; from?: string; to?: string; includeHistory?: boolean }) => {
+    const params = new URLSearchParams();
+    if (options?.projectId) params.set('projectId', options.projectId);
+    if (options?.executorId) params.set('executorId', options.executorId);
+    if (options?.from) params.set('from', options.from);
+    if (options?.to) params.set('to', options.to);
+    if (options?.includeHistory === false) params.set('includeHistory', '0');
+    return request<Blob>(`/work/usage/ledger.jsonl?${params.toString()}`, {}, false, 'blob');
+  },
   workSaveProfile: (input: { name: string; description?: string; settings?: unknown; policy?: WorkPolicy; library?: unknown }) => request<{ profile: WorkProfile }>('/work/profiles', { method: 'POST', body: JSON.stringify(input) }),
   workDeleteProfile: (id: string) => request<{ id: string }>(`/work/profiles/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   workApplyProfile: (id: string, projectId?: string) => request<{ profile: WorkProfile; scope: string; projectId: string | null; policy: WorkPolicy; active: WorkProfilesActive }>(`/work/profiles/${encodeURIComponent(id)}/apply`, { method: 'POST', body: JSON.stringify(projectId ? { projectId } : {}) }),
@@ -335,15 +355,154 @@ export const api = {
   workDiagnostics: () => request<{ diagnostics: Record<string, unknown> }>('/work/diagnostics'),
   workMcpTokens: () => request<{ tokens: WorkMcpToken[] }>('/mcp/tokens'),
   // Library 同步：预览 → 应用（自动备份）→ 回滚。
-  workLibraryPreview: (projectId: string, options?: { targets?: string[]; mcpUrl?: string }) => {
+  workLibraryPreview: (projectId: string, options?: { targets?: string[]; mcpUrl?: string; includeBible?: boolean }) => {
     const params = new URLSearchParams();
     if (options?.targets?.length) params.set('targets', options.targets.join(','));
     if (options?.mcpUrl) params.set('mcpUrl', options.mcpUrl);
+    if (options?.includeBible) params.set('includeBible', '1');
     return request<WorkLibraryPreview>(`/work/projects/${encodeURIComponent(projectId)}/library/preview${params.toString() ? `?${params.toString()}` : ''}`);
   },
-  workLibraryApply: (projectId: string, options?: { targets?: string[]; mcpUrl?: string; mcpToken?: string }) => request<{ sync: WorkLibrarySync }>(`/work/projects/${encodeURIComponent(projectId)}/library/apply`, { method: 'POST', body: JSON.stringify(options || {}) }),
+  workLibraryApply: (projectId: string, options?: { targets?: string[]; mcpUrl?: string; mcpToken?: string; includeBible?: boolean; includeCapturedSkills?: boolean }) => request<{ sync: WorkLibrarySync }>(`/work/projects/${encodeURIComponent(projectId)}/library/apply`, { method: 'POST', body: JSON.stringify(options || {}) }),
   workLibrarySyncs: (projectId: string) => request<{ syncs: WorkLibrarySync[] }>(`/work/projects/${encodeURIComponent(projectId)}/library/syncs`),
   workLibraryRollback: (projectId: string, syncId: string) => request<{ sync: WorkLibrarySync; restored: string[] }>(`/work/projects/${encodeURIComponent(projectId)}/library/rollback`, { method: 'POST', body: JSON.stringify({ syncId }) }),
+  // Project Bible：项目级结构化知识库，版本追加，默认关闭（LAGENT_PROJECT_BIBLE=1）。
+  // 想法收件箱：默认关闭（LAGENT_IDEA_INBOX=1）；编译为任务草稿，确认后才派发。
+  workProjectIdeas: (projectId: string) => request<{ enabled: boolean; ideas: WorkProjectIdea[] }>(`/work/projects/${encodeURIComponent(projectId)}/ideas`),
+  workAddProjectIdea: (projectId: string, input: { text: string; source?: 'text' | 'voice' | 'external'; references?: string[] }) => request<{ idea: WorkProjectIdea }>(`/work/projects/${encodeURIComponent(projectId)}/ideas`, { method: 'POST', body: JSON.stringify(input) }),
+  workDeleteProjectIdea: (projectId: string, ideaId: string) => request<{ id: string }>(`/work/projects/${encodeURIComponent(projectId)}/ideas/${encodeURIComponent(ideaId)}`, { method: 'DELETE' }),
+  workMergeProjectIdeas: (projectId: string, ids: string[]) => request<{ idea: WorkProjectIdea; merged: string[] }>(`/work/projects/${encodeURIComponent(projectId)}/ideas/merge`, { method: 'POST', body: JSON.stringify({ ids }) }),
+  workCompileProjectIdea: (projectId: string, ideaId: string) => request<{ idea: WorkProjectIdea }>(`/work/projects/${encodeURIComponent(projectId)}/ideas/${encodeURIComponent(ideaId)}/compile`, { method: 'POST', body: '{}' }, false, 'json', 90000),
+  workConfirmProjectIdea: (projectId: string, ideaId: string, draft?: WorkIdeaDraft) => request<{ idea: WorkProjectIdea; chatId: string; ticket: { id: string } | null; conversationId?: string | null }>(`/work/projects/${encodeURIComponent(projectId)}/ideas/${encodeURIComponent(ideaId)}/confirm`, { method: 'POST', body: JSON.stringify(draft ? { draft } : {}) }),
+  workIdeaFeedback: (input: { ticketId: string; text: string; maxRounds?: number }) => request<{ feedback: { id: string; ticketId: string; round: number; text: string }; rounds: number; remaining: number }>('/work/ideas/feedback', { method: 'POST', body: JSON.stringify(input) }),
+  // Skill 捕获：默认关闭（LAGENT_SKILL_CAPTURE=1）；从成功任务生成 SKILL.md 草稿，人工启用。
+  workCapturedSkills: (projectId: string) => request<{ enabled: boolean; skills: WorkCapturedSkill[]; templates: WorkCapturedSkillTemplate[] }>(`/work/projects/${encodeURIComponent(projectId)}/skills/captured`),
+  workInstallCapturedSkillTemplate: (projectId: string, template = 'swarm', scope?: 'project' | 'global') => request<{ skill: WorkCapturedSkill }>(`/work/projects/${encodeURIComponent(projectId)}/skills/captured/templates`, { method: 'POST', body: JSON.stringify({ template, scope }) }),
+  workCaptureSkill: (projectId: string, input: { ticketId: string; name?: string; description?: string; slug?: string; scope?: 'project' | 'global' }) => request<{ skill: WorkCapturedSkill }>(`/work/projects/${encodeURIComponent(projectId)}/skills/captured/capture`, { method: 'POST', body: JSON.stringify(input) }),
+  workSaveCapturedSkill: (projectId: string, slug: string, input: { name?: string; description?: string; body?: string; scope?: 'project' | 'global' }) => request<{ skill: WorkCapturedSkill }>(`/work/projects/${encodeURIComponent(projectId)}/skills/captured/${encodeURIComponent(slug)}`, { method: 'PUT', body: JSON.stringify(input) }),
+  workCapturedSkillHistory: (projectId: string, slug: string, scope?: 'project' | 'global') => request<{ enabled: boolean; versions: WorkCapturedSkillVersion[] }>(`/work/projects/${encodeURIComponent(projectId)}/skills/captured/${encodeURIComponent(slug)}/history${scope === 'global' ? '?scope=global' : ''}`),
+  workSetCapturedSkillStatus: (projectId: string, slug: string, action: 'enable' | 'disable', scope?: 'project' | 'global') => request<{ skill: WorkCapturedSkill }>(`/work/projects/${encodeURIComponent(projectId)}/skills/captured/${encodeURIComponent(slug)}/${action}`, { method: 'POST', body: JSON.stringify({ scope }) }),
+  workRollbackCapturedSkill: (projectId: string, slug: string, versionId: string, scope?: 'project' | 'global') => request<{ skill: WorkCapturedSkill }>(`/work/projects/${encodeURIComponent(projectId)}/skills/captured/${encodeURIComponent(slug)}/rollback`, { method: 'POST', body: JSON.stringify({ versionId, scope }) }),
+  workDeleteCapturedSkill: (projectId: string, slug: string, scope?: 'project' | 'global') => request<{ slug: string; removed: number }>(`/work/projects/${encodeURIComponent(projectId)}/skills/captured/${encodeURIComponent(slug)}${scope === 'global' ? '?scope=global' : ''}`, { method: 'DELETE' }),
+  workRecommendCapturedSkills: (projectId: string, goal: string) => request<{ enabled: boolean; skills: (WorkCapturedSkill & { score: number })[] }>(`/work/projects/${encodeURIComponent(projectId)}/skills/captured/recommend?goal=${encodeURIComponent(goal)}`),
+  // 可视化调参面板：默认关闭（LAGENT_TUNES=1）；只写 lagent.tunes.json 声明的项目内文件，可撤销。
+  workProjectTunes: (projectId: string) => request<WorkProjectTunes>(`/work/projects/${encodeURIComponent(projectId)}/tunes`),
+  workSaveTuneSchema: (projectId: string, schema: unknown) => request<WorkProjectTunes>(`/work/projects/${encodeURIComponent(projectId)}/tunes/schema`, { method: 'PUT', body: JSON.stringify({ schema }) }),
+  workApplyTuneValues: (projectId: string, values: Record<string, unknown>) => request<{ historyId: string; applied: { param: string; file: string; from?: unknown; to: unknown }[]; values: Record<string, unknown>; previewUrl?: string; rerunSuggested: boolean }>(`/work/projects/${encodeURIComponent(projectId)}/tunes/values`, { method: 'PUT', body: JSON.stringify({ values }) }),
+  workTuneHistory: (projectId: string) => request<{ enabled: boolean; history: WorkTuneHistoryEntry[] }>(`/work/projects/${encodeURIComponent(projectId)}/tunes/history`),
+  workUndoTune: (projectId: string, historyId?: string) => request<{ restored: string[]; historyId: string; values?: Record<string, unknown> }>(`/work/projects/${encodeURIComponent(projectId)}/tunes/undo`, { method: 'POST', body: JSON.stringify(historyId ? { historyId } : {}) }),
+  workExportTunes: (projectId: string) => request<{ filename: string; html: string }>(`/work/projects/${encodeURIComponent(projectId)}/tunes/export`),
+  // 会话终端（LAGENT_SESSION_TERMINAL=1）：行式命令视图；只读白名单直跑，其余逐条走审批中心。
+  workProjectTerminal: (projectId: string, sessionId = 'default') => request<WorkSessionTerminal>(`/work/projects/${encodeURIComponent(projectId)}/terminal?sessionId=${encodeURIComponent(sessionId)}`),
+  workProjectTerminalExec: (projectId: string, input: { line: string; sessionId?: string }) => request<{ sessionId: string; entries: WorkTerminalEntry[]; result: WorkTerminalExecResult }>(`/work/projects/${encodeURIComponent(projectId)}/terminal/exec`, { method: 'POST', body: JSON.stringify(input) }, false, 'json', 90000),
+  workProjectTerminalSession: (projectId: string, sessionId = 'default') => request<WorkSessionTerminal>(`/work/projects/${encodeURIComponent(projectId)}/terminal/sessions/${encodeURIComponent(sessionId)}`),
+  workProjectTerminalReset: (projectId: string, sessionId = 'default') => request<WorkSessionTerminal>(`/work/projects/${encodeURIComponent(projectId)}/terminal/reset`, { method: 'POST', body: JSON.stringify({ sessionId }) }),
+  // 注意力收件箱（LAGENT_INBOX=1）：跨项目「需要你」、审批硬安全、失败诊断、Preset 与首次向导；关闭时 enabled:false / 403。
+  workInbox: () => request<WorkInboxStatus>('/work/inbox'),
+  workInboxItems: (options?: { projectId?: string; type?: string; limit?: number }) => {
+    const params = new URLSearchParams();
+    if (options?.projectId) params.set('projectId', options.projectId);
+    if (options?.type) params.set('type', options.type);
+    if (options?.limit) params.set('limit', String(options.limit));
+    return request<WorkInboxList>(`/work/inbox/items${params.size ? `?${params.toString()}` : ''}`);
+  },
+  workInboxFailures: (projectId?: string) => request<{ enabled: boolean; items: WorkInboxFailure[]; total: number; counts: Record<string, number> }>(`/work/inbox/failures${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`),
+  workInboxRecover: (ticketId: string, input: { action?: string; executorId?: string; reason?: string; confirm?: boolean }) => request<WorkInboxRecoverResult>(`/work/inbox/failures/${encodeURIComponent(ticketId)}/recover`, { method: 'POST', body: JSON.stringify(input) }),
+  workInboxCard: (approvalId: string) => request<{ card: WorkInboxDecisionCard }>(`/work/inbox/approvals/${encodeURIComponent(approvalId)}/card`),
+  workInboxResolve: (approvalId: string, input: { decision: 'allow_once' | 'deny'; expectedPayloadHash?: string; by?: string }) => request<{ enabled: boolean; approval: { id: string; status: string; decision?: string }; idempotencyKey: string; idempotent: boolean; applied: boolean }>(`/work/inbox/approvals/${encodeURIComponent(approvalId)}/resolve`, { method: 'POST', body: JSON.stringify(input) }),
+  workInboxBatchApprove: (ids: string[]) => request<{ enabled: boolean; approved: number; results: { id: string; ok: boolean; decision?: string; code?: string; error?: string; preview?: { command: string; diff: string } }[] }>('/work/inbox/batch-approve', { method: 'POST', body: JSON.stringify({ ids }) }),
+  workInboxPresets: () => request<WorkInboxPresets>('/work/inbox/presets'),
+  workInboxApplyPreset: (presetId: string, input?: { projectId?: string; apply?: boolean }) => request<{ enabled: boolean; preset: { id: string; name: string; featureFlags: Record<string, string> }; profile: { id: string; name: string }; restartRequired: { flag: string; desired: string; reason: string }[] }>(`/work/inbox/presets/${encodeURIComponent(presetId)}/apply`, { method: 'POST', body: JSON.stringify(input || {}) }),
+  workOnboarding: () => request<WorkOnboarding>('/work/onboarding'),
+  workOnboardingStep: (input: { step: 'preset' | 'model' | 'agents'; data?: Record<string, unknown> }) => request<WorkOnboarding>('/work/onboarding/step', { method: 'POST', body: JSON.stringify(input) }),
+  workOnboardingReset: () => request<WorkOnboarding>('/work/onboarding/reset', { method: 'POST', body: '{}' }),
+  // 成本硬闸门与缓存工程（LAGENT_COST_GUARD=1）：默认关闭；预算超限暂停求确认，缓存断点/阶段路由辅助。
+  workCost: () => request<{ enabled: boolean; flag: string; defaultBudget: Record<string, number>; stageModels: Record<string, string>; keyPool: Record<string, unknown> }>('/work/cost'),
+  workCostCheck: (input: { ticketId: string; stepId?: string; usage?: Record<string, number>; budget?: Record<string, number> }) => request<{ enabled: boolean; status: string; allowed: boolean; paused: boolean; requiresConfirmation: boolean; reasons: { dimension: string; message: string }[]; usage: Record<string, number>; budget: Record<string, number>; hint?: string }>('/work/cost/check', { method: 'POST', body: JSON.stringify(input) }),
+  workCostConfirm: (input: { ticketId: string; stepId?: string; addTokens?: number; addCostUsd?: number; addRuntimeMs?: number; addCalls?: number; budget?: Record<string, number> }) => request<{ enabled: boolean; status: string; confirmed: boolean; budget: Record<string, number> }>('/work/cost/confirm', { method: 'POST', body: JSON.stringify(input) }),
+  workCostCacheAnalyze: (input: { ticketId?: string; rows?: Record<string, unknown>[] }) => request<{ enabled: boolean; hitRate: number; wastedTokens: number; wastedUsd: number; breakpoints: { index: number; reason: string; wastedTokens: number }[]; suggestions: string[] }>('/work/cost/cache/analyze', { method: 'POST', body: JSON.stringify(input) }),
+  workCostPlanPrompt: (input: { system?: string; goal?: string; context?: string; tools?: unknown[]; maxTools?: number }) => request<{ enabled: boolean; prefix: string; suffix: string; prefixHash: string; tools: { kept: string[]; dropped: string[]; total: number } }>('/work/cost/prompt/plan', { method: 'POST', body: JSON.stringify(input) }),
+  workCostStageRoute: (input: { stage: string; model?: string }) => request<{ enabled: boolean; stage: string; model: string; tier: string; source: string; reason: string }>('/work/cost/stage-route', { method: 'POST', body: JSON.stringify(input) }),
+  // 领域专家包（LAGENT_DOMAIN_PACKS=1）：内置 office-pack / research-pack；三层路由、一键改派与日志。
+  workDomainPacks: () => request<{ enabled: boolean; schema: string; packs: WorkDomainPack[]; builtinIds: string[] }>('/work/domain-packs'),
+  workDomainPack: (id: string) => request<{ enabled: boolean; pack: WorkDomainPack; mapping: Record<string, unknown>; planning: Record<string, unknown>; qa: Record<string, unknown> }>(`/work/domain-packs/${encodeURIComponent(id)}`),
+  workDomainPackRoute: (input: { goal: string; ticketId?: string; projectId?: string; analysis?: Record<string, unknown> }) => request<{ enabled: boolean; packId: string | null; selectedPack: { id: string; name: string; version: string; summary: string } | null; layer: string; confidence: number; reason: string; onePackOnly: boolean; needsClarification: boolean; ask?: string; logId: string; planning?: { prompt: string } | null }>('/work/domain-packs/route', { method: 'POST', body: JSON.stringify(input) }),
+  workDomainPackReassign: (input: { ticketId: string; packId: string; reason?: string; goal?: string }) => request<{ enabled: boolean; packId: string; previousPackId: string | null; layer: string; planning: { prompt: string } }>('/work/domain-packs/reassign', { method: 'POST', body: JSON.stringify(input) }),
+  workDomainPackInstall: (manifest: Record<string, unknown>) => request<{ enabled: boolean; pack: WorkDomainPack; mapping: Record<string, unknown> }>('/work/domain-packs/install', { method: 'POST', body: JSON.stringify(manifest) }),
+  workDomainPackRemove: (id: string) => request<{ enabled: boolean; removed: string }>(`/work/domain-packs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  workDomainPackRoutes: (ticketId?: string) => request<{ enabled: boolean; routes: { id: string; selectedPackId: string | null; previousPackId?: string | null; layer: string; confidence: number; reason: string; at: string; overridden?: boolean }[]; total: number }>(`/work/domain-packs/routes${ticketId ? `?ticketId=${encodeURIComponent(ticketId)}` : ''}`),
+  workMemoryLedger: () => request<{ enabled: boolean; flag: string; schema: string; appendOnly: boolean; fts5: boolean; vector: boolean; events: number; notes: number; activeNotes: number; decision: { mode: string; autoApply: boolean; configured: string; note: string }; evalCases: number }>('/work/memory-ledger'),
+  workMemoryLedgerEvents: (projectId?: string, includeInactive = false) => request<{ enabled: boolean; events: WorkMemoryLedgerEvent[]; total: number }>(`/work/memory-ledger/events?includeInactive=${includeInactive ? '1' : '0'}${projectId ? `&projectId=${encodeURIComponent(projectId)}` : ''}`),
+  workMemoryLedgerAppend: (input: { kind?: string; text: string; projectId?: string; scope?: string; source?: string; expiresAt?: string; tags?: string[]; metadata?: Record<string, unknown> }) => request<{ enabled: boolean; event: WorkMemoryLedgerEvent }>('/work/memory-ledger/events', { method: 'POST', body: JSON.stringify(input) }),
+  workMemoryLedgerSearch: (input: { query?: string; vector?: number[]; projectId?: string; limit?: number; includeInactive?: boolean }) => request<{ enabled: boolean; query: string; mode: string; vector: boolean; items: WorkMemoryLedgerSearchHit[] }>('/work/memory-ledger/search', { method: 'POST', body: JSON.stringify(input) }),
+  workMemoryLedgerNotes: (projectId?: string, includeInactive = false) => request<{ enabled: boolean; notes: WorkMemoryLedgerNote[]; total: number }>(`/work/memory-ledger/notes?includeInactive=${includeInactive ? '1' : '0'}${projectId ? `&projectId=${encodeURIComponent(projectId)}` : ''}`),
+  workMemoryLedgerCurate: (input: { title?: string; body?: string; eventIds: string[]; projectId?: string; scope?: string; expiresAt?: string; supersedes?: string; tags?: string[] }) => request<{ enabled: boolean; note: WorkMemoryLedgerNote }>('/work/memory-ledger/notes', { method: 'POST', body: JSON.stringify(input) }),
+  workMemoryLedgerNote: (id: string) => request<{ enabled: boolean; note: WorkMemoryLedgerNote }>(`/work/memory-ledger/notes/${encodeURIComponent(id)}`),
+  workMemoryLedgerDeleteNote: (id: string, reason?: string) => request<{ enabled: boolean; deleted: string; note: WorkMemoryLedgerNote }>(`/work/memory-ledger/notes/${encodeURIComponent(id)}/delete`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  workMemoryLedgerCorrect: (input: { previousEventId: string; text: string; projectId?: string; expiresAt?: string; source?: string }) => request<{ enabled: boolean; previousEventId: string; event: WorkMemoryLedgerEvent; superseded: boolean; affectedNotes: string[] }>('/work/memory-ledger/correct', { method: 'POST', body: JSON.stringify(input) }),
+  workMemoryLedgerRetract: (input: { eventId: string; reason?: string }) => request<{ enabled: boolean; retraction: WorkMemoryLedgerEvent; targetEventId: string; active: boolean; affectedNotes: string[] }>('/work/memory-ledger/retract', { method: 'POST', body: JSON.stringify(input) }),
+  workMemoryLedgerErase: (input: { eventIds: string[]; reason?: string }) => request<{ enabled: boolean; erased: string[]; affectedNotes: string[]; mode: string; reason: string }>('/work/memory-ledger/erase', { method: 'POST', body: JSON.stringify(input) }),
+  workMemoryLedgerSetVector: (input: { eventId: string; vector: number[] }) => request<{ enabled: boolean; eventId: string; dimensions: number }>('/work/memory-ledger/vectors', { method: 'POST', body: JSON.stringify(input) }),
+  workMemoryLedgerSuggestions: (projectId?: string) => request<{ enabled: boolean; mode: string; suggestions: WorkMemoryLedgerSuggestion[] }>(`/work/memory-ledger/suggestions${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`),
+  workMemoryLedgerSuggest: (input: { goal: string; suggestion: { text: string } | Record<string, unknown>; projectId?: string }) => request<{ enabled: boolean; mode: string; autoApplied: boolean; suggestion: WorkMemoryLedgerSuggestion }>('/work/memory-ledger/suggestions', { method: 'POST', body: JSON.stringify(input) }),
+  workMemoryLedgerAcceptSuggestion: (id: string) => request<{ enabled: boolean; suggestion: WorkMemoryLedgerSuggestion; idempotent: boolean }>(`/work/memory-ledger/suggestions/${encodeURIComponent(id)}/accept`, { method: 'POST', body: '{}' }),
+  workMemoryLedgerEvalCases: () => request<{ enabled: boolean; schema: string; cases: WorkMemoryLedgerEvalCase[]; total: number }>('/work/memory-ledger/eval-cases'),
+  workSandbox: () => request<WorkSandboxStatus>('/work/sandbox'),
+  workSandboxProfiles: () => request<{ enabled: boolean; platform: string; profiles: WorkSandboxProfile[]; networkDefault: string; secretIsolation: boolean }>('/work/sandbox/profiles'),
+  workSandboxPlan: (input: { platform?: string; backend?: string; network?: string; allowDomains?: string[]; workspace?: string; writablePaths?: string[]; readOnlyPaths?: string[]; env?: Record<string, string> }) => request<WorkSandboxPlan>('/work/sandbox/plan', { method: 'POST', body: JSON.stringify(input) }),
+  workSandboxRoute: (input: { requirement?: WorkSandboxRequirement; fallbackModel?: boolean; nodes?: unknown[] } & WorkSandboxRequirement) => request<WorkSandboxRoute>('/work/sandbox/route', { method: 'POST', body: JSON.stringify(input) }),
+  workSandboxNodes: () => request<{ enabled: boolean; nodes: { nodeId: string; lastSeen?: number; capabilities: WorkNodeCapability }[] }>('/work/sandbox/nodes'),
+  workEvalBaseline: () => request<{ enabled: boolean; flag: string; schema: string; taskCount: number; categories: Record<string, number>; modes: string[]; defaultBudget: { maxTokens: number; maxUsd: number; maxCalls: number }; invariantCount: number }>('/work/eval-baseline'),
+  workEvalBaselineTasks: () => request<{ enabled: boolean; schema: string; tasks: WorkEvalBaselineTask[]; total: number; categories: Record<string, number> }>('/work/eval-baseline/tasks'),
+  workEvalBaselineCompare: (input: { runs: WorkEvalBaselineRun[] }) => request<{ enabled: boolean; schema: string; modes: string[]; table: WorkEvalBaselineRow[]; budgetsMatch: boolean; sameBudgetPerTask: boolean; taskCount: number; comparedTasks: string[]; generatedAt: string }>('/work/eval-baseline/compare', { method: 'POST', body: JSON.stringify(input) }),
+  workEvalBaselineInvariants: () => request<{ enabled: boolean; schema: string; items: { capability: string; flag: string; testFile: string; evalCase: string; invariant: string }[]; total: number }>('/work/eval-baseline/invariants'),
+  workEvalBaselineReleaseGate: (input: { checks?: Record<string, unknown> }) => request<{ enabled: boolean; schema: string; passed: boolean; blockers: string[]; checks: { id: string; label: string; claim?: boolean; static?: boolean; ok: boolean }[]; taskCount: number; invariantCount: number; checkedAt: string }>('/work/eval-baseline/release-gate', { method: 'POST', body: JSON.stringify(input) }),
+
+  // WP26：模型接入引导（LAGENT_MODEL_ACCESS=1 默认关闭；只做回环检测、手动复制片段与显式启动的只读用量网关）
+  workModelAccess: () => request<WorkModelAccessStatus>('/work/model-access'),
+  workModelAccessTools: () => request<{ enabled: boolean; platform: string; tools: WorkModelAccessTool[]; writesGlobalConfig: boolean; manualCopyOnly: boolean }>('/work/model-access/tools'),
+  workModelAccessSnippets: (input: { baseUrl?: string }) => request<{ enabled: boolean; manualCopyOnly: boolean; writesGlobalConfig: boolean; snippets: WorkModelAccessSnippet[] }>('/work/model-access/snippets', { method: 'POST', body: JSON.stringify(input) }),
+  workModelAccessTest: (input: { id?: string; url?: string; timeoutMs?: number }) => request<{ enabled: boolean; ok: boolean; url: string; endpoint: string; statusCode: number; latencyMs: number; models: string[]; message: string }>('/work/model-access/test', { method: 'POST', body: JSON.stringify(input) }),
+  workModelAccessGatewayStart: (input: { port?: number } = {}) => request<{ enabled: boolean; gateway: WorkUsageGatewayStatus; note: string }>('/work/model-access/gateway/start', { method: 'POST', body: JSON.stringify(input) }),
+  workModelAccessGatewayStop: () => request<{ enabled: boolean; gateway: WorkUsageGatewayStatus }>('/work/model-access/gateway/stop', { method: 'POST', body: '{}' }),
+  // 账本可选 Git 同步（LAGENT_LEDGER_GIT=1 默认关闭，只写用户显式指定的自管仓库）
+  workLedgerGit: () => request<{ enabled: boolean; flag: string; schema: string; relativeFile: string; configuredRepo: boolean; userManagedRepo: boolean; allowForcePush: boolean; includesSecrets: boolean; rowCount: number; generatedAt: string }>('/work/ledger-git'),
+  workLedgerGitInspect: (repo?: string) => request<{ enabled: boolean; repo: string; relativeFile: string; repoValid: boolean; hasFile: boolean; rowCount: number; contentHash: string }>('/work/ledger-git/inspect', { method: 'POST', body: JSON.stringify({ repo }) }),
+  workLedgerGitSync: (input: { repo?: string; message?: string; commit?: boolean; push?: boolean; dryRun?: boolean }) => request<{ enabled: boolean; dryRun?: boolean; repo: string; relativeFile: string; rows: number; contentHash: string; staged: boolean; changed: boolean; committed: boolean; commitHash?: string; pushed: boolean; note?: string }>('/work/ledger-git/sync', { method: 'POST', body: JSON.stringify(input) }),
+  // 小组件目录与布局（LAGENT_WIDGETS=1 默认关闭）
+  workWidgets: () => request<{ enabled: boolean; flag: string; schema: string; catalogCount: number; builtinIds: string[]; maxWidgets: number; sizes: string[]; declaredDataOnly: boolean; arbitraryHtmlAllowed: boolean; remoteCodeAllowed: boolean }>('/work/widgets'),
+  workWidgetCatalog: () => request<{ enabled: boolean; schema: string; catalog: { id: string; name: string; kind: string; defaultSize: string; description: string; dataSource: string }[]; total: number }>('/work/widgets/catalog'),
+  workWidgetLayout: (clientId: string) => request<{ enabled: boolean; clientId: string; widgets: WorkWidgetPlacement[]; total: number }>(`/work/widgets/layout?clientId=${encodeURIComponent(clientId)}`),
+  workWidgetSaveLayout: (input: { clientId: string; widgets: WorkWidgetPlacement[] }) => request<{ enabled: boolean; clientId: string; widgets: WorkWidgetPlacement[]; total: number }>('/work/widgets/layout', { method: 'POST', body: JSON.stringify(input) }),
+  workWidgetResetLayout: (clientId: string) => request<{ enabled: boolean; clientId: string; widgets: WorkWidgetPlacement[]; total: number; reset: boolean }>(`/work/widgets/layout?clientId=${encodeURIComponent(clientId)}`, { method: 'DELETE' }),
+  workWidgetData: (clientId: string) => request<{ enabled: boolean; clientId: string; widgets: (WorkWidgetPlacement & { name: string; kind: string; description: string; available: boolean; data?: unknown; reason?: string })[] }>(`/work/widgets/data?clientId=${encodeURIComponent(clientId)}`),
+  // 全局搜索（LAGENT_GLOBAL_SEARCH=1）：跨项目、Bible、参考、技能、交付物、决策与外部会话分组返回；关闭时 enabled:false。
+  workGlobalSearch: (q: string, options?: { sources?: string[]; projectId?: string; limit?: number }) => {
+    const params = new URLSearchParams({ q });
+    if (options?.sources?.length) params.set('sources', options.sources.join(','));
+    if (options?.projectId) params.set('projectId', options.projectId);
+    if (options?.limit) params.set('limit', String(options.limit));
+    return request<WorkGlobalSearchResult>(`/work/search?${params.toString()}`);
+  },
+  workGlobalSearchRebuild: () => request<{ enabled: boolean; docs: number; builtAt: number; externalIndex: boolean }>('/work/search/rebuild', { method: 'POST', body: '{}' }),
+  // 项目参考库：默认关闭（LAGENT_PROJECT_REFERENCES=1）；分析仅在显式点击时把图片交给模型。
+  workProjectReferences: (projectId: string) => request<{ enabled: boolean; purposes?: Record<string, string>; references: WorkProjectReference[] }>(`/work/projects/${encodeURIComponent(projectId)}/references`),
+  workAddProjectReference: (projectId: string, input: { kind: 'image' | 'video' | 'url' | 'demo'; name?: string; mime?: string; url?: string; purpose?: string; note?: string; steps?: string[]; frames?: { mime: string; name?: string; dataBase64: string }[] }) => request<{ reference: WorkProjectReference }>(`/work/projects/${encodeURIComponent(projectId)}/references`, { method: 'POST', body: JSON.stringify(input) }),
+  workUploadProjectReference: (projectId: string, file: File, options: { kind: 'image' | 'video'; purpose?: string; note?: string; name?: string }) => request<{ reference: WorkProjectReference }>(`/work/projects/${encodeURIComponent(projectId)}/references/upload`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream', 'X-Reference-Kind': options.kind, 'X-Reference-Mime': file.type || 'application/octet-stream', 'X-Reference-Name': encodeURIComponent(options.name || file.name), 'X-Reference-Purpose': options.purpose || '', 'X-Reference-Note': encodeURIComponent(options.note || '') },
+    body: file
+  }, false, 'json', 120000),
+  workUpdateProjectReference: (projectId: string, refId: string, patch: { purpose?: string; note?: string; name?: string }) => request<{ reference: WorkProjectReference }>(`/work/projects/${encodeURIComponent(projectId)}/references/${encodeURIComponent(refId)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  workAnalyzeProjectReference: (projectId: string, refId: string) => request<{ reference: WorkProjectReference }>(`/work/projects/${encodeURIComponent(projectId)}/references/${encodeURIComponent(refId)}/analyze`, { method: 'POST', body: '{}' }, false, 'json', 90000),
+  workDeleteProjectReference: (projectId: string, refId: string) => request<{ id: string }>(`/work/projects/${encodeURIComponent(projectId)}/references/${encodeURIComponent(refId)}`, { method: 'DELETE' }),
+  workProjectReferenceContentUrl: (projectId: string, refId: string) => `/api/work/projects/${encodeURIComponent(projectId)}/references/${encodeURIComponent(refId)}/content`,
+  workProjectBible: (projectId: string) => request<{ bible: WorkProjectBible }>(`/work/projects/${encodeURIComponent(projectId)}/bible`),
+  workSaveProjectBible: (projectId: string, doc: WorkBibleDoc, note?: string) => request<{ bible: WorkProjectBible }>(`/work/projects/${encodeURIComponent(projectId)}/bible`, { method: 'PUT', body: JSON.stringify({ doc, note }) }),
+  workProjectBibleMarkdown: (projectId: string) => request<{ filename: string; markdown: string }>(`/work/projects/${encodeURIComponent(projectId)}/bible/markdown`),
+  workProjectBibleHistory: (projectId: string) => request<{ enabled: boolean; versions: WorkBibleVersion[] }>(`/work/projects/${encodeURIComponent(projectId)}/bible/history`),
+  workRestoreProjectBible: (projectId: string, versionId: string) => request<{ bible: WorkProjectBible }>(`/work/projects/${encodeURIComponent(projectId)}/bible/restore`, { method: 'POST', body: JSON.stringify({ versionId }) }),
+  workProjectBibleSuggestions: (projectId: string) => request<{ enabled: boolean; suggestions: WorkBibleSuggestion[] }>(`/work/projects/${encodeURIComponent(projectId)}/bible/suggestions`),
+  workAcceptProjectBibleSuggestions: (projectId: string, ids: string[]) => request<{ bible: WorkProjectBible & { accepted: number } }>(`/work/projects/${encodeURIComponent(projectId)}/bible/suggestions/accept`, { method: 'POST', body: JSON.stringify({ ids }) }),
   // 技能与插件中心。
   workSkills: () => request<{ skills: WorkSkill[]; catalog: WorkSkillCatalogEntry[] }>('/work/skills'),
   // 预览要克隆 GitHub 仓库，30 秒容易超时；安装/更新同理。
@@ -419,7 +578,32 @@ export const api = {
   workDeleteTeamTemplate: (id: string) => request<{ id: string }>(`/work/team-templates/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   workPolicy: () => request<{ policy: WorkPolicy }>('/work/policy'),
   workWindows: () => request<{ windows: { id: string; handle: number; pid: number; process: string; title: string }[] }>('/work/windows'),
-  workProviders: (refresh = false) => request<{ providers: { id: string; name: string; kind?: string; command: string | null; installed: boolean; version: string | null; status: string; message: string; auth: { loggedIn: boolean | null; method: string | null; message: string } }[] }>(`/work/providers${refresh ? '?refresh=1' : ''}`),
+  workProviders: (refresh = false) => request<{ providers: { id: string; name: string; kind?: string; executorId?: string | null; command: string | null; installed: boolean; running?: boolean; discovered?: boolean; version: string | null; status: string; message: string; vendor?: string; region?: string; category?: string; description?: string; configPaths?: string[]; instructionFiles?: string[]; evidence?: { kind: string; path?: string; target?: string }[]; sessionSupport?: { list: boolean; messages: boolean; resume: boolean; usage: boolean }; auth: { loggedIn: boolean | null; method: string | null; message: string } }[] }>(`/work/providers${refresh ? '?refresh=1' : ''}`),
+  workProjectLinks: () => request<{ enabled: boolean; generatedAt: string; groups: WorkProjectLinkGroup[]; byProject: Record<string, WorkProjectLinkGroup>; sessions: WorkProjectLinkSession[] }>('/work/projects/links'),
+  workImportExternalProject: (input: { path: string; name?: string }) => request<{ project: WorkProject; created: boolean }>('/work/projects/import-external', { method: 'POST', body: JSON.stringify(input) }),
+  workSetExternalLink: (projectId: string, sessionId: string, linked: boolean) => request<{ link: { id: string; projectId: string; linked: boolean } }>(`/work/projects/${encodeURIComponent(projectId)}/external-links`, { method: 'POST', body: JSON.stringify({ sessionId, linked }) }),
+  workRestoreExternalLink: (projectId: string, sessionId: string) => request<{ id: string }>(`/work/projects/${encodeURIComponent(projectId)}/external-links/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
+  workExternalSessions: (params: { agent?: string; project?: string; status?: string; archived?: string; q?: string; limit?: number; offset?: number } = {}) => {
+    const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value != null && value !== '').map(([key, value]) => [key, String(value)])).toString();
+    return request<{ enabled: boolean; total: number; generatedAt: string; sessions: WorkExternalSession[]; archivedTotal?: number; archiveFilter?: string }>(`/work/external-sessions${query ? `?${query}` : ''}`);
+  },
+  workExternalSession: (id: string) => request<{ session: WorkExternalSession }>(`/work/external-sessions/${encodeURIComponent(id)}`),
+  workExternalSessionMessages: (id: string, limit = 200) => request<{ session: WorkExternalSession; messages: WorkExternalMessage[]; total: number; truncated: boolean }>(`/work/external-sessions/${encodeURIComponent(id)}/messages?limit=${limit}`),
+  // WP5/WP6 遗留操作（LAGENT_SESSION_ACTIONS=1）：归档、在本机打开目录/终端、新建任务并引用、项目默认执行器/规则同步开关。
+  workSessionActions: () => request<WorkSessionActionsStatus>('/work/session-actions'),
+  workSessionArchive: (sessionId: string, archived = true) => request<{ sessionId: string; archived: boolean; archivedAt: string | null }>('/work/session-actions/archive', { method: 'POST', body: JSON.stringify({ sessionId, archived }) }),
+  workSessionLocation: (input: { sessionId?: string; projectId?: string; target?: 'directory' | 'terminal' }) => request<WorkSessionLocation>('/work/session-actions/open-location', { method: 'POST', body: JSON.stringify(input) }),
+  workSessionNewTask: (input: { sessionId: string; projectId?: string; text?: string; title?: string; executorId?: string }) => request<WorkExternalSessionTaskResult>('/work/session-actions/new-task', { method: 'POST', body: JSON.stringify(input) }),
+  workProjectSessionSettings: (projectId: string) => request<{ enabled: boolean; remote?: boolean; projectId: string; defaultExecutorId: string; rulesSyncEnabled: boolean; updatedAt: string | null; options?: string[]; defaults?: { defaultExecutorId: string; rulesSyncEnabled: boolean } }>(`/work/projects/${encodeURIComponent(projectId)}/session-settings`),
+  workUpdateProjectSessionSettings: (projectId: string, input: { defaultExecutorId?: string; rulesSyncEnabled?: boolean }) => request<{ enabled: boolean; projectId: string; defaultExecutorId: string; rulesSyncEnabled: boolean; updatedAt: string | null; options?: string[] }>(`/work/projects/${encodeURIComponent(projectId)}/session-settings`, { method: 'PUT', body: JSON.stringify(input) }),
+  // 外部会话续聊（LAGENT_EXTERNAL_CHAT=1，仅本机节点）：逐会话显式开启，关闭即杀进程。
+  workExternalChat: () => request<{ enabled: boolean; agents: { id: string; label: string; protocol: string }[]; chats: WorkExternalChat[]; idleMs: number; silenceMs: number }>('/work/external-chat'),
+  workExternalChatOpen: (input: { agent: string; projectPath: string; sessionId?: string; permission?: 'read-only' | 'edit'; model?: string; title?: string }) => request<{ chat: WorkExternalChat; reused: boolean }>('/work/external-chat/sessions', { method: 'POST', body: JSON.stringify(input) }),
+  workExternalChatMessages: (chatId: string) => request<{ chat: WorkExternalChat; messages: WorkExternalChatMessage[] }>(`/work/external-chat/sessions/${encodeURIComponent(chatId)}`),
+  workExternalChatSend: (chatId: string, text: string) => request<{ accepted: boolean; chat: WorkExternalChat }>(`/work/external-chat/sessions/${encodeURIComponent(chatId)}/messages`, { method: 'POST', body: JSON.stringify({ text }) }),
+  workExternalChatModel: (chatId: string, model: string) => request<{ chat: WorkExternalChat }>(`/work/external-chat/sessions/${encodeURIComponent(chatId)}/model`, { method: 'POST', body: JSON.stringify({ model }) }),
+  workExternalChatStop: (chatId: string) => request<{ stopped: boolean; chat: WorkExternalChat }>(`/work/external-chat/sessions/${encodeURIComponent(chatId)}/stop`, { method: 'POST', body: '{}' }),
+  workExternalChatClose: (chatId: string) => request<{ closed: boolean }>(`/work/external-chat/sessions/${encodeURIComponent(chatId)}`, { method: 'DELETE' }),
   mcpToken: () => request<{ endpoint: string; token: string; deviceId: string; expiresAt: string }>('/mcp/token', { method: 'POST', body: '{}' }),  readWorkWindow: (id: string) => request<{ text: string }>(`/work/windows/${encodeURIComponent(id)}/text`),
   sendWorkWindow: (id: string, text: string, submit: boolean) => request<{ ok: boolean; process: string; submitted: boolean }>(`/work/windows/${encodeURIComponent(id)}/send`, { method: 'POST', body: JSON.stringify({ text, submit }) }),
   createWorkPlan: (goal: string, steps: { executorId: string; text: string; executorInput?: unknown; dependsOn?: number[]; scope?: string[]; verify?: WorkVerifySpec; contract?: WorkTaskContract }[], clientRequestId?: string, autoRun = false, projectChatId?: string, suggestionId?: string, projectId?: string) => request<{ plan: WorkPlan }>('/work/plans', { method: 'POST', body: JSON.stringify({ goal, steps, autoRun, ...(clientRequestId ? { clientRequestId } : {}), ...(projectChatId ? { projectChatId } : {}), ...(suggestionId ? { suggestionId } : {}), ...(projectId ? { projectId } : {}) }) }),
@@ -456,4 +640,300 @@ export const api = {
   getSettings: () => request<{ settings: Settings }>('/settings'),
   testSettings: () => request<{ ok: boolean; message: string }>('/settings/test', { method: 'POST', body: '{}' }),
   models: (input: { baseUrl: string; apiKey?: string }, signal?: AbortSignal) => request<ModelCatalog>('/settings/models', { method: 'POST', body: JSON.stringify(input), signal }),
+};
+
+export interface WorkExternalSession {
+  id: string;
+  agentId: string;
+  agentName: string;
+  source: 'jsonl' | 'sqlite';
+  sourcePath: string;
+  nativeId: string;
+  projectPath: string;
+  projectName: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  status: 'running' | 'idle' | 'ended';
+  phase: string;
+  model: string;
+  messageCount: number;
+  lastMessagePreview: string;
+  tokens: { in: number; out: number; cacheRead: number; cacheWrite: number; total: number };
+  capabilities: { messages: boolean; resume: boolean; modelSwitch: boolean };
+  progress: { phase: string; lastActivityAt: string; signals: string[] };
+  explicit?: boolean;
+  archived?: boolean;
+}
+
+export interface WorkExternalMessage {
+  role: 'user' | 'assistant' | 'tool';
+  kind: 'text' | 'thinking' | 'tool' | 'result';
+  text: string;
+  ts?: string;
+  toolName?: string;
+}
+export interface WorkExternalChat {
+  chatId: string;
+  agent: string;
+  sessionId: string;
+  draftSession: boolean;
+  projectPath: string;
+  permission: 'read-only' | 'edit';
+  model: string;
+  title: string;
+  status: 'starting' | 'running' | 'idle' | 'exited';
+  createdAt: number;
+  lastUsedAt: number;
+  pid: number | null;
+  lastError?: string;
+  pendingPermission?: string;
+  models?: { id: string; label: string }[];
+}
+export interface WorkExternalChatMessage { id: string; role: 'user' | 'assistant'; text: string; at: number }
+export interface WorkExternalChatEvent {
+  chatId: string;
+  type: 'started' | 'user' | 'session' | 'delta' | 'message' | 'done' | 'error' | 'permission' | 'tool' | 'models' | 'model' | 'stopped' | 'closed' | 'exit';
+  text?: string;
+  thinking?: boolean;
+  message?: string;
+  sessionId?: string;
+  model?: string;
+  title?: string;
+  reason?: string;
+  models?: { id: string; label: string }[];
+  usage?: { input_tokens?: number; output_tokens?: number } | null;
+  at?: number;
+}
+
+export interface WorkProjectLinkSession {
+  id: string;
+  agentId: string;
+  agentName: string;
+  title: string;
+  projectPath: string;
+  status: string;
+  updatedAt: string;
+}
+
+export interface WorkProjectLinkGroup {
+  key: string;
+  projectId: string | null;
+  name: string;
+  path: string;
+  gitRoot: string;
+  isGit: boolean;
+  remote: boolean;
+  nodeId: string;
+  sessionCount: number;
+  runningCount: number;
+  lastActivityAt: string;
+  latestTitle: string;
+  latestPreview: string;
+  tokens: { in: number; out: number; cacheRead: number; cacheWrite: number; total: number };
+  agents: { agentId: string; agentName: string; count: number; runningCount: number; lastActivityAt: string; tokens: { in: number; out: number; cacheRead: number; cacheWrite: number; total: number } }[];
+  sessions: WorkExternalSession[];
+}
+
+export type WorkBibleGlossaryItem = { term: string; meaning: string };
+export type WorkBibleReference = { title: string; note: string };
+export type WorkBibleDecision = { text: string; at?: string };
+export type WorkBibleMilestone = { title: string; status: 'todo' | 'doing' | 'done'; note?: string };
+export type WorkBibleDoc = {
+  goal: string;
+  rules: string[];
+  style: string[];
+  glossary: WorkBibleGlossaryItem[];
+  references: WorkBibleReference[];
+  decisions: WorkBibleDecision[];
+  prohibitions: string[];
+  verifyCommands: string[];
+  milestones: WorkBibleMilestone[];
+  notes: string;
+};
+export type WorkProjectBible = {
+  enabled: boolean;
+  projectId: string;
+  projectName?: string;
+  version: number;
+  updatedAt: string | null;
+  source?: string;
+  restoredFrom?: string;
+  doc: WorkBibleDoc | null;
+  markdown: string;
+};
+export type WorkBibleVersion = {
+  id: string;
+  version: number;
+  createdAt: string;
+  source: string;
+  note: string;
+  restoredFrom?: string;
+  counts: Record<string, number | boolean>;
+};
+export type WorkBibleSuggestion = { id: string; section: string; value: string; reason: string };
+
+export type WorkProjectReference = {
+  id: string;
+  projectId: string;
+  kind: 'image' | 'video' | 'url' | 'demo';
+  name: string;
+  mime: string;
+  size: number;
+  url: string;
+  purpose: string;
+  purposeLabel: string;
+  note: string;
+  source: string;
+  promptCard: { prompt: string; purpose: string; analyzedAt: string; model: string; provider: string } | null;
+  demo?: { steps: string[]; frameCount: number };
+  hasFile: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type WorkIdeaDraft = {
+  goal: string;
+  constraints: string[];
+  prohibitions: string[];
+  verifyCommands: string[];
+  priority: 'low' | 'normal' | 'high';
+  notes: string;
+};
+export type WorkProjectIdea = {
+  id: string;
+  projectId: string;
+  text: string;
+  source: 'text' | 'voice' | 'external';
+  status: 'inbox' | 'draft' | 'confirmed' | 'dispatched' | 'merged';
+  references: string[];
+  draft: WorkIdeaDraft | null;
+  compiledAt: string | null;
+  compiledBy: string;
+  ticketId: string;
+  mergedInto: string;
+  createdAt: string;
+  updatedAt: string;
+};
+export type WorkCapturedSkill = {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  body: string;
+  version: number;
+  status: 'draft' | 'enabled' | 'disabled';
+  scope: 'project' | 'global';
+  projectId: string | null;
+  createdBy: string;
+  capturedFromTicketId: string;
+  createdAt: string;
+  updatedAt: string;
+  rollbackFrom?: string;
+};
+export type WorkCapturedSkillTemplate = { id: string; slug: string; name: string; description: string };
+export type WorkCapturedSkillVersion = { id: string; version: number; status: string; name: string; description: string; createdAt: string; rollbackFrom: string };
+export type WorkTuneParam = {
+  name: string;
+  label?: string;
+  description?: string;
+  type: 'slider' | 'number' | 'color' | 'select' | 'toggle';
+  file: string;
+  key: string;
+  options?: string[];
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  default?: unknown;
+  value?: unknown;
+};
+export type WorkProjectTunes = {
+  enabled: boolean;
+  schemaPath?: string;
+  title: string;
+  previewUrl?: string;
+  params: WorkTuneParam[];
+  values: Record<string, unknown>;
+  historyCount: number;
+};
+export type WorkTuneHistoryEntry = { id: string; at: string; changes: { param: string; file: string; from?: unknown; to: unknown }[]; undoneAt: string | null };
+export type WorkSearchResultItem = {
+  id: string;
+  source: 'external' | 'projects' | 'bible' | 'references' | 'skills' | 'deliverables' | 'decisions';
+  title: string;
+  snippet: string;
+  highlights: [number, number][];
+  url: string;
+  meta: string;
+  projectId: string;
+  projectName: string;
+  score: number;
+};
+export type WorkSearchGroup = { source: WorkSearchResultItem['source']; label: string; items: WorkSearchResultItem[] };
+export type WorkGlobalSearchResult = { enabled: boolean; query: string; groups: WorkSearchGroup[]; total: number; externalIndex?: boolean; builtAt?: number };
+export type WorkTerminalEntry = { at: string; kind: 'input' | 'stdout' | 'stderr' | 'note' | 'error' | 'pending'; text: string };
+export type WorkSessionTerminal = { enabled: boolean; projectId?: string; sessionId: string; entries: WorkTerminalEntry[]; pending: { approvalId: string; line: string }[] };
+export type WorkTerminalExecResult = { status: 'completed' | 'failed' | 'pending' | 'rejected'; pending?: boolean; approvalId?: string; exitCode?: number | null; error?: string; stdout?: string; stderr?: string };
+export type WorkInboxItem = {
+  id: string;
+  type: 'approval' | 'question' | 'review' | 'failure' | 'budget';
+  approvalId?: string;
+  ticketId?: string | null;
+  projectId?: string | null;
+  title: string;
+  summary?: string;
+  risk?: 'low' | 'medium' | 'high';
+  approvalKind?: string;
+  options?: string[];
+  batchApprovable?: boolean;
+  isCommand?: boolean;
+  payloadHash?: string;
+  category?: string;
+  categoryLabel?: string;
+  defaultAction?: string;
+  defaultActionLabel?: string;
+  priority: number;
+  escalated?: boolean;
+  ageMs?: number;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+};
+export type WorkInboxList = { enabled: boolean; items: WorkInboxItem[]; total: number; counts: Record<string, number>; slaBreached?: number; generatedAt?: string };
+export type WorkOnboarding = {
+  enabled: boolean;
+  steps: { id: 'preset' | 'model' | 'agents'; title: string; description: string; done: boolean }[];
+  done: string[];
+  currentStep: 'preset' | 'model' | 'agents' | null;
+  completed: boolean;
+  skipped?: boolean;
+  data: Record<string, unknown>;
+};
+export type WorkInboxStatus = { enabled: boolean; flag: string; slaMs: number; onboarding: WorkOnboarding; counts: Record<string, number> };
+export type WorkInboxDecisionCard = {
+  approvalId: string; title: string; summary: string; kind: string; risk: string; status: string; payloadHash: string;
+  whatChanged: string; command: string; files: string[]; impact: string; reversible: boolean; reversibleNote: string;
+  estimatedCostUsd: number | null; history: { id: string; title: string; status: string; decision: string | null; createdAt: string | null; resolvedAt?: string | null }[];
+};
+export type WorkInboxFailure = {
+  ticketId: string; projectId?: string | null; title: string; status: string; executor?: string; category: string; label: string;
+  hint: string; code: string; message: string; defaultAction: string; defaultActionLabel: string; auto: boolean; requiresConfirmation: boolean; updatedAt?: string | null;
+};
+export type WorkInboxRecoverResult = {
+  enabled: boolean; ticketId: string; category: string; action: string; actionLabel: string; recommended?: string;
+  classification?: { category: string; label: string; hint: string; code: string; message: string; defaultAction: string; defaultActionLabel: string };
+  requiresConfirmation?: boolean; applied: boolean; requiresManual?: boolean; note?: string;
+};
+export type WorkInboxPreset = {
+  id: string; name: string; description: string; settings: Record<string, unknown>; policy: Record<string, unknown>;
+  features: Record<string, boolean>; featureFlags: Record<string, string>; restartRequired: { flag: string; desired: string; reason: string }[];
+  applied: { presetId: string; profileId: string; projectId?: string | null; appliedAt: string } | null;
+};
+export type WorkInboxPresets = { enabled: boolean; presets: WorkInboxPreset[] };
+export type WorkDomainPack = {
+  schema: string; id: string; name: string; version: string; description: string; license?: string; domain: string;
+  deliverables: string[]; keywords: string[]; skills: { name: string; description: string; path: string }[];
+  agents: { name: string; executorId: string; description: string; permission: string; instructions?: string[] }[];
+  qa?: { constraints: string[]; checks: { id: string; label: string }[]; verifyCommands: string[] };
+  source?: string; installed?: boolean;
 };

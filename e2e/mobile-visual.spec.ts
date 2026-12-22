@@ -37,6 +37,7 @@ const reportText = '## 结论\n\n已完成三处修复，main 上的测试全部
 async function install(page: Page) {
   await page.route('**/api/runtime', route => route.fulfill({ json: { mode: 'cloud', authRequired: true, capabilities: { superagent: true } } }));
   await page.route('**/api/mobile/notifications**', route => route.fulfill({ json: { notifications: [], unread: 0 } }));
+  await page.route('**/api/mobile/approvals**', route => route.fulfill({ json: { approvals: [] } }));
   await page.route('**/api/mobile/bootstrap', route => route.fulfill({
     json: {
       capabilities: { work: true }, tickets,

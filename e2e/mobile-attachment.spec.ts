@@ -30,6 +30,7 @@ async function stage(page: Page, { uploadDelayMs = 0 }: { uploadDelayMs?: number
   await page.route('**/api/mobile/pair/claim', route => route.fulfill({ status: 201, json: { deviceId: 'device-attach', deviceToken, expiresAt: new Date(Date.now() + 86400000).toISOString() } }));
   await page.route('**/api/mobile/events', route => route.abort());
   await page.route('**/api/mobile/notifications**', route => route.fulfill({ json: { notifications: [], unread: 0 } }));
+  await page.route('**/api/mobile/approvals**', route => route.fulfill({ json: { approvals: [] } }));
   await page.route('**/api/mobile/bootstrap', route => route.fulfill({ json: bootstrap }));
   const state: { uploads: { name: string; source: string; project: string; task: string }[]; sent: any; created: any } = { uploads: [], sent: null, created: null };
   let seq = 0;

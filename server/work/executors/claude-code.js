@@ -1,4 +1,4 @@
-import { cliDefaultMaxTurns, createCliExecutor, normalizeCliInput, parseJsonLines, readOnlyPrompt, sanitizeText, writablePrompt } from './cli.js';
+import { cliDefaultMaxTurns, createCliExecutor, normalizeCliInput, parseJsonLines, readOnlyPrompt, sanitizeText, slashPrompt, withChineseOutput, writablePrompt } from './cli.js';
 import { findClaudeCodeCli } from './discover.js';
 import { cliPermissionPlan } from '../permission-broker.js';
 
@@ -113,7 +113,7 @@ export function claudeCodeExecutor({
     if (input.effort && input.effort !== 'default') args.push('--effort', input.effort);
     // 权限映射统一交给权限中介：read→plan，workspace→auto（安全命令放行、其余立即拒绝），full→跳过确认。
     args.push(...cliPermissionPlan({ permission: input.permission, write: input.write === true }).args);
-    args.push(input.write === true ? writablePrompt(input) : readOnlyPrompt(input));
+    args.push(input.slash ? withChineseOutput(slashPrompt(input)) : (input.write === true ? writablePrompt(input) : readOnlyPrompt(input)));
     return args;
   };
   const executor = createCliExecutor({

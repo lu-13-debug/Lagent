@@ -30,13 +30,10 @@ export function MobileThinking({ groups, running, open, onToggle, busy, onDecide
   const active = list[activeIndex];
   const total = list.reduce((sum, group) => sum + group.steps.length, 0);
   const agentCount = new Set(list.map(group => group.name)).size;
-  const label = running
-    ? `正在思考 · ${agentCount > 1 ? `${agentCount} 个 Agent · ` : ''}${total} 步`
-    : `思考 · ${agentCount > 1 ? `${agentCount} 个 Agent · ` : ''}${total} 步`;
   return <section className={`mob-think ${open ? 'is-open' : ''}`}>
     <button type="button" className="mob-think-head" onClick={onToggle} aria-expanded={open}>
       {running ? <Loader2 size={14} className="mob-spin" /> : <Check size={14} />}
-      <span>{label}</span>
+      <span>{running ? '正在思考' : '思考'} · {agentCount > 1 ? <>{agentCount} 个 Agent · </> : null}<span className="mob-num">{total}</span> 步</span>
       <ChevronDown size={15} className={open ? 'rotate' : ''} />
     </button>
     {open && <>

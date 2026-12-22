@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Bell, BellOff } from 'lucide-react';
 import { mobileApi } from './mobile-api';
 import { currentSubscription, disablePush, enablePush, notificationPermission, pushSupported } from './push';
+import { Switch } from './components/MobileUi';
 
 // P1-3：手机端后台通知开关。订阅成功后，注意力通知会同时走 Web Push。
 export function MobilePushSettings({ token, onToast }: { token: string; onToast: (message: string, error?: boolean) => void }) {
@@ -56,6 +57,12 @@ export function MobilePushSettings({ token, onToast }: { token: string; onToast:
         ? <p className="mob-hint">通知权限已被拒绝，请在浏览器设置里允许本站通知。</p>
         : !serverEnabled
           ? <p className="mob-hint">服务端已关闭后台通知（LAGENT_WEB_PUSH=0）。</p>
-          : <button type="button" className="mob-secondary" role="switch" aria-checked={enabled} disabled={busy} onClick={() => void toggle()}>{enabled ? <BellOff size={15} /> : <Bell size={15} />}{busy ? '处理中…' : enabled ? '已开启，点此关闭' : '开启后台通知'}</button>}
+          : <>
+            <div className="mob-switch-row">
+              <span>{busy ? '处理中…' : enabled ? '已开启，关闭后不再推送' : '开启后台通知'}</span>
+              <Switch checked={enabled} disabled={busy} label="后台通知" onChange={() => void toggle()} />
+            </div>
+            <p className="mob-hint">开启后需要允许系统通知权限。</p>
+          </>}
   </div>;
 }

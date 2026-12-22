@@ -34,6 +34,7 @@ async function open(page: Page, path = '/m?tab=runs') {
   await page.route('**/api/runtime', route => route.fulfill({ json: { mode: 'cloud', authRequired: true, capabilities: { superagent: true } } }));
   await page.route('**/api/mobile/events', route => route.abort());
   await page.route('**/api/mobile/notifications**', route => route.fulfill({ json: { notifications: [], unread: 0 } }));
+  await page.route('**/api/mobile/approvals**', route => route.fulfill({ json: { approvals: [] } }));
   await page.route('**/api/mobile/bootstrap', route => route.fulfill({
     json: {
       capabilities: { work: true }, tickets, attention: [], agents,
@@ -102,9 +103,14 @@ test('详情展示执行者与时间线，审批提交主操作', async ({ page 
 test('已完成工单可以交给下一个 Agent', async ({ page }) => {
   const actions = await open(page);
   await page.locator('.mob-run-row').filter({ hasText: '补测试' }).click();
-  await page.getByText('交给另一个 Agent').click();
+  await page.getByRole('button', { name: /交给另一个 Agent/ }).click();
+  const sheet = page.getByRole('dialog', { name: '交给另一个 Agent' });
+  await expect(sheet).toBeVisible();
   await expect(page.getByLabel('目标执行器')).toHaveValue('claude-code');
-  await page.getByRole('button', { name: '交接' }).click();
+  await page.getByLabel('目标执行器').selectOption('codex');
+  await page.getByLabel('补充说明').fill('请复核测试覆盖');
+  await sheet.getByRole('button', { name: '交接' }).click();
   await expect.poll(() => actions.length).toBe(1);
-  expect(actions[0].body).toMatchObject({ action: 'handoff', input: { executorId: 'claude-code' } });
+  expect(actions[0].body).toMatchObject({ action: 'handoff', input: { executorId: 'codex', text: '请复核测试覆盖' } });
+  await expect(sheet).toHaveCount(0);
 });

@@ -36,3 +36,7 @@ jobs:
 
       - name: 黄金集评测（30 条确定性任务）
         run: npm run eval:golden
+
+      # 公开基准任务集、能力不变量测试文件与信任包静态门禁。
+      - name: 发布信任门禁
+        run: npm run gate:release

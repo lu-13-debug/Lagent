@@ -5,6 +5,8 @@ import { createExecutorRegistry } from './work/executors/index.js';
 import { terminalExecutor } from './work/executors/terminal.js';
 import { windowExecutor } from './work/executors/window.js';
 import { createProviderRegistry } from './work/providers.js';
+import { createExternalSessionService } from './work/external-sessions/index.js';
+import { createExternalChatService } from './work/external-chat/service.js';
 import { createAgentPlanner } from './work/agent-planner.js';
 import { createWorkBrain } from './work/brain.js';
 import { codexExecutor } from './work/executors/codex.js';
@@ -57,7 +59,7 @@ const percentile = (values, ratio) => {
 
 export function createApp(options = {}) {
   const app = express();
-  const enableWork = workEnabled(options); let closeWork; let mobileGateway; let ownsMobileGateway = false;
+  const enableWork = workEnabled(options); let closeWork; let mobileGateway; let ownsMobileGateway = false; let externalSessions = null; let externalChat = null;
   app.disable('x-powered-by');
   // 最小可观测集：请求量、状态码分布、P50/P95/P99；不含用户 ID，避免基数爆炸。
   const metrics = { startedAt: Date.now(), requests: 0, errors: 0, byStatus: new Map(), durations: [] };
@@ -112,7 +114,7 @@ export function createApp(options = {}) {
   app.locals.store = store;
   app.locals.isBusy = () => activeAsync > 0 || store.busyTaskCount() > 0 || Boolean(app.locals.workBusy?.()) || Boolean(app.locals.nodeHub?.hasNodes?.());
   let closed = false;
-  app.locals.close = () => { if (closed) return; closed = true; try { app.locals.nodeHub?.close(); } catch { /* 节点清理失败不阻塞关闭。 */ } closeWork?.(); if (ownsMobileGateway) mobileGateway?.close(); key = ''; store.close(); };
+  app.locals.close = () => { if (closed) return; closed = true; try { app.locals.nodeHub?.close(); } catch { /* 节点清理失败不阻塞关闭。 */ } try { externalSessions?.clear?.(); } catch { /* 会话缓存清理失败不阻塞关闭。 */ } try { externalChat?.closeAll?.(); } catch { /* 续聊进程清理失败不阻塞关闭。 */ } closeWork?.(); if (ownsMobileGateway) mobileGateway?.close(); key = ''; store.close(); };
 
   app.use('/api', (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -195,6 +197,10 @@ export function createApp(options = {}) {
     const mobileOwnerId = options.userId || 'local';
     const windowBridge = options.cloud ? null : (options.windowBridge ?? createWindowBridge());
     const providerRegistry = options.providerRegistry ?? createProviderRegistry(windowBridge ? { desktopProbe: () => windowBridge.listWindows() } : {});
+    // 外部 Agent 会话只在本机读取；云端子应用没有本机文件系统，不启用扫描。
+    externalSessions = options.externalSessionService ?? (options.cloud ? null : createExternalSessionService({ env: process.env }));
+    // 外部会话续聊只在运行本机 CLI 的节点进程里存在；云端子进程拿不到本机子进程，不启用。
+    externalChat = options.externalChatService ?? (options.cloud ? null : createExternalChatService({ environment: process.env }));
     const window = windowBridge ? windowExecutor({ store, bridge: windowBridge, ...(process.env.LAGENT_WINDOW_WAIT_MS ? { maxWaitMs: Number(process.env.LAGENT_WINDOW_WAIT_MS) } : {}) }) : null;
     // WorkBuddy 桌面端：通过 Chromium 调试端口派发任务并读取回复，没有可用的 CLI。
     const workbuddy = options.cloud ? null : workbuddyExecutor({ store });
@@ -207,7 +213,7 @@ export function createApp(options = {}) {
     ownsMobileGateway = !options.mobileGateway;
     // 云端由外层应用统一注册配对接口，子工作区应用不重复注册同一组路由。
     if (!options.cloud) registerMobilePairingRoutes(app, mobileGateway, { desktopOwner: options.mobileDesktopOwner || (() => mobileOwnerId) });
-    closeWork = registerWork(app, store, executors, { isSessionValid: options.isSessionValid, onConnect: options.onTaskEventConnect, mobileGateway, mobileOwnerId, onMobileEventConnect: options.onMobileEventConnect, workspace: workCwd, brain: workBrain, planner: options.workPlanner ?? (async input => { try { return await modelHub.suggestWorkPlan(input); } catch (error) { try { return await agentPlanner(input); } catch (fallbackError) { throw fallbackError?.message ? Object.assign(error, { message: `${error.message}；本机 Agent 也无法拆解：${fallbackError.message}` }) : error; } } }), windowBridge, providerRegistry, ownerId: options.userId || 'local', allowFilesystemBrowser: !options.cloud, mcpTokenIndex: options.mcpTokenIndex, home: workHome, marketDir: pluginMarketDir, marketRemoteUrl: pluginMarketUrl, customClis });
+    closeWork = registerWork(app, store, executors, { isSessionValid: options.isSessionValid, onConnect: options.onTaskEventConnect, mobileGateway, mobileOwnerId, onMobileEventConnect: options.onMobileEventConnect, workspace: workCwd, brain: workBrain, planner: options.workPlanner ?? (async input => { try { return await modelHub.suggestWorkPlan(input); } catch (error) { try { return await agentPlanner(input); } catch (fallbackError) { throw fallbackError?.message ? Object.assign(error, { message: `${error.message}；本机 Agent 也无法拆解：${fallbackError.message}` }) : error; } } }), windowBridge, providerRegistry, externalSessions, externalChat, referenceAnalyzer: options.referenceAnalyzer ?? (async input => modelHub.analyzeReference(input)), ideaCompiler: options.ideaCompiler ?? (input => modelHub.compileIdea(input)), ownerId: options.userId || 'local', allowFilesystemBrowser: !options.cloud, mcpTokenIndex: options.mcpTokenIndex, home: workHome, marketDir: pluginMarketDir, marketRemoteUrl: pluginMarketUrl, customClis });
     // 本机执行节点：桌面端连上来后，它电脑上的 CLI 会作为执行器出现在这个工作区里。
     const nodeSecret = options.nodeSecret || loadNodeSecret(storeDir, process.env);
     const nodeHub = createNodeHub({

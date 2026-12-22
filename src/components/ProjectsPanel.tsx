@@ -8,6 +8,13 @@ import { ProjectMemoryLayers } from './ProjectMemoryLayers';
 import { ReviewPanel } from './ReviewPanel';
 import { FileKindIcon, FILE_KIND_LABELS, FilePreviewBody, fileKindFromPath, formatFileSize, formatFileTime, useProjectFilePreview } from './ProjectFilePreview';
 import type { WorkProject, WorkProjectBrief, WorkProjectChange, WorkProjectChat, WorkProjectMemory, WorkProjectSession, WorkWorktree } from '../superagent';
+import { ExternalProjectsSection, ProjectExternalUsage } from './ProjectExternalLinks';
+import { ProjectBiblePanel } from './ProjectBible';
+import { ProjectReferencesPanel } from './ProjectReferences';
+import { ProjectIdeasPanel } from './ProjectIdeasPanel';
+import { CapturedSkillsPanel } from './CapturedSkillsPanel';
+import { TunePanel } from './TunePanel';
+import { TerminalPanel } from './TerminalPanel';
 import { STATUS_LABELS } from '../status';
 import { EXECUTOR_LABELS } from '../executor-label';
 import '../projects.css';
@@ -28,6 +35,7 @@ type Props = {
   // project：单个项目自己的页面；manage：全部项目（导入、浏览、删除）。
   mode?: 'manage' | 'project';
   onOpenChat?: (projectId: string, chatId: string) => void;
+  onOpenSessions?: () => void;
   onBackToProjects?: () => void;
 };
 
@@ -42,7 +50,7 @@ function workspaceCovers(root: string, target: string) {
   return base === rootDir || base.startsWith(`${rootDir}/`);
 }
 
-export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'codex'], focusProjectId = null, focusChatId = null, requestImport = 0, onState, onFocusProject, mode = 'manage', onOpenChat, onBackToProjects }: Props) {
+export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'codex'], focusProjectId = null, focusChatId = null, requestImport = 0, onState, onFocusProject, mode = 'manage', onOpenChat, onOpenSessions, onBackToProjects }: Props) {
   const projectMode = mode === 'project';
   const [projects, setProjects] = useState<WorkProject[]>([]);
   const [loading, setLoading] = useState(true);
@@ -547,6 +555,8 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
       </div>
     </form>}
 
+    {!projectMode && <ExternalProjectsSection notify={notify} onImported={() => void loadProjects(true)} />}
+
     <div className="pj-layout pj-layout-single">
       <div className="pj-main">
         {!project ? <AsyncRegion loading={loading} error={loadError} empty={!loading && !loadError} loadingText="正在读取项目…" emptyText={projects.length ? '这个项目已不在列表里。' : '导入一个本地文件夹开始。'} onRetry={() => void loadProjects()}><></></AsyncRegion> : <>
@@ -579,6 +589,13 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
               <div className="pj-overview-stat"><span>产物文件</span><strong>{artifactRows.length}</strong></div>
               <div className="pj-overview-stat"><span>最近更新</span><strong>{brief ? new Date(brief.updatedAt).toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' }) : '—'}</strong></div>
             </div>
+            <ProjectExternalUsage project={project} notify={notify} onOpenSessions={onOpenSessions} executors={[...allowedExecutors, 'model'].filter((id, index, all) => all.indexOf(id) === index).map(id => ({ id, name: EXECUTOR_LABELS[id] || id }))} />
+            <ProjectBiblePanel project={project} notify={notify} />
+            <ProjectReferencesPanel project={project} notify={notify} />
+            <ProjectIdeasPanel project={project} notify={notify} />
+            <CapturedSkillsPanel project={project} notify={notify} />
+            <TunePanel project={project} notify={notify} />
+            <TerminalPanel project={project} notify={notify} />
             <section className="pj-overview-block pj-isolation">
               <h3>工作区</h3>
               <p>{project?.isolation === 'worktree'

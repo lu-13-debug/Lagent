@@ -49,6 +49,7 @@ test('手机端把已完成工单交接给另一个执行器', async ({ page }) 
   await page.route('**/api/mobile/events', route => route.abort());
   await page.route('**/api/mobile/bootstrap', route => route.fulfill({ json: bootstrap }));
   await page.route('**/api/mobile/notifications**', route => route.fulfill({ json: { notifications: [], unread: 0 } }));
+  await page.route('**/api/mobile/approvals**', route => route.fulfill({ json: { approvals: [] } }));
   await page.route('**/api/mobile/tickets/t-done', route => route.fulfill({ json: { ticket: done, assignments: [], reports: [{ id: 'r1', kind: 'ready', summary: '检查完成', createdAt: done.updatedAt }] } }));
   await page.route('**/api/mobile/tickets/t-next', route => route.fulfill({ json: { ticket: next, assignments: [], reports: [] } }));
   await page.route('**/api/mobile/tickets/t-done/actions', route => route.fulfill({ json: { ticket: next } }));
@@ -56,16 +57,18 @@ test('手机端把已完成工单交接给另一个执行器', async ({ page }) 
   await page.goto('/m');
   await page.getByLabel('六位配对码').fill('123456');
   await page.getByRole('button', { name: '连接', exact: true }).click();
-  // 任务列表与交接区沿用 1.x 界面，由 ?mobile=0 承载。
-  await page.goto('/m?mobile=0');
-  await page.locator('.mob-nav').getByRole('button', { name: '任务', exact: true }).click();
-  await page.locator('.mob-ticket-list button').filter({ hasText: '完成检查' }).click();
+  await expect(page.getByRole('heading', { name: '今天要做什么？' })).toBeVisible();
+
+  await page.locator('.mob-nav').getByRole('button', { name: '运行' }).click();
+  await expect(page.getByRole('heading', { name: '运行', level: 1 })).toBeVisible();
+  await page.locator('.mob-run-row').filter({ hasText: '完成检查' }).click();
   await expect(page.getByRole('heading', { name: '完成检查' })).toBeVisible();
-  await expect(page.getByText('交给另一个 Agent')).toBeVisible();
-  await page.getByText('交给另一个 Agent').click();
-  await page.locator('.mob-handoff-form select').selectOption('codex');
-  await page.getByPlaceholder('可选：希望下一棒关注什么').fill('请检查 CI');
-  await page.getByRole('button', { name: '交接', exact: true }).click();
+  await page.getByRole('button', { name: /交给另一个 Agent/ }).click();
+  const sheet = page.getByRole('dialog', { name: '交给另一个 Agent' });
+  await expect(sheet).toBeVisible();
+  await sheet.locator('select').selectOption('codex');
+  await sheet.getByPlaceholder('可选：希望下一棒关注什么').fill('请检查 CI');
+  await sheet.getByRole('button', { name: '交接', exact: true }).click();
   await expect(page.getByRole('heading', { name: '接手修复' })).toBeVisible();
   await expect(page.getByText(/来自上一棒工单/)).toBeVisible();
 });

@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lagent 配色示例 · 八套方案</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px; background: #F7F5F0; color: #1E1C18; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; line-height: 1.6; }
+  main { max-width: 1280px; margin: 0 auto; display: grid; gap: 24px; }
+  header h1 { margin: 0 0 8px; font-size: 26px; }
+  header p { margin: 0; color: #555047; }
+  .toc { padding: 14px 16px; border: 1px solid #E2DDD3; border-radius: 12px; background: #fff; font-size: 14px; }
+  .toc a { color: #1E1C18; text-decoration: none; border-bottom: 1px solid #CFC8BC; }
+  .note { color: #555047; font-size: 13px; margin: 0; }
+  .palette { padding: 20px; border: 1px solid #E2DDD3; border-radius: 16px; background: #fff; display: grid; gap: 16px; }
+  .palette-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+  .palette-head h2 { margin: 2px 0 4px; font-size: 20px; }
+  .palette-head p { margin: 0; color: #555047; font-size: 14px; }
+  .palette-head .index { font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #7A7468; }
+  .back { color: #555047; font-size: 12px; text-decoration: none; white-space: nowrap; }
+  .core { display: grid; gap: 6px; }
+  .core strong { font-size: 13px; }
+  .swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+  .swatch { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid #E2DDD3; border-radius: 999px; font-size: 12px; }
+  .swatch i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgb(0 0 0 / .12); display: inline-block; flex: none; }
+  .swatch code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #555047; }
+  .shots h3 { margin: 16px 0 8px; font-size: 14px; }
+  .phones { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .desktops { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  figure { margin: 0; display: grid; gap: 6px; }
+  figure img { width: 100%; height: auto; display: block; border: 1px solid #E2DDD3; border-radius: 12px; }
+  figcaption { color: #555047; font-size: 12px; }
+  @media (max-width: 820px) { .phones { grid-template-columns: repeat(2, minmax(0, 1fr)); } .desktops { grid-template-columns: 1fr; } body { padding: 12px; } }
+</style>
+</head>
+<body>
+<main id="top">
+  <header>
+    <h1>Lagent 配色示例 · 八套方案</h1>
+    <p>同一套界面结构，仅替换语义色令牌。请从下面八套里选一套（或组合），选定后再写入线上默认样式。</p>
+  </header>
+  <p class="note">预览专用：截图由真实界面在生成时注入各方案浅/深令牌得到，不改动 <code>src/appearance.css</code> 默认值。数据沿用 <code>e2e/mobile-visual.spec.ts</code> 的 mock 与冻结时间。风格约束：中性底 + 1 主色 + 1–2 辅色 + 状态色；状态色只用于状态；不使用大面积渐变、发光、玻璃拟态和装饰元素；四条硬规则（间距刻度、Sans/Mono 分工、16px 左缘、颜色不单独承载信息）保持不变。</p>
+  <nav class="toc"><a href="#warm-ochre">1. 暖纸 · 赭红</a> · <a href="#cool-teal">2. 冷白 · 松石青</a> · <a href="#cream-indigo">3. 米白 · 靛蓝 + 梅紫</a> · <a href="#gray-amber">4. 浅灰 · 琥珀</a> · <a href="#ink-coral">5. 深墨 · 珊瑚</a> · <a href="#muted-forest">6. 低饱和森绿</a> · <a href="#sea-salt">7. 海盐蓝灰</a> · <a href="#sand-burgundy">8. 暖沙 · 酒红</a></nav>
+  <section class="palette" id="warm-ochre" data-palette="warm-ochre">
+    <div class="palette-head">
+      <div><p class="index">方案 1 · warm-ochre</p><h2>暖纸 · 赭红</h2><p>暖纸底与赭红主色，像旧书页与陶土，温厚有人情味。</p></div>
+      <a class="back" href="#top">返回顶部</a>
+    </div>
+    <div class="core">
+      <strong>浅色</strong>
+      <div class="swatches">
+        <span class="swatch"><i style="background:#FAF6EF"></i><span>底 #FAF6EF</span><code>#FAF6EF</code></span><span class="swatch"><i style="background:#FFFFFF"></i><span>卡片 #FFFFFF</span><code>#FFFFFF</code></span><span class="swatch"><i style="background:#201A14"></i><span>文字 #201A14</span><code>#201A14</code></span>
+        <span class="swatch"><i style="background:#A8431F"></i><span>主色 #A8431F</span><code>#A8431F</code></span><span class="swatch"><i style="background:#2F6B57"></i><span>辅色 #2F6B57</span><code>#2F6B57</code></span><span class="swatch"><i style="background:#6B4E87"></i><span>第三 #6B4E87</span><code>#6B4E87</code></span>
+        <span class="swatch"><i style="background:#146C43"></i><span>成功 #146C43</span><code>#146C43</code></span><span class="swatch"><i style="background:#8A5A00"></i><span>注意 #8A5A00</span><code>#8A5A00</code></span><span class="swatch"><i style="background:#B3261E"></i><span>危险 #B3261E</span><code>#B3261E</code></span>
+      </div>
+    </div>
+    <div class="core">
+      <strong>深色</strong>
+      <div class="swatches">
+        <span class="swatch"><i style="background:#16120E"></i><span>底 #16120E</span><code>#16120E</code></span><span class="swatch"><i style="background:#201B15"></i><span>卡片 #201B15</span><code>#201B15</code></span><span class="swatch"><i style="background:#F4EEE4"></i><span>文字 #F4EEE4</span><code>#F4EEE4</code></span>
+        <span class="swatch"><i style="background:#F0946A"></i><span>主色 #F0946A</span><code>#F0946A</code></span><span class="swatch"><i style="background:#7FC6A8"></i><span>辅色 #7FC6A8</span><code>#7FC6A8</code></span><span class="swatch"><i style="background:#CDB3E0"></i><span>第三 #CDB3E0</span><code>#CDB3E0</code></span>
+        <span class="swatch"><i style="background:#5FD08A"></i><span>成功 #5FD08A</span><code>#5FD08A</code></span><span class="swatch"><i style="background:#F2C14E"></i><span>注意 #F2C14E</span><code>#F2C14E</code></span><span class="swatch"><i style="background:#FF8A7A"></i><span>危险 #FF8A7A</span><code>#FF8A7A</code></span>
+      </div>
+    </div>
+    <div class="shots">
+      <h3>手机 · 浅色</h3>
+      <div class="phones light-shots">
+        <figure><img loading="lazy" src="warm-ochre/mobile-home-light.png" alt="暖纸 · 赭红 手机 home 浅色"><figcaption>工作台 · 浅色</figcaption></figure><figure><img loading="lazy" src="warm-ochre/mobile-needs-light.png" alt="暖纸 · 赭红 手机 needs 浅色"><figcaption>需要你 · 浅色</figcaption></figure><figure><img loading="lazy" src="warm-ochre/mobile-runs-light.png" alt="暖纸 · 赭红 手机 runs 浅色"><figcaption>运行 · 浅色</figcaption></figure><figure><img loading="lazy" src="warm-ochre/mobile-detail-light.png" alt="暖纸 · 赭红 手机 detail 浅色"><figcaption>任务详情 · 浅色</figcaption></figure>
+      </div>
+      <h3>手机 · 深色</h3>
+      <div class="phones dark-shots">
+        <figure><img loading="lazy" src="warm-ochre/mobile-home-dark.png" alt="暖纸 · 赭红 手机 home 深色"><figcaption>工作台 · 深色</figcaption></figure><figure><img loading="lazy" src="warm-ochre/mobile-needs-dark.png" alt="暖纸 · 赭红 手机 needs 深色"><figcaption>需要你 · 深色</figcaption></figure><figure><img loading="lazy" src="warm-ochre/mobile-runs-dark.png" alt="暖纸 · 赭红 手机 runs 深色"><figcaption>运行 · 深色</figcaption></figure><figure><img loading="lazy" src="warm-ochre/mobile-detail-dark.png" alt="暖纸 · 赭红 手机 detail 深色"><figcaption>任务详情 · 深色</figcaption></figure>
+      </div>
+      <h3>桌面工作台</h3>
+      <div class="desktops">
+        <figure><img loading="lazy" src="warm-ochre/desktop-light.png" alt="暖纸 · 赭红 桌面工作台 浅色"><figcaption>工作台 · 浅色</figcaption></figure>
+        <figure><img loading="lazy" src="warm-ochre/desktop-dark.png" alt="暖纸 · 赭红 桌面工作台 深色"><figcaption>工作台 · 深色</figcaption></figure>
+      </div>
+    </div>
+  </section>
+<section class="palette" id="cool-teal" data-palette="cool-teal">
+    <div class="palette-head">
+      <div><p class="index">方案 2 · cool-teal</p><h2>冷白 · 松石青</h2><p>冷白与松石青，清爽专注，带一点实验室的干净感。</p></div>
+      <a class="back" href="#top">返回顶部</a>
+    </div>
+    <div class="core">
+      <strong>浅色</strong>
+      <div class="swatches">
+        <span class="swatch"><i style="background:#F7FAFA"></i><span>底 #F7FAFA</span><code>#F7FAFA</code></span><span class="swatch"><i style="background:#FFFFFF"></i><span>卡片 #FFFFFF</span><code>#FFFFFF</code></span><span class="swatch"><i style="background:#12201F"></i><span>文字 #12201F</span><code>#12201F</code></span>
+        <span class="swatch"><i style="background:#0F6F72"></i><span>主色 #0F6F72</span><code>#0F6F72</code></span><span class="swatch"><i style="background:#3B5B9A"></i><span>辅色 #3B5B9A</span><code>#3B5B9A</code></span><span class="swatch"><i style="background:#8A5A7C"></i><span>第三 #8A5A7C</span><code>#8A5A7C</code></span>
+        <span class="swatch"><i style="background:#146C43"></i><span>成功 #146C43</span><code>#146C43</code></span><span class="swatch"><i style="background:#8A5A00"></i><span>注意 #8A5A00</span><code>#8A5A00</code></span><span class="swatch"><i style="background:#B3261E"></i><span>危险 #B3261E</span><code>#B3261E</code></span>
+      </div>
+    </div>
+    <div class="core">
+      <strong>深色</strong>
+      <div class="swatches">
+        <span class="swatch"><i style="background:#0C1212"></i><span>底 #0C1212</span><code>#0C1212</code></span><span class="swatch"><i style="background:#131C1C"></i><span>卡片 #131C1C</span><code>#131C1C</code></span><span class="swatch"><i style="background:#ECF4F3"></i><span>文字 #ECF4F3</span><code>#ECF4F3</code></span>
+        <span class="swatch"><i style="background:#5FD0CE"></i><span>主色 #5FD0CE</span><code>#5FD0CE</code></span><span class="swatch"><i style="background:#8FB4F2"></i><span>辅色 #8FB4F2</span><code>#8FB4F2</code></span><span class="swatch"><i style="background:#D6A0C4"></i><span>第三 #D6A0C4</span><code>#D6A0C4</code></span>
+        <span class="swatch"><i style="background:#5FD08A"></i><span>成功 #5FD08A</span><code>#5FD08A</code></span><span class="swatch"><i style="background:#F2C14E"></i><span>注意 #F2C14E</span><code>#F2C14E</code></span><span class="swatch"><i style="background:#FF8A7A"></i><span>危险 #FF8A7A</span><code>#FF8A7A</code></span>
+      </div>
+    </div>
+    <div class="shots">
+      <h3>手机 · 浅色</h3>
+      <div class="phones light-shots">
+        <figure><img loading="lazy" src="cool-teal/mobile-home-light.png" alt="冷白 · 松石青 手机 home 浅色"><figcaption>工作台 · 浅色</figcaption></figure><figure><img loading="lazy" src="cool-teal/mobile-needs-light.png" alt="冷白 · 松石青 手机 needs 浅色"><figcaption>需要你 · 浅色</figcaption></figure><figure><img loading="lazy" src="cool-teal/mobile-runs-light.png" alt="冷白 · 松石青 手机 runs 浅色"><figcaption>运行 · 浅色</figcaption></figure><figure><img loading="lazy" src="cool-teal/mobile-detail-light.png" alt="冷白 · 松石青 手机 detail 浅色"><figcaption>任务详情 · 浅色</figcaption></figure>
+      </div>
+      <h3>手机 · 深色</h3>
+      <div class="phones dark-shots">
+        <figure><img loading="lazy" src="cool-teal/mobile-home-dark.png" alt="冷白 · 松石青 手机 home 深色"><figcaption>工作台 · 深色</figcaption></figure><figure><img loading="lazy" src="cool-teal/mobile-needs-dark.png" alt="冷白 · 松石青 手机 needs 深色"><figcaption>需要你 · 深色</figcaption></figure><figure><img loading="lazy" src="cool-teal/mobile-runs-dark.png" alt="冷白 · 松石青 手机 runs 深色"><figcaption>运行 · 深色</figcaption></figure><figure><img loading="lazy" src="cool-teal/mobile-detail-dark.png" alt="冷白 · 松石青 手机 detail 深色"><figcaption>任务详情 · 深色</figcaption></figure>
+      </div>
+      <h3>桌面工作台</h3>
+      <div class="desktops">
+        <figure><img loading="lazy" src="cool-teal/desktop-light.png" alt="冷白 · 松石青 桌面工作台 浅色"><figcaption>工作台 · 浅色</figcaption></figure>
+        <figure><img loading="lazy" src="cool-teal/desktop-dark.png" alt="冷白 · 松石青 桌面工作台 深色"><figcaption>工作台 · 深色</figcaption></figure>
+      </div>
+    </div>
+  </section>
+<section class="palette" id="cream-indigo" data-palette="cream-indigo">
+    <div class="palette-head">
+      <div><p class="index">方案 3 · cream-indigo</p><h2>米白 · 靛蓝 + 梅紫</h2><p>奶油米白衬靛蓝，梅紫作第三层，温和而有编辑感。</p></div>
+      <a class="back" href="#top">返回顶部</a>
+    </div>
+    <div class="core">
+      <strong>浅色</strong>
+      <div class="swatches">
+        <span class="swatch"><i style="background:#FBF8F1"></i><span>底 #FBF8F1</span><code>#FBF8F1</code></span><span class="swatch"><i style="background:#FFFFFF"></i><span>卡片 #FFFFFF</span><code>#FFFFFF</code></span><span class="swatch"><i style="background:#1B1A26"></i><span>文字 #1B1A26</span><code>#1B1A26</code></span>
+        <span class="swatch"><i style="background:#2C4BB3"></i><span>主色 #2C4BB3</span><code>#2C4BB3</code></span><span class="swatch"><i style="background:#8B3E78"></i><span>辅色 #8B3E78</span><code>#8B3E78</code></span><span class="swatch"><i style="background:#8A5710"></i><span>第三 #8A5710</span><code>#8A5710</code></span>
+        <span class="swatch"><i style="background:#146C43"></i><span>成功 #146C43</span><code>#146C43</code></span><span class="swatch"><i style="background:#8A5A00"></i><span>注意 #8A5A00</span><code>#8A5A00</code></span><span class="swatch"><i style="background:#B3261E"></i><span>危险 #B3261E</span><code>#B3261E</code></span>
+      </div>
+    </div>
+    <div class="core">
+      <strong>深色</strong>
+      <div class="swatches">
+        <span class="swatch"><i style="background:#101018"></i><span>底 #101018</span><code>#101018</code></span><span class="swatch"><i style="background:#181826"></i><span>卡片 #181826</span><code>#181826</code></span><span class="swatch"><i style="background:#F1F0F8"></i><span>文字 #F1F0F8</span><code>#F1F0F8</code></span>
+        <span class="swatch"><i style="background:#8FA8FF"></i><span>主色 #8FA8FF</span><code>#8FA8FF</code></span><span class="swatch"><i style="background:#DBA0CC"></i><span>辅色 #DBA0CC</span><code>#DBA0CC</code></span><span class="swatch"><i style="background:#E4BC77"></i><span>第三 #E4BC77</span><code>#E4BC77</code></span>
+        <span class="swatch"><i style="background:#5FD08A"></i><span>成功 #5FD08A</span><code>#5FD08A</code></span><span class="swatch"><i style="background:#F2C14E"></i><span>注意 #F2C14E</span><code>#F2C14E</code></span><span class="swatch"><i style="background:#FF8A7A"></i><span>危险 #FF8A7A</span><code>#FF8A7A</code></span>
+      </div>
+    </div>
+    <div class="shots">
+      <h3>手机 · 浅色</h3>
+      <div class="phones light-shots">
+        <figure><img loading="lazy" src="cream-indigo/mobile-home-light.png" alt="米白 · 靛蓝 + 梅紫 手机 home 浅色"><figcaption>工作台 · 浅色</figcaption></figure><figure><img loading="lazy" src="cream-indigo/mobile-needs-light.png" alt="米白 · 靛蓝 + 梅紫 手机 needs 浅色"><figcaption>需要你 · 浅色</figcaption></figure><figure><img loading="lazy" src="cream-indigo/mobile-runs-light.png" alt="米白 · 靛蓝 + 梅紫 手机 runs 浅色"><figcaption>运行 · 浅色</figcaption></figure><figure><img loading="lazy" src="cream-indigo/mobile-detail-light.png" alt="米白 · 靛蓝 + 梅紫 手机 detail 浅色"><figcaption>任务详情 · 浅色</figcaption></figure>
+      </div>
+      <h3>手机 · 深色</h3>
+      <div class="phones dark-shots">
+        <figure><img loading="lazy" src="cream-indigo/mobile-home-dark.png" alt="米白 · 靛蓝 + 梅紫 手机 home 深色"><figcaption>工作台 · 深色</figcaption></figure><figure><img loading="lazy" src="cream-indigo/mobile-needs-dark.png" alt="米白 · 靛蓝 + 梅紫 手机 needs 深色"><figcaption>需要你 · 深色</figcaption></figure><figure><img loading="lazy" src="cream-indigo/mobile-runs-dark.png" alt="米白 · 靛蓝 + 梅紫 手机 runs 深色"><figcaption>运行 · 深色</figcaption></figure><figure><img loading="lazy" src="cream-indigo/mobile-detail-dark.png" alt="米白 · 靛蓝 + 梅紫 手机 detail 深色"><figcaption>任务详情 · 深色</figcaption></figure>
+      </div>
+      <h3>桌面工作台</h3>
+      <div class="desktops">
+        <figure><img loading="lazy" src="cream-indigo/desktop-light.png" alt="米白 · 靛蓝 + 梅紫 桌面工作台 浅色"><figcaption>工作台 · 浅色</figcaption></figure>
+        <figure><img loading="lazy" src="cream-indigo/desktop-dark.png" alt="米白 · 靛蓝 + 梅紫 桌面工作台 深色"><figcaption>工作台 · 深色</figcaption></figure>
+      </div>
+    </div>
+  </section>
+<section class="palette" id="gray-amber" data-palette="gray-amber">
+    <div class="palette-head">
+      <div><p class="index">方案 4 · gray-amber</p><h2>浅灰 · 琥珀</h2><p>中性浅灰配琥珀金，明快温暖但不喧闹。</p></div>
+      <a class="back" href="#top">返回顶部</a>
+    </div>
+    <div class="core">
+      <strong>浅色</strong>
+      <div class="swatches">
+        <span class="swatch"><i style="background:#F7F7F5"></i><span>底 #F7F7F5</span><code>#F7F7F5</code></span><span class="swatch"><i style="background:#FFFFFF"></i><span>卡片 #FFFFFF</span><code>#FFFFFF</code></span><span class="swatch"><i style="background:#1E1D1A"></i><span>文字 #1E1D1A</span><code>#1E1D1A</code></span>
+        <span class="swatch"><i style="background:#8E5A00"></i><span>主色 #8E5A00</span><code>#8E5A00</code></span><span class="swatch"><i style="background:#2E6360"></i><span>辅色 #2E6360</span><code>#2E6360</code></span><span class="swatch"><i style="background:#7A4A7F"></i><span>第三 #7A4A7F</span><code>#7A4A7F</code></span>
+        <span class="swatch"><i style="background:#146C43"></i><span>成功 #146C43</span><code>#146C43</code></span><span class="swatch"><i style="background:#8A5A00"></i><span>注意 #8A5A00</span><code>#8A5A00</code></span><span class="swatch"><i style="background:#B3261E"></i><span>危险 #B3261E</span><code>#B3261E</code></span>
+      </div>
+    </div>
+    <div class="core">
+      <strong>深色</strong>
+      <div class="swatches">
+        <span class="swatch"><i style="background:#11110F"></i><span>底 #11110F</span><code>#11110F</code></span><span class="swatch"><i style="background:#1A1917"></i><span>卡片 #1A1917</span><code>#1A1917</code></span><span class="swatch"><i style="background:#F3F1EB"></i><span>文字 #F3F1EB</span><code>#F3F1EB</code></span>
+        <span class="swatch"><i style="background:#F0BE63"></i><span>主色 #F0BE63</span><code>#F0BE63</code></span><span class="swatch"><i style="background:#7CC6C1"></i><span>辅色 #7CC6C1</span><code>#7CC6C1</code></span><span class="swatch"><i style="background:#D5A7DE"></i><span>第三 #D5A7DE</span><code>#D5A7DE</code></span>
+        <span class="swatch"><i style="background:#5FD08A"></i><span>成功 #5FD08A</span><code>#5FD08A</code></span><span class="swatch"><i style="background:#F2C14E"></i><span>注意 #F2C14E</span><code>#F2C14E</code></span><span class="swatch"><i style="background:#FF8A7A"></i><span>危险 #FF8A7A</span><code>#FF8A7A</code></span>
+      </div>
+    </div>
+    <div class="shots">
+      <h3>手机 · 浅色</h3>
+      <div class="phones light-shots">
+        <figure><img loading="lazy" src="gray-amber/mobile-home-light.png" alt="浅灰 · 琥珀 手机 home 浅色"><figcaption>工作台 · 浅色</figcaption></figure><figure><img loading="lazy" src="gray-amber/mobile-needs-light.png" alt="浅灰 · 琥珀 手机 needs 浅色"><figcaption>需要你 · 浅色</figcaption></figure><figure><img loading="lazy" src="gray-amber/mobile-runs-light.png" alt="浅灰 · 琥珀 手机 runs 浅色"><figcaption>运行 · 浅色</figcaption></figure><figure><img loading="lazy" src="gray-amber/mobile-detail-light.png" alt="浅灰 · 琥珀 手机 detail 浅色"><figcaption>任务详情 · 浅色</figcaption></figure>
+      </div>
+      <h3>手机 · 深色</h3>
+      <div class="phones dark-shots">
+        <figure><img loading="lazy" src="gray-amber/mobile-home-dark.png" alt="浅灰 · 琥珀 手机 home 深色"><figcaption>工作台 · 深色</figcaption></figure><figure><img loading="lazy" src="gray-amber/mobile-needs-dark.png" alt="浅灰 · 琥珀 手机 needs 深色"><figcaption>需要你 · 深色</figcaption></figure><figure><img loading="lazy" src="gray-amber/mobile-runs-dark.png" alt="浅灰 · 琥珀 手机 runs 深色"><figcaption>运行 · 深色</figcaption></figure><figure><img loading="lazy" src="gray-amber/mobile-detail-dark.png" alt="浅灰 · 琥珀 手机 detail 深色"><figcaption>任务详情 · 深色</figcaption></figure>
+      </div>
+      <h3>桌面工作台</h3>
+      <div class="desktops">
+        <figure><img loading="lazy" src="gray-amber/desktop-light.png" alt="浅灰 · 琥珀 桌面工作台 浅色"><figcaption>工作台 · 浅色</figcaption></figure>
+        <figure><img loading="lazy" src="gray-amber/desktop-dark.png" alt="浅灰 · 琥珀 桌面工作台 深色"><figcaption>工作台 · 深色</figcaption></figure>
+      </div>
+    </div>
+  </section>
+<section class="palette" id="ink-coral" data-palette="ink-coral">
+    <div class="palette-head">
+      <div><p class="index">方案 5 · ink-coral</p><h2>深墨 · 珊瑚</h2><p>冷墨灰底上的珊瑚色，安静里带一点锐气。</p></div>
+      <a class="back" href="#top">返回顶部</a>
+    </div>
+    <div class="core">
+      <strong>浅色</strong>
+      <div class="swatches">
+        <span class="swatch"><i style="background:#F6F7F8"></i><span>底 #F6F7F8</span><code>#F6F7F8</code></span><span class="swatch"><i style="background:#FFFFFF"></i><span>卡片 #FFFFFF</span><code>#FFFFFF</code></span><span class="swatch"><i style="background:#161A20"></i><span>文字 #161A20</span><code>#161A20</code></span>
+        <span class="swatch"><i style="background:#B43E2E"></i><span>主色 #B43E2E</span><code>#B43E2E</code></span><span class="swatch"><i style="background:#2D5E8C"></i><span>辅色 #2D5E8C</span><code>#2D5E8C</code></span><span class="swatch"><i style="background:#6E5A8A"></i><span>第三 #6E5A8A</span><code>#6E5A8A</code></span>
+        <span class="swatch"><i style="background:#146C43"></i><span>成功 #146C43</span><code>#146C43</code></span><span class="swatch"><i style="background:#8A5A00"></i><span>注意 #8A5A00</span><code>#8A5A00</code></span><span class="swatch"><i style="background:#B3261E"></i><span>危险 #B3261E</span><code>#B3261E</code></span>
+      </div>
+    </div>
+    <div class="core">
+      <strong>深色</strong>
+      <div class="swatches">
+        <span class="swatch"><i style="background:#0B0D11"></i><span>底 #0B0D11</span><code>#0B0D11</code></span><span class="swatch"><i style="background:#12151B"></i><span>卡片 #12151B</span><code>#12151B</code></span><span class="swatch"><i style="background:#EEF1F5"></i><span>文字 #EEF1F5</span><code>#EEF1F5</code></span>
+        <span class="swatch"><i style="background:#FF8E7A"></i><span>主色 #FF8E7A</span><code>#FF8E7A</code></span><span class="swatch"><i style="background:#86B6E6"></i><span>辅色 #86B6E6</span><code>#86B6E6</code></span><span class="swatch"><i style="background:#B9A7E0"></i><span>第三 #B9A7E0</span><code>#B9A7E0</code></span>
+        <span class="swatch"><i style="background:#5FD08A"></i><span>成功 #5FD08A</span><code>#5FD08A</code></span><span class="swatch"><i style="background:#F2C14E"></i><span>注意 #F2C14E</span><code>#F2C14E</code></span><span class="swatch"><i style="background:#FF8A7A"></i><span>危险 #FF8A7A</span><code>#FF8A7A</code></span>
+      </div>
+    </div>
+    <div class="shots">
+      <h3>手机 · 浅色</h3>
+      <div class="phones light-shots">
+        <figure><img loading="lazy" src="ink-coral/mobile-home-light.png" alt="深墨 · 珊瑚 手机 home 浅色"><figcaption>工作台 · 浅色</figcaption></figure><figure><img loading="lazy" src="ink-coral/mobile-needs-light.png" alt="深墨 · 珊瑚 手机 needs 浅色"><figcaption>需要你 · 浅色</figcaption></figure><figure><img loading="lazy" src="ink-coral/mobile-runs-light.png" alt="深墨 · 珊瑚 手机 runs 浅色"><figcaption>运行 · 浅色</figcaption></figure><figure><img loading="lazy" src="ink-coral/mobile-detail-light.png" alt="深墨 · 珊瑚 手机 detail 浅色"><figcaption>任务详情 · 浅色</figcaption></figure>
+      </div>
+      <h3>手机 · 深色</h3>
+      <div class="phones dark-shots">
+        <figure><img loading="lazy" src="ink-coral/mobile-home-dark.png" alt="深墨 · 珊瑚 手机 home 深色"><figcaption>工作台 · 深色</figcaption></figure><figure><img loading="lazy" src="ink-coral/mobile-needs-dark.png" alt="深墨 · 珊瑚 手机 needs 深色"><figcaption>需要你 · 深色</figcaption></figure><figure><img loading="lazy" src="ink-coral/mobile-runs-dark.png" alt="深墨 · 珊瑚 手机 runs 深色"><figcaption>运行 · 深色</figcaption></figure><figure><img loading="lazy" src="ink-coral/mobile-detail-dark.png" alt="深墨 · 珊瑚 手机 detail 深色"><figcaption>任务详情 · 深色</figcaption></figure>
+      </div>
+      <h3>桌面工作台</h3>
+      <div class="desktops">
+        <figure><img loading="lazy" src="ink-coral/desktop-light.png" alt="深墨 · 珊瑚 桌面工作台 浅色"><figcaption>工作台 · 浅色</figcaption></figure>
+        <figure><img loading="lazy" src="ink-coral/desktop-dark.png" alt="深墨 · 珊瑚 桌面工作台 深色"><figcaption>工作台 · 深色</figcaption></figure>
+      </div>
+    </div>
+  </section>
+<section class="palette" id="muted-forest" data-palette="muted-forest">
+    <div class="palette-head">
+      <div><p class="index">方案 6 · muted-forest</p><h2>低饱和森绿</h2><p>雾感灰绿与苔藓主色，自然、克制、耐看。</p></div>
+      <a class="back" href="#top">返回顶部</a>
+    </div>
+    <div class="core">
+      <strong>浅色</strong>
+      <div class="swatches">
+        <span class="swatch"><i style="background:#F6F8F4"></i><span>底 #F6F8F4</span><code>#F6F8F4</code></span><span class="swatch"><i style="background:#FFFFFF"></i><span>卡片 #FFFFFF</span><code>#FFFFFF</code></span><span class="swatch"><i style="background:#161D16"></i><span>文字 #161D16</span><code>#161D16</code></span>
+        <span class="swatch"><i style="background:#2F6B43"></i><span>主色 #2F6B43</span><code>#2F6B43</code></span><span class="swatch"><i style="background:#6A5A3A"></i><span>辅色 #6A5A3A</span><code>#6A5A3A</code></span><span class="swatch"><i style="background:#4F5E7A"></i><span>第三 #4F5E7A</span><code>#4F5E7A</code></span>
+        <span class="swatch"><i style="background:#146C43"></i><span>成功 #146C43</span><code>#146C43</code></span><span class="swatch"><i style="background:#8A5A00"></i><span>注意 #8A5A00</span><code>#8A5A00</code></span><span class="swatch"><i style="background:#B3261E"></i><span>危险 #B3261E</span><code>#B3261E</code></span>
+      </div>
+    </div>
+    <div class="core">
+      <strong>深色</strong>
+      <div class="swatches">
+        <span class="swatch"><i style="background:#0C110D"></i><span>底 #0C110D</span><code>#0C110D</code></span><span class="swatch"><i style="background:#131A14"></i><span>卡片 #131A14</span><code>#131A14</code></span><span class="swatch"><i style="background:#EEF4EC"></i><span>文字 #EEF4EC</span><code>#EEF4EC</code></span>
+        <span class="swatch"><i style="background:#7FC48F"></i><span>主色 #7FC48F</span><code>#7FC48F</code></span><span class="swatch"><i style="background:#D2BD8A"></i><span>辅色 #D2BD8A</span><code>#D2BD8A</code></span><span class="swatch"><i style="background:#9FB4DA"></i><span>第三 #9FB4DA</span><code>#9FB4DA</code></span>
+        <span class="swatch"><i style="background:#5FD08A"></i><span>成功 #5FD08A</span><code>#5FD08A</code></span><span class="swatch"><i style="background:#F2C14E"></i><span>注意 #F2C14E</span><code>#F2C14E</code></span><span class="swatch"><i style="background:#FF8A7A"></i><span>危险 #FF8A7A</span><code>#FF8A7A</code></span>
+      </div>
+    </div>
+    <div class="shots">
+      <h3>手机 · 浅色</h3>
+      <div class="phones light-shots">
+        <figure><img loading="lazy" src="muted-forest/mobile-home-light.png" alt="低饱和森绿 手机 home 浅色"><figcaption>工作台 · 浅色</figcaption></figure><figure><img loading="lazy" src="muted-forest/mobile-needs-light.png" alt="低饱和森绿 手机 needs 浅色"><figcaption>需要你 · 浅色</figcaption></figure><figure><img loading="lazy" src="muted-forest/mobile-runs-light.png" alt="低饱和森绿 手机 runs 浅色"><figcaption>运行 · 浅色</figcaption></figure><figure><img loading="lazy" src="muted-forest/mobile-detail-light.png" alt="低饱和森绿 手机 detail 浅色"><figcaption>任务详情 · 浅色</figcaption></figure>
+      </div>
+      <h3>手机 · 深色</h3>
+      <div class="phones dark-shots">
+        <figure><img loading="lazy" src="muted-forest/mobile-home-dark.png" alt="低饱和森绿 手机 home 深色"><figcaption>工作台 · 深色</figcaption></figure><figure><img loading="lazy" src="muted-forest/mobile-needs-dark.png" alt="低饱和森绿 手机 needs 深色"><figcaption>需要你 · 深色</figcaption></figure><figure><img loading="lazy" src="muted-forest/mobile-runs-dark.png" alt="低饱和森绿 手机 runs 深色"><figcaption>运行 · 深色</figcaption></figure><figure><img loading="lazy" src="muted-forest/mobile-detail-dark.png" alt="低饱和森绿 手机 detail 深色"><figcaption>任务详情 · 深色</figcaption></figure>
+      </div>
+      <h3>桌面工作台</h3>
+      <div class="desktops">
+        <figure><img loading="lazy" src="muted-forest/desktop-light.png" alt="低饱和森绿 桌面工作台 浅色"><figcaption>工作台 · 浅色</figcaption></figure>
+        <figure><img loading="lazy" src="muted-forest/desktop-dark.png" alt="低饱和森绿 桌面工作台 深色"><figcaption>工作台 · 深色</figcaption></figure>
+      </div>
+    </div>
+  </section>
+<section class="palette" id="sea-salt" data-palette="sea-salt">
+    <div class="palette-head">
+      <div><p class="index">方案 7 · sea-salt</p><h2>海盐蓝灰</h2><p>蓝灰底与雾蓝主色，冷静通透，适合长时间阅读。</p></div>
+      <a class="back" href="#top">返回顶部</a>
+    </div>
+    <div class="core">
+      <strong>浅色</strong>
+      <div class="swatches">
+        <span class="swatch"><i style="background:#F5F7F9"></i><span>底 #F5F7F9</span><code>#F5F7F9</code></span><span class="swatch"><i style="background:#FFFFFF"></i><span>卡片 #FFFFFF</span><code>#FFFFFF</code></span><span class="swatch"><i style="background:#141C24"></i><span>文字 #141C24</span><code>#141C24</code></span>
+        <span class="swatch"><i style="background:#2C628A"></i><span>主色 #2C628A</span><code>#2C628A</code></span><span class="swatch"><i style="background:#3F6B5C"></i><span>辅色 #3F6B5C</span><code>#3F6B5C</code></span><span class="swatch"><i style="background:#7A5F86"></i><span>第三 #7A5F86</span><code>#7A5F86</code></span>
+        <span class="swatch"><i style="background:#146C43"></i><span>成功 #146C43</span><code>#146C43</code></span><span class="swatch"><i style="background:#8A5A00"></i><span>注意 #8A5A00</span><code>#8A5A00</code></span><span class="swatch"><i style="background:#B3261E"></i><span>危险 #B3261E</span><code>#B3261E</code></span>
+      </div>
+    </div>
+    <div class="core">
+      <strong>深色</strong>
+      <div class="swatches">
+        <span class="swatch"><i style="background:#0A1117"></i><span>底 #0A1117</span><code>#0A1117</code></span><span class="swatch"><i style="background:#111A22"></i><span>卡片 #111A22</span><code>#111A22</code></span><span class="swatch"><i style="background:#EAF1F6"></i><span>文字 #EAF1F6</span><code>#EAF1F6</code></span>
+        <span class="swatch"><i style="background:#7DB8E0"></i><span>主色 #7DB8E0</span><code>#7DB8E0</code></span><span class="swatch"><i style="background:#8DC7B4"></i><span>辅色 #8DC7B4</span><code>#8DC7B4</code></span><span class="swatch"><i style="background:#CBAEDC"></i><span>第三 #CBAEDC</span><code>#CBAEDC</code></span>
+        <span class="swatch"><i style="background:#5FD08A"></i><span>成功 #5FD08A</span><code>#5FD08A</code></span><span class="swatch"><i style="background:#F2C14E"></i><span>注意 #F2C14E</span><code>#F2C14E</code></span><span class="swatch"><i style="background:#FF8A7A"></i><span>危险 #FF8A7A</span><code>#FF8A7A</code></span>
+      </div>
+    </div>
+    <div class="shots">
+      <h3>手机 · 浅色</h3>
+      <div class="phones light-shots">
+        <figure><img loading="lazy" src="sea-salt/mobile-home-light.png" alt="海盐蓝灰 手机 home 浅色"><figcaption>工作台 · 浅色</figcaption></figure><figure><img loading="lazy" src="sea-salt/mobile-needs-light.png" alt="海盐蓝灰 手机 needs 浅色"><figcaption>需要你 · 浅色</figcaption></figure><figure><img loading="lazy" src="sea-salt/mobile-runs-light.png" alt="海盐蓝灰 手机 runs 浅色"><figcaption>运行 · 浅色</figcaption></figure><figure><img loading="lazy" src="sea-salt/mobile-detail-light.png" alt="海盐蓝灰 手机 detail 浅色"><figcaption>任务详情 · 浅色</figcaption></figure>
+      </div>
+      <h3>手机 · 深色</h3>
+      <div class="phones dark-shots">
+        <figure><img loading="lazy" src="sea-salt/mobile-home-dark.png" alt="海盐蓝灰 手机 home 深色"><figcaption>工作台 · 深色</figcaption></figure><figure><img loading="lazy" src="sea-salt/mobile-needs-dark.png" alt="海盐蓝灰 手机 needs 深色"><figcaption>需要你 · 深色</figcaption></figure><figure><img loading="lazy" src="sea-salt/mobile-runs-dark.png" alt="海盐蓝灰 手机 runs 深色"><figcaption>运行 · 深色</figcaption></figure><figure><img loading="lazy" src="sea-salt/mobile-detail-dark.png" alt="海盐蓝灰 手机 detail 深色"><figcaption>任务详情 · 深色</figcaption></figure>
+      </div>
+      <h3>桌面工作台</h3>
+      <div class="desktops">
+        <figure><img loading="lazy" src="sea-salt/desktop-light.png" alt="海盐蓝灰 桌面工作台 浅色"><figcaption>工作台 · 浅色</figcaption></figure>
+        <figure><img loading="lazy" src="sea-salt/desktop-dark.png" alt="海盐蓝灰 桌面工作台 深色"><figcaption>工作台 · 深色</figcaption></figure>
+      </div>
+    </div>
+  </section>
+<section class="palette" id="sand-burgundy" data-palette="sand-burgundy">
+    <div class="palette-head">
+      <div><p class="index">方案 8 · sand-burgundy</p><h2>暖沙 · 酒红</h2><p>沙色暖底配酒红，成熟典雅，偏杂志编辑气质。</p></div>
+      <a class="back" href="#top">返回顶部</a>
+    </div>
+    <div class="core">
+      <strong>浅色</strong>
+      <div class="swatches">
+        <span class="swatch"><i style="background:#F9F5EF"></i><span>底 #F9F5EF</span><code>#F9F5EF</code></span><span class="swatch"><i style="background:#FFFFFF"></i><span>卡片 #FFFFFF</span><code>#FFFFFF</code></span><span class="swatch"><i style="background:#201915"></i><span>文字 #201915</span><code>#201915</code></span>
+        <span class="swatch"><i style="background:#8A2E43"></i><span>主色 #8A2E43</span><code>#8A2E43</code></span><span class="swatch"><i style="background:#3F5E6B"></i><span>辅色 #3F5E6B</span><code>#3F5E6B</code></span><span class="swatch"><i style="background:#775718"></i><span>第三 #775718</span><code>#775718</code></span>
+        <span class="swatch"><i style="background:#146C43"></i><span>成功 #146C43</span><code>#146C43</code></span><span class="swatch"><i style="background:#8A5A00"></i><span>注意 #8A5A00</span><code>#8A5A00</code></span><span class="swatch"><i style="background:#B3261E"></i><span>危险 #B3261E</span><code>#B3261E</code></span>
+      </div>
+    </div>
+    <div class="core">
+      <strong>深色</strong>
+      <div class="swatches">
+        <span class="swatch"><i style="background:#130F0D"></i><span>底 #130F0D</span><code>#130F0D</code></span><span class="swatch"><i style="background:#1C1613"></i><span>卡片 #1C1613</span><code>#1C1613</code></span><span class="swatch"><i style="background:#F3ECE4"></i><span>文字 #F3ECE4</span><code>#F3ECE4</code></span>
+        <span class="swatch"><i style="background:#E58FA3"></i><span>主色 #E58FA3</span><code>#E58FA3</code></span><span class="swatch"><i style="background:#8FB8C4"></i><span>辅色 #8FB8C4</span><code>#8FB8C4</code></span><span class="swatch"><i style="background:#DEC089"></i><span>第三 #DEC089</span><code>#DEC089</code></span>
+        <span class="swatch"><i style="background:#5FD08A"></i><span>成功 #5FD08A</span><code>#5FD08A</code></span><span class="swatch"><i style="background:#F2C14E"></i><span>注意 #F2C14E</span><code>#F2C14E</code></span><span class="swatch"><i style="background:#FF8A7A"></i><span>危险 #FF8A7A</span><code>#FF8A7A</code></span>
+      </div>
+    </div>
+    <div class="shots">
+      <h3>手机 · 浅色</h3>
+      <div class="phones light-shots">
+        <figure><img loading="lazy" src="sand-burgundy/mobile-home-light.png" alt="暖沙 · 酒红 手机 home 浅色"><figcaption>工作台 · 浅色</figcaption></figure><figure><img loading="lazy" src="sand-burgundy/mobile-needs-light.png" alt="暖沙 · 酒红 手机 needs 浅色"><figcaption>需要你 · 浅色</figcaption></figure><figure><img loading="lazy" src="sand-burgundy/mobile-runs-light.png" alt="暖沙 · 酒红 手机 runs 浅色"><figcaption>运行 · 浅色</figcaption></figure><figure><img loading="lazy" src="sand-burgundy/mobile-detail-light.png" alt="暖沙 · 酒红 手机 detail 浅色"><figcaption>任务详情 · 浅色</figcaption></figure>
+      </div>
+      <h3>手机 · 深色</h3>
+      <div class="phones dark-shots">
+        <figure><img loading="lazy" src="sand-burgundy/mobile-home-dark.png" alt="暖沙 · 酒红 手机 home 深色"><figcaption>工作台 · 深色</figcaption></figure><figure><img loading="lazy" src="sand-burgundy/mobile-needs-dark.png" alt="暖沙 · 酒红 手机 needs 深色"><figcaption>需要你 · 深色</figcaption></figure><figure><img loading="lazy" src="sand-burgundy/mobile-runs-dark.png" alt="暖沙 · 酒红 手机 runs 深色"><figcaption>运行 · 深色</figcaption></figure><figure><img loading="lazy" src="sand-burgundy/mobile-detail-dark.png" alt="暖沙 · 酒红 手机 detail 深色"><figcaption>任务详情 · 深色</figcaption></figure>
+      </div>
+      <h3>桌面工作台</h3>
+      <div class="desktops">
+        <figure><img loading="lazy" src="sand-burgundy/desktop-light.png" alt="暖沙 · 酒红 桌面工作台 浅色"><figcaption>工作台 · 浅色</figcaption></figure>
+        <figure><img loading="lazy" src="sand-burgundy/desktop-dark.png" alt="暖沙 · 酒红 桌面工作台 深色"><figcaption>工作台 · 深色</figcaption></figure>
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>

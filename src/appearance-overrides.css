@@ -13,14 +13,6 @@ html[data-theme="dark"] .data-table th { background: var(--surface-2); border-bo
 html[data-theme="dark"] .data-table td { border-bottom-color: var(--line); }
 html[data-theme="dark"] .data-table tbody tr:hover { background: var(--surface-2); }
 @media print { html[data-theme="dark"] :where(.sidebar,.topbar,.run-panel,.modal,.metric-card,.data-table,.explore-box) { background: var(--surface-1); color: var(--text-1); } }
-@media print {
-  html[data-theme="dark"] {
-    color-scheme: light;
-    --surface-0: #f6f4ef; --surface-1: #ffffff; --surface-2: #ffffff; --surface-3: #ece7de;
-    --line: #e6e0d5; --line-strong: #cfc6b7; --text-1: #1f1b17; --text-2: #585047; --text-3: #655c52;
-    --accent: #1d4ed8; --accent-on: #ffffff; --accent-soft: #e8eeff;
-  }
-}
 html[data-theme="dark"] .project-select,
 html[data-theme="dark"] .agent-intro,
 html[data-theme="dark"] .agent-composer,
@@ -55,7 +47,15 @@ html[data-theme="dark"] .appearance-segment button.selected { background: var(--
   html[data-theme] .rex-trend-svg [stroke="#3f6f9e"] { stroke: var(--chart-2); }
   html[data-theme] .rex-trend-svg [fill="#3f6f9e"] { fill: var(--chart-2); }
   html[data-theme] .rex-trend-svg [stroke="#a8802f"] { stroke: var(--chart-3); }
-  html[data-theme] .rex-trend-svg [stroke="#3f6f9e"] { stroke: var(--chart-2); }
+  html[data-theme] .rex-trend-svg [fill="#a8802f"] { fill: var(--chart-3); }
+  html[data-theme] .rex-trend-svg [stroke="#8a6d3b"],
+  html[data-theme] .rex-trend-svg [stroke="#9a7b46"] { stroke: var(--chart-4); }
+  html[data-theme] .rex-trend-svg [fill="#8a6d3b"],
+  html[data-theme] .rex-trend-svg [fill="#9a7b46"] { fill: var(--chart-4); }
+  html[data-theme] .rex-trend-svg [stroke="#5d6575"],
+  html[data-theme] .rex-trend-svg [stroke="#5c6675"] { stroke: var(--chart-5); }
+  html[data-theme] .rex-trend-svg [fill="#5d6575"],
+  html[data-theme] .rex-trend-svg [fill="#5c6675"] { fill: var(--chart-5); }
   html[data-theme] .rex-trend-svg circle[fill="#ffffff"] { fill: var(--surface-1); }
   html[data-theme] .rex-trend-svg .rex-active-guide { stroke: var(--chart-axis); }
   html[data-theme] .rex-brush svg rect:first-of-type { fill: var(--surface-2); }
@@ -91,8 +91,19 @@ html[data-theme="dark"] .appearance-segment button.selected { background: var(--
   html[data-theme] .op-chart-scroll svg [stroke="#3f6f9e"] { stroke: var(--chart-2); }
   html[data-theme] .op-chart-scroll svg [fill="#a8802f"] { fill: var(--chart-3); }
   html[data-theme] .op-chart-scroll svg [stroke="#a8802f"] { stroke: var(--chart-3); }
+  html[data-theme] .op-chart-scroll svg [fill="#8a6d3b"],
+  html[data-theme] .op-chart-scroll svg [fill="#9a7b46"] { fill: var(--chart-4); }
+  html[data-theme] .op-chart-scroll svg [stroke="#8a6d3b"],
+  html[data-theme] .op-chart-scroll svg [stroke="#9a7b46"] { stroke: var(--chart-4); }
+  html[data-theme] .op-chart-scroll svg [fill="#5d6575"],
+  html[data-theme] .op-chart-scroll svg [fill="#5c6675"] { fill: var(--chart-5); }
+  html[data-theme] .op-chart-scroll svg [stroke="#5d6575"],
+  html[data-theme] .op-chart-scroll svg [stroke="#5c6675"] { stroke: var(--chart-5); }
   html[data-theme] .op-chart-scroll svg path[fill="rgba(31,122,82,0.12)"] { fill: var(--chart-1-soft); }
+  html[data-theme] .op-chart-scroll svg path[fill="rgba(63,111,158,0.14)"] { fill: var(--chart-2-soft); }
   html[data-theme] .op-chart-scroll svg path[fill="rgba(168,128,47,0.14)"] { fill: var(--chart-3-soft); }
+  html[data-theme] .op-chart-scroll svg path[fill="rgba(154,123,70,0.16)"] { fill: var(--chart-4-soft); }
+  html[data-theme] .op-chart-scroll svg path[fill="rgba(93,101,117,0.16)"] { fill: var(--chart-5-soft); }
   html[data-theme] .op-chart-scroll svg circle[fill="#ffffff"] { fill: var(--surface-1); }
 }
 html:not([data-appearance-ready]) *, html:not([data-appearance-ready]) *::before, html:not([data-appearance-ready]) *::after { transition: none !important; }
@@ -140,7 +151,7 @@ html[data-view] :is(button,a,input,textarea,select):focus-visible { outline: 2px
 html[data-view] .page-toolbar { min-height: var(--toolbar-h); height: auto; padding-top: 6px; padding-bottom: 6px; position: sticky; top: var(--topbar-h, 62px); z-index: 9; background: var(--surface-0); border-bottom: 1px solid var(--line); }
 html[data-theme="light"] :where(.sidebar,.topbar,.run-panel,.explore-box,.upload-zone,.skill-explainer,.agent-intro) { background: var(--surface-1); }
 html[data-theme="light"] .upload-zone.dragging { background: var(--surface-3); }
-/* 屏幕文字统一为黑白；主要按钮及其子元素使用反色。 */
+/* 主按钮使用实心强调色与反色文字；其余按钮走描边或淡底。 */
 @media screen {
   html[data-theme] :is(.button.primary,.explore-submit,.send-button,.skip-link),
   html[data-theme] :is(.button.primary,.explore-submit,.send-button,.skip-link) :not(svg):not(path) {
@@ -156,3 +167,40 @@ html[data-theme="light"] .upload-zone.dragging { background: var(--surface-3); }
   html[data-theme="dark"] :where(.rex-export-actions button,.rex-range-form input[type=date],.rex-annotation-form input,.rex-annotation-form textarea,.rex-applied,.rex-applied.pending,.rex-day-tooltip,.rex-tag,.rex-compare-choice,.segmented.small,.step-indicator,.timeline-step.completed .step-indicator,.timeline-step.skipped .step-indicator,.progress-track,.agent-status>span,.agent-completion-note,.report-ready,.ready-icon,.finding-icon.neutral,.finding-icon.positive,.finding-icon.warning,.retention-legend i,.evidence>span,.nav-count,.sidebar-new kbd,.project-icon,.avatar,.topbar-avatar,.topbar-divider,.page-heading-decoration,.credit-card,.credit-line,.onboarding-step) { background: var(--surface-2); color: var(--text-1); border-color: var(--line-strong); }
   html[data-theme="dark"] .onboarding-checklist .is-complete .onboarding-step { background: var(--accent); color: var(--accent-on); }
 }
+
+/* 3.1 桌面端按四条规则收口：间距只落 4/8/12/16/24/32 刻度；数字用等宽体 + tabular-nums；
+   强调色只做选中/主操作信号；页面标题、正文与卡片共用同一左缘。 */
+html[data-view] .sa-page {
+  padding: var(--space-6) clamp(var(--space-4), 4vw, var(--space-6)) var(--space-8);
+}
+html[data-view] .sa-page-head {
+  gap: var(--space-4);
+  padding: var(--space-4) 0;
+  margin-bottom: var(--space-5);
+}
+html[data-view] .sa-page-head > div { gap: var(--space-1); }
+@media (max-width: 760px) {
+  html[data-view] .sa-page { padding: var(--space-4) var(--space-4) var(--space-7); }
+}
+html[data-theme] :is(
+  .sa-shell time,
+  .sa-tab-count, .sa-nav-count, .sa-rail-group-count, .sa-lane-count,
+  .sa-tp-timer, .sa-tp-orch-count, .sa-conv-usage-meta, .sa-turn-usage,
+  .sa-run-usage, .sa-tool-usage, .sa-statusbar-live, .sa-recent-time,
+  .sa-eval-report-time, .sa-roster-stats, .sa-deck-stats, .sa-conv-usage-num,
+  .sa-count, .metric-value, .hub-nav-count, .hub-badge, .share-metric,
+  .pj-overview-stat, .rv-line-count, .ws-diff-num, .credit-balance
+) {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+html[data-theme] :is(
+  .sa-tab-count, .sa-nav-count, .sa-rail-group-count, .sa-lane-count,
+  .sa-tp-timer, .sa-tp-orch-count, .sa-conv-usage-meta, .sa-turn-usage,
+  .sa-run-usage, .sa-tool-usage, .sa-count, .sa-recent-time,
+  .sa-eval-report-time, .sa-conv-usage-num, .hub-nav-count, .hub-badge, .share-metric
+) {
+  font-family: var(--sa-font-mono);
+  letter-spacing: 0;
+}
+html[data-theme] ::selection { background: var(--accent-soft); color: var(--text-1); }

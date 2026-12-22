@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Pause, Play, Plus, RefreshCw, X } from 'lucide-react';
+import { History, Pause, Play, Plus, RefreshCw } from 'lucide-react';
 import { mobileApi } from './mobile-api';
-import { time } from './display';
-import type { MobileProject, MobileRoutine, MobileRoutineSchedule } from './types';
+import { statusNames, time } from './display';
+import { Sheet } from './components/MobileUi';
+import type { MobileProject, MobileRoutine, MobileRoutineRun, MobileRoutineSchedule } from './types';
 import { buildBeijingDateSchedule, defaultRoutineDate, formatWallClock } from '../routine-time';
 
 export type RoutineExecutor = { id: string; name: string };
@@ -29,6 +30,10 @@ export function MobileRoutines({ token, projects, executors, onToast }: {
   const [busy, setBusy] = useState('');
   const [creating, setCreating] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [historyFor, setHistoryFor] = useState<MobileRoutine | null>(null);
+  const [historyRuns, setHistoryRuns] = useState<MobileRoutineRun[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
   const [name, setName] = useState('');
   const [projectId, setProjectId] = useState(projects[0]?.id || '');
   const [executorId, setExecutorId] = useState(executorOptions[0].id);
@@ -75,6 +80,15 @@ export function MobileRoutines({ token, projects, executors, onToast }: {
     finally { setBusy(''); }
   };
 
+  const openHistory = async (row: MobileRoutine) => {
+    setHistoryFor(row); setHistoryRuns([]); setHistoryError(''); setHistoryLoading(true);
+    try {
+      const result = await mobileApi.routineRuns(token, row.id, 5);
+      setHistoryRuns(result.runs || []);
+    } catch (error) { setHistoryError((error as Error).message || '读取运行历史失败'); }
+    finally { setHistoryLoading(false); }
+  };
+
   const canPublish = Boolean(name.trim() && projectId && executorId && prompt.trim()
     && (scheduleKind === 'interval' ? Number.isFinite(intervalMinutes) && intervalMinutes >= 5 : dateSchedule?.ok));
   const publish = async (event: React.FormEvent) => {
@@ -101,10 +115,11 @@ export function MobileRoutines({ token, projects, executors, onToast }: {
       <span className="mob-routine-count">{loading && !rows.length ? '读取中…' : `${rows.length} 个定时任务`}</span>
       <div className="mob-routine-tools">
         <button type="button" className="mob-icon mob-routine-refresh" aria-label="刷新定时任务" disabled={loading} onClick={() => void load()}><RefreshCw size={16} className={loading ? 'mob-spin' : ''} /></button>
-        <button type="button" className="mob-primary mob-routine-new" disabled={!projects.length} onClick={() => setCreating(value => !value)}>{creating ? <X size={15} /> : <Plus size={15} />}{creating ? '取消' : '新建'}</button>
+        <button type="button" className="mob-primary mob-routine-new" disabled={!projects.length} onClick={() => setCreating(true)}><Plus size={15} />新建</button>
       </div>
     </div>
-    {creating && <form className="mob-routine-form" onSubmit={publish}>
+    {creating && <Sheet title="新建定时任务" subtitle="发布后只创建建议工单，批准后才执行" onClose={() => setCreating(false)}>
+      <form className="mob-routine-form" onSubmit={publish}>
       <div className="mob-routine-grid">
         <label className="wide">名称<input value={name} maxLength={80} placeholder="例如：每日项目巡检" onChange={event => setName(event.target.value)} /></label>
         <label>项目<select value={projectId} onChange={event => setProjectId(event.target.value)}>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
@@ -120,24 +135,40 @@ export function MobileRoutines({ token, projects, executors, onToast }: {
         <button type="button" className="mob-secondary" onClick={() => setCreating(false)}>取消</button>
         <button type="submit" className="mob-primary" disabled={!canPublish || saving}>{saving ? '发布中…' : '发布任务'}</button>
       </div>
-    </form>}
+      </form>
+    </Sheet>}
     {loading && !rows.length ? <div className="mob-skeleton is-card" /> : null}
     {!loading && !rows.length ? <p className="mob-empty-inline">{projects.length ? '还没有定时任务，点「新建」发布一个。' : '还没有可用项目，先在电脑端导入工作文件夹。'}</p> : null}
     <ul className="mob-routine-list">{rows.map(row => {
       const project = projects.find(item => item.id === row.projectId)?.name || '';
       const next = row.nextAt ? `下次 ${time(row.nextAt)}`.replace(' ', '\u00a0') : '';
-      const meta = [project, scheduleText(row.schedule), next].filter(Boolean);
       return <li key={row.id} className="mob-routine">
         <div className="mob-routine-main">
           <strong>{row.name}</strong>
-          <small className="mob-routine-meta">{meta.map(part => <span key={part}>{part}</span>)}</small>
+          <small className="mob-routine-meta">
+            {project && <span>{project}</span>}
+            <span className="mob-num">{scheduleText(row.schedule)}</span>
+            {next && <span className="mob-num">{next}</span>}
+          </small>
           {row.lastError ? <small className="mob-routine-error">{row.lastError}</small> : null}
         </div>
         <div className="mob-routine-actions">
           <button type="button" className="mob-link mob-routine-run" disabled={busy === row.id} onClick={() => void run(row)}><Play size={14} />运行</button>
           <button type="button" className="mob-link" disabled={busy === row.id} onClick={() => void toggle(row)}>{row.enabled ? <><Pause size={13} />暂停</> : <><Play size={13} />恢复</>}</button>
+          <button type="button" className="mob-link" aria-label={`运行历史 ${row.name}`} disabled={busy === row.id} onClick={() => void openHistory(row)}><History size={14} />历史</button>
         </div>
       </li>;
     })}</ul>
+    {historyFor && <Sheet title={`${historyFor.name} · 运行历史`} subtitle="最近 5 次" onClose={() => setHistoryFor(null)}>
+      {historyLoading ? <p className="mob-hint">正在读取运行历史…</p>
+        : historyError ? <p className="mob-error" role="alert">{historyError}</p>
+          : historyRuns.length ? <div className="mob-routine-runlist">{historyRuns.map((run, index) => <div className="mob-routine-runrow" key={run.id || index}>
+            <div>
+              <strong>{statusNames[run.status] || run.status}</strong>
+              <small className="mob-num">{run.at ? time(run.at) : '—'}</small>
+            </div>
+            <span className="mob-hint">{run.reason || (run.ticketIds?.length ? `${run.ticketIds.length} 个工单` : run.ticketId || '')}</span>
+          </div>)}</div> : <p className="mob-hint">还没有运行记录。</p>}
+    </Sheet>}
   </section>;
 }

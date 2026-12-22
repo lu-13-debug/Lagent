@@ -23,6 +23,7 @@ async function pair(page) {
   await page.route('**/api/mobile/pair/claim', route => route.fulfill({ status: 201, json: { deviceId: 'device-chat', deviceToken, expiresAt: new Date(Date.now() + 86400000).toISOString() } }));
   await page.route('**/api/mobile/events', route => route.abort());
   await page.route('**/api/mobile/notifications**', route => route.fulfill({ json: { notifications: [], unread: 0 } }));
+  await page.route('**/api/mobile/approvals**', route => route.fulfill({ json: { approvals: [] } }));
   await page.goto('/m');
   await page.getByLabel('六位配对码').fill('123456');
   await page.getByRole('button', { name: '连接', exact: true }).click();
@@ -119,21 +120,30 @@ test('新会话选择项目、多 Agent 强度并发出请求', async ({ page })
   await pair(page);
   await expect(page.getByRole('heading', { name: '今天要做什么？' })).toBeVisible();
 
-  await page.getByRole('button', { name: '工作文件夹' }).click();
-  await page.getByRole('button', { name: /Lagent 仓库/ }).click();
+  const summary = page.getByRole('button', { name: '本次对话设置' });
+  await expect(summary).toContainText('单 Agent · 默认模型 · 默认工作区');
+  await summary.click();
+  const settings = page.getByRole('dialog', { name: '本次对话设置' });
 
-  await page.getByRole('button', { name: '多 Agent', exact: true }).click();
-  await page.getByRole('button', { name: /协作 Agent \(0\)/ }).click();
+  await settings.getByRole('button', { name: /工作文件夹/ }).click();
+  await page.getByRole('dialog', { name: '工作文件夹' }).getByRole('button', { name: /Lagent 仓库/ }).click();
+
+  await summary.click();
+  await settings.getByRole('radio', { name: '多 Agent', exact: true }).click();
+  await settings.getByRole('button', { name: /协作 Agent/ }).click();
   await page.getByRole('checkbox', { name: 'Codex CLI' }).check();
   await page.getByLabel('Codex CLI 思考强度').selectOption('high');
   await page.getByRole('checkbox', { name: 'Claude Code' }).check();
   await page.getByLabel('Claude Code 思考强度').selectOption('low');
   await page.getByRole('dialog', { name: '协作 Agent' }).locator('.mob-sheet-head .mob-icon').click();
 
-  await page.locator('.mob-mode-tabs').getByRole('button', { name: '默认模型', exact: true }).click();
+  await settings.getByRole('button', { name: /模型/ }).click();
   await page.getByRole('button', { name: /分析模型/ }).click();
   await page.getByRole('button', { name: '高', exact: true }).click();
   await page.getByRole('dialog', { name: 'Lagent 模型' }).locator('.mob-sheet-head .mob-icon').click();
+  await expect(settings.getByRole('button', { name: /模型/ })).toContainText('分析模型');
+  await settings.locator('.mob-sheet-head .mob-icon').click();
+  await expect(summary).toContainText('多 Agent (2) · 分析模型 · 高 · Lagent 仓库');
 
   await page.getByLabel('消息').fill('检查 CI');
   await page.getByRole('button', { name: '发送' }).click();

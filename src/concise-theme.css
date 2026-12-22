@@ -1,31 +1,5 @@
-/* All rules are opt-in: the standard workspace keeps its existing appearance. */
-html[data-view="concise"][data-theme="light"] {
-  color-scheme: light;
-  --surface-0: #ffffff; --surface-1: #ffffff; --surface-2: #f5f5f4; --surface-3: #ebebea;
-  --line: #e1e1df; --line-strong: #c6c6c4;
-  --text-1: #161616; --text-2: #474747; --text-3: #666666;
-  --accent: #1d4ed8; --accent-hover: #1e40af; --accent-on: #ffffff; --accent-soft: #e8eeff;
-  --primary-bg: #1d4ed8; --primary-text: #ffffff; --primary-hover: #1e40af;
-  --success: #0d6b3b; --warning: #7d5000; --danger: #b02016;
-  --success-soft: #e6f2ea; --warning-soft: #f8efd9; --danger-soft: #fbe9e6;
-  --chart-grid: #e1e1df; --chart-axis: #c6c6c4; --chart-1: #1d4ed8; --chart-2: #474747; --chart-3: #666666;
-  --chart-1-soft: rgb(29 78 216 / .12); --chart-2-soft: rgb(71 71 71 / .14); --chart-3-soft: rgb(102 102 102 / .16);
-  --shadow-float: 0 16px 40px -24px rgb(0 0 0 / .18); --scrollbar: #c6c6c4; --selection: #d3defd;
-}
-html[data-view="concise"][data-theme="dark"] {
-  color-scheme: dark;
-  /* 与 appearance.css 的纯黑夜间保持一致。 */
-  --surface-0: #000000; --surface-1: #161412; --surface-2: #1e1b18; --surface-3: #28231f;
-  --line: #3b342d; --line-strong: #564c43;
-  --text-1: #f5f0e8; --text-2: #c9bfb3; --text-3: #a89d90;
-  --accent: #60a5fa; --accent-hover: #93c5fd; --accent-on: #0b1a33; --accent-soft: #172a4a;
-  --primary-bg: #60a5fa; --primary-text: #0b1a33; --primary-hover: #93c5fd;
-  --success: #4ade80; --warning: #facc15; --danger: #f87171;
-  --success-soft: #12281c; --warning-soft: #2a2316; --danger-soft: #2a1717;
-  --chart-grid: #3b342d; --chart-axis: #564c43; --chart-1: #60a5fa; --chart-2: #c9bfb3; --chart-3: #a89d90;
-  --chart-1-soft: rgb(96 165 250 / .16); --chart-2-soft: rgb(201 191 179 / .14); --chart-3-soft: rgb(168 157 144 / .16);
-  --shadow-float: 0 20px 50px -28px rgb(0 0 0 / .85); --scrollbar: #564c43; --selection: #1c3a66;
-}
+/* All rules are opt-in: the standard workspace keeps its existing appearance.
+   色板唯一来源是 appearance.css；这里只保留布局与组件覆盖，不再重复色值。 */
 html[data-view="concise"] {
   --control-h: 36px; --row-h: 36px;
   --bg: var(--surface-0); --paper: var(--surface-1); --ink: var(--text-1);
@@ -70,7 +44,6 @@ html[data-view="concise"] .concise-workspace-shell .run-panel-shade { display: b
   html[data-view="concise"] *, html[data-view="concise"] *::before, html[data-view="concise"] *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
 @media print {
-  html[data-view="concise"][data-theme] { color-scheme: light; --surface-0: #ffffff; --surface-1: #ffffff; --surface-2: #ffffff; --surface-3: #ffffff; --text-1: #222222; --text-2: #444444; --text-3: #555555; --line: #cccccc; --line-strong: #999999; --success: #345d43; --warning: #715016; --danger: #943d35; --accent: #222222; --accent-on: #ffffff; --primary-bg: #222222; --primary-text: #ffffff; background: #ffffff; color: #222222; }
   html[data-view="concise"] :where(.sidebar,.topbar,.run-panel,.run-panel-shade,.mobile-agent-toggle) { display: none !important; }
   html[data-view="concise"] .concise-workspace-shell .app-main { margin: 0; }
 }

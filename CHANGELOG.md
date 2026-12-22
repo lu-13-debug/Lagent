@@ -1,5 +1,24 @@
 # 更新记录
 
+## 2.8.2 — 2026-12-22
+
+- 视觉重做「海盐蓝灰」：从 8 套配色示例中选定方案 7，桌面端与手机版统一改为蓝灰/深蓝墨中性底 + 雾蓝 `--accent`、海盐绿 `--accent-2`、灰紫 `--accent-3` 三强调色，状态使用 `--success/--warning/--danger` 的 soft 底与同色文字；令牌唯一定义在 `src/appearance.css`，同步清理 `concise-theme.css` 与 `appearance-overrides.css` 的重复/打印色值块，图表补齐 chart-4/chart-5。桌面落地侧栏 accent-soft 选中 + 3px accent 左条、按名称轮换三色的工作区头像、tint 工作台提示与指标卡、状态软胶囊、按类型着色的轨迹/时间线、聊天用户气泡 accent-soft、全部图表多色；手机落地工作台 tint 问候区、模板 pill 三色轮换、底部导航 accent-soft 胶囊选中、状态卡与时间线类型色、指标 tint 卡、我的分组卡与离线页同步。`theme-color` 改为 `#F5F7F9` / `#0A1117`，Service Worker 壳缓存升到 `v4`。新增三强调色对比度单测并更新 `appearance.test.mjs`、`theme-a.test.mjs`、`concise-theme.test.mjs` 与 `e2e/mobile-design.spec.ts`。
+- 跨 Agent 工作台 R1 观测台（WP0–WP8）：本机 Agent 自动探测（`LAGENT_AGENT_DISCOVERY=1`，覆盖配置目录/PATH/快捷方式/注册表/进程）、Claude Code / Codex / OpenCode / Copilot CLI 外部会话只读聚合与 SSE 进度、统一项目视图与外部项目纳入、统一用量账本与 JSONL 导出、托盘/迷你状态条与手机只读「会话」页。外部会话正文默认不上云、不进离线缓存。
+- 跨 Agent 工作台 R2 项目上下文（WP9–WP14）：Project Bible 版本化知识库、参考/示范库、想法收件箱与口语需求编译、Skill 捕获与 Swarm 协作技能、项目内可视化调参面板、全局搜索扩展（外部会话/项目/Bible/参考/技能等来源）；均默认关闭，按 `LAGENT_PROJECT_BIBLE` / `LAGENT_PROJECT_REFERENCES` / `LAGENT_IDEA_INBOX` / `LAGENT_SKILL_CAPTURE` / `LAGENT_TUNES` / `LAGENT_GLOBAL_SEARCH` 开启。
+- 跨 Agent 工作台 R3 指挥与交付（WP15–WP21）：外部会话续聊（Claude/Codex/OpenCode/Copilot 常驻进程池）、原生能力透传与中途换 Agent、行式会话终端（逐条走审批）、Swarm 编排 v2（依赖图、worktree 隔离、集成测试步、预算/深度上限）、交接契约与验收引擎（未覆盖约束拦截、返工 ≤2 轮、证据包）、注意力收件箱与审批硬安全（载荷哈希、状态重验、幂等、批量仅低风险）、失败分类与局部恢复、三档 Preset 与首次启动向导、成本硬闸门与缓存工程、领域专家包（office-pack / research-pack）。
+- 跨 Agent 工作台 R4 底座与生态（WP22–WP26）：记忆底座（append-only 事件日志 + FTS5/可选向量、改口/过期/删除传播）、OS 沙箱配置预览与远程节点能力上报、移动写入与离线队列、评测外化（40 条基线任务集、三模式同预算对照、发布门禁、LICENSE/SECURITY/README 双语/代码签名说明）、只读计量网关与模型接入页、自管 Git 账本、小组件目录。全部能力默认关闭，关闭时行为不变。
+- 手机版 2.0 信息架构完成：底部五个一级入口「工作台 / 需要你 / 运行 / 会话 / 我的」，旧 `?tab=tickets|inbox|settings|agents` 与 `?focus=needs` 自动落到新入口并改写地址栏；移除 `?mobile=0` 旧界面，访问时归一化到新 5 tab 工作台并从 URL 删除 `mobile` 参数。
+- 工作台重做：落地页合并日期标题、待处理事项（最多 2 条，可直接提交审批）、内嵌输入区（附件/消息/语音/发送 + 一行「单 Agent · 默认模型 · 默认工作区」摘要，点击打开「本次对话设置」Sheet 调整协作方式、协作 Agent、模型与工作文件夹）、模板与最近对话；离线提示与待同步计数显示在输入区下方；会话抽屉只保留对话、工作文件夹与「我的」；完整对话历史改为独立页面并按工作区分组。
+- 需要你统一审批中心：合并 `GET /api/mobile/approvals?status=all` 与工单 `attention`，按 ticket 去重，分待处理/已处理并展示风险与「查看依据」；提交后乐观更新、失败保留卡片提示错误；审批中心关闭时回退任务确认并提示；401 触发设备失效回配对页。
+- 运行与会话：运行页集中任务/定时、计划进度、日期分组与筛选，详情提供吸顶主操作条、时间线、产物、审批、停止/重试（重试为主按钮）与已完成/失败工单的交接表单；会话页支持 300ms 防抖搜索、状态/Agent/项目/归档筛选、消息工具组折叠、只看对话与归档/取消归档。
+- 新增服务端手机会话归档接口 `POST /api/mobile/agent-sessions/:id/archive`（默认关闭，关闭返回 403 `SESSION_ACTIONS_DISABLED`，开启返回 `{sessionId,archived,archivedAt}`）与列表 `archived=exclude|only|all`、`project` 同时匹配项目路径/名称；开启时附 `archived/archivedTotal/archiveFilter`，关闭时响应形状不变，消息仍不泄露本机路径。
+- 我的与离线：Agents 下沉到「我的 → Agents」（`?tab=agents` 归一化到 `?tab=me&page=agents`），只读详情可「用它开始」回到工作台预选；账户与设备/外观/通知与推送/能力与市场/离线速记/更新均改为 hub + 子页，撤销设备与退出登录使用内置确认面板，不再出现浏览器原生弹窗；离线速记支持本机队列查看、立即同步与丢弃。
+- 项目与工作区只读页（WP-M10）：新增 `GET /api/mobile/projects` 与 `GET /api/mobile/projects/:id` 白名单投影，返回项目、会话设置（默认执行器/规则同步）、Project Bible 与项目记忆（不下发 markdown 与内部字段）；「我的 → 项目与工作区」支持项目列表与详情深链 `?tab=me&page=projects&project=<id>`，未开启 Bible/会话设置时给出默认提示，手机端不提供编辑。新增 4 条 Playwright E2E 与 3 条服务端测试，云端白名单同步登记。
+- 手机视觉系统：统一间距令牌 4/8/12/16/24/32、无衬线正文 + 等宽数字（tabular-nums）、16px 共用左缘；采用海盐蓝灰三强调色与状态 soft 底同色字，修复令牌循环引用导致颜色失效，壳根补回 `.mob-ia` 令牌作用域；附件样式拆到 `mobile-media.css`（`mobile-pages.css` 降至 1000 行内）；重拍 360/375/390 明暗主题视觉基线（海盐蓝灰），设计规则 E2E 视口矩阵补 430×932 与 768×1024。
+- PWA 与 Android 外壳：manifest 固定竖屏，背景/主题色改为蓝灰 `#F5F7F9`；Service Worker 壳缓存升级到 `lagent-shell-v4`，离线兜底页同步海盐蓝灰新令牌；Android 外壳通过 `LagentShell.setTheme` 桥接明暗状态栏/导航栏，版本 2.8.2（versionCode 20802），随本次发布提供 `Lagent-android-2.8.2.apk`。
+- 桌面端按同一套规则做低风险优化：页面外边距/标题间距回到 4/8/12/16/24/32 刻度，计数、计时、用量、指标与时间统一 tabular-nums 并对计数/用量使用等宽体，选区强调色统一走 `--accent-soft`；本次同步将桌面端切换为海盐蓝灰。
+- 测试与文档：新增手机审批、外部会话、设计规则、项目与工作区 E2E 与主界面/会话归档/项目名筛选/项目只读投影服务端测试；同步 `docs/api-contract.md`、`docs/mobile-app.md`；配色巡览页 `docs/screenshots/mobile-palettes/index.html` 已更新为已上线的海盐蓝灰令牌与工作台/需要你/运行/任务详情浅深截图，桌面工作台标准/简洁浅深截图补在 `docs/screenshots/desktop-sea-salt/`；八套配色示例保留在 `docs/screenshots/palette-options/index.html`。`npm run check:changed` 通过（tests 1687 / pass 1687 / fail 0）；全量 Playwright E2E 124/124 通过；`npm run build` 成功。
+
 ## 2.8.1 — 2026-12-20
 
 - 修复定时任务新建表单在默认执行策略下无法使用：新建例行任务、设置「协作与自动化 → 例行任务」改用项目允许的执行器列表（始终包含可用的 Lagent），策略执行器晚到或变更时自动回退到列表第一项，执行器下拉不再为空、创建按钮不再永久禁用。

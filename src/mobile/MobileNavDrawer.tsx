@@ -1,9 +1,9 @@
-import { Bot, Check, ChevronRight, ListChecks, Plus, Settings2, UserRound, X } from 'lucide-react';
+import { Check, ChevronRight, Plus, UserRound, X } from 'lucide-react';
 import { conversationTitle, recentConversationsByWorkspace } from './mobile-chat-model';
 import { time } from './display';
 import type { MobileConversationSummary, MobileDevice, MobileProject } from './types';
 
-export function MobileNavDrawer({ open, device, online, conversations, projects, activeConversationId, activeProjectId, onClose, onNewConversation, onOpenConversation, onChooseWorkspace, onViewAll, onRuns, onAgents, onSettings, onMe }: {
+export function MobileNavDrawer({ open, device, online, conversations, projects, activeConversationId, activeProjectId, onClose, onNewConversation, onOpenConversation, onChooseWorkspace, onViewAll, onMe }: {
   open: boolean;
   device: MobileDevice;
   online: boolean;
@@ -16,9 +16,6 @@ export function MobileNavDrawer({ open, device, online, conversations, projects,
   onOpenConversation: (id: string) => void;
   onChooseWorkspace: (projectId: string) => void;
   onViewAll: () => void;
-  onRuns: () => void;
-  onAgents: () => void;
-  onSettings: () => void;
   onMe: () => void;
 }) {
   if (!open) return null;
@@ -38,7 +35,7 @@ export function MobileNavDrawer({ open, device, online, conversations, projects,
         <button type="button" className="mob-icon" aria-label="关闭导航" onClick={onClose}><X size={18} /></button>
       </header>
       <div className="mob-drawer-body">
-        <button type="button" className="mob-primary mob-drawer-new" onClick={onNewConversation}><Plus size={15} />新对话</button>
+        <button type="button" className="mob-primary mob-drawer-new" onClick={onNewConversation}><Plus size={16} />新对话</button>
 
         <section className="mob-nav-drawer-section" aria-label="对话">
           <p className="mob-drawer-group">对话</p>
@@ -52,7 +49,7 @@ export function MobileNavDrawer({ open, device, online, conversations, projects,
               <span className={`mob-dot mob-dot-${item.status}`} aria-hidden="true" />
               <span className="mob-drawer-main">
                 <span className="mob-drawer-title">{conversationTitle(item)}</span>
-                <span className="mob-drawer-meta"><time>{time(item.updatedAt)}</time></span>
+                <span className="mob-drawer-meta"><time className="mob-num">{time(item.updatedAt)}</time></span>
               </span>
             </button>)}
           </div>)}
@@ -71,15 +68,9 @@ export function MobileNavDrawer({ open, device, online, conversations, projects,
             {activeProjectId === project.id && <Check size={16} className="mob-nav-drawer-check" aria-label="当前工作区" />}
           </button>)}
         </section>
-
-        <nav className="mob-nav-drawer-section" aria-label="功能">
-          <button type="button" className="mob-nav-drawer-row" onClick={onRuns}><ListChecks size={18} /><span>运行</span></button>
-          <button type="button" className="mob-nav-drawer-row" onClick={onAgents}><Bot size={18} /><span>Agents</span></button>
-          <button type="button" className="mob-nav-drawer-row" onClick={onSettings}><Settings2 size={18} /><span>设置</span></button>
-        </nav>
       </div>
       <footer className="mob-nav-drawer-foot">
-        <button type="button" className="mob-nav-drawer-row" onClick={onMe}><UserRound size={18} /><span>我的</span></button>
+        <button type="button" className="mob-nav-drawer-row" onClick={onMe}><UserRound size={20} /><span>我的</span></button>
       </footer>
     </aside>
   </div>;

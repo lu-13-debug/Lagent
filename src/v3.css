@@ -1,7 +1,7 @@
 /* ==========================================================================
    Lagent 3.0 · 控制面（Control Surface）
-   目标：白天纯白画布 + 单一宝蓝信号色；用留白、1px 线和不等距的层级代替
-   阴影、点阵与“每块都是卡片”。所有规则都挂在 .sa-v3 下，旧皮肤仍可回退。
+   海盐蓝灰：蓝灰画布、墨色文字，雾蓝主操作 + 海盐绿辅色 + 灰紫第三类目；
+   色值只引用 appearance.css 的全局令牌。所有规则都挂在 .sa-v3 下。
    ========================================================================== */
 
 /* 1. 尺度与排版 ------------------------------------------------------------ */
@@ -87,7 +87,7 @@
 .sa-v3 .sa-edge .sa-nav-item.active {
   background: var(--sa-accent-soft);
   color: var(--sa-accent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sa-accent) 22%, transparent);
+  box-shadow: inset 3px 0 0 var(--sa-accent);
 }
 
 .sa-v3 .sa-edge .sa-nav-item.active svg { color: var(--sa-accent); }
@@ -186,7 +186,7 @@
   background: var(--sa-accent-soft);
   color: var(--sa-accent);
   font-weight: 600;
-  box-shadow: inset 2px 0 0 var(--sa-accent);
+  box-shadow: inset 3px 0 0 var(--sa-accent);
 }
 
 .sa-v3 .sa-side-nav .sa-nav-item.active svg,
@@ -240,9 +240,9 @@
 
 .sa-v3 .sa-conv.active,
 .sa-v3 .sa-folder-chat-row .sa-conv.active {
-  background: var(--sa-surface-2);
-  color: var(--sa-text);
-  box-shadow: inset 2px 0 0 var(--sa-accent);
+  background: var(--sa-accent-soft);
+  color: var(--sa-accent);
+  box-shadow: inset 3px 0 0 var(--sa-accent);
 }
 
 .sa-v3 .sa-conv-title {
@@ -399,6 +399,22 @@
   padding: clamp(28px, 5vh, 52px) var(--sa-gutter) 44px;
 }
 
+.sa-v3 .sa-board-head {
+  padding: 20px 24px;
+  border: 1px solid var(--sa-line);
+  border-radius: var(--sa-r-xl);
+  background: var(--sa-tint-1);
+}
+
+.sa-v3 .sa-empty,
+.sa-v3 .sa-inspector-empty,
+.sa-v3 .sa-lane-empty {
+  border: 1px solid var(--sa-line);
+  border-radius: var(--sa-r-lg);
+  background: var(--sa-tint-2);
+  color: var(--sa-text-2);
+}
+
 .sa-v3 .sa-landing-v2 {
   width: min(920px, 100%);
   margin: 0 auto;
@@ -410,8 +426,10 @@
   align-items: flex-end;
   justify-content: space-between;
   gap: 24px;
-  padding-bottom: 20px;
-  border-bottom: 1px solid var(--sa-line);
+  padding: 20px 22px;
+  border: 1px solid var(--sa-line);
+  border-radius: var(--sa-r-xl);
+  background: var(--sa-tint-1);
 }
 
 .sa-v3 .sa-deck-copy { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
@@ -460,11 +478,23 @@
   white-space: nowrap;
 }
 
-.sa-v3 .sa-deck-stats span { display: inline-flex; align-items: center; gap: 6px; }
+.sa-v3 .sa-deck-stats span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--sa-line);
+  border-radius: var(--sa-r-lg);
+  color: var(--sa-text-2);
+}
+.sa-v3 .sa-deck-stats span:nth-child(4n+1) { background: var(--sa-tint-2); }
+.sa-v3 .sa-deck-stats span:nth-child(4n+2) { background: var(--sa-tint-3); }
+.sa-v3 .sa-deck-stats span:nth-child(4n+3) { background: var(--sa-tint-neutral); }
+.sa-v3 .sa-deck-stats span:nth-child(4n+4) { background: var(--sa-tint-1); }
 .sa-v3 .sa-deck-stats i { width: 6px; height: 6px; border-radius: 50%; background: var(--sa-text-3); }
 .sa-v3 .sa-deck-stats i.is-live { background: var(--sa-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--sa-accent) 12%, transparent); }
 .sa-v3 .sa-deck-stats i.is-warn { background: var(--sa-warning); }
-.sa-v3 .sa-deck-stats strong { font-weight: 600; color: var(--sa-text-2); font-variant-numeric: tabular-nums; }
+.sa-v3 .sa-deck-stats strong { font-weight: 600; color: var(--sa-text); font-variant-numeric: tabular-nums; }
 
 .sa-v3 .sa-landing-templates {
   justify-content: flex-start;
@@ -479,12 +509,26 @@
   border: 1px solid var(--sa-line);
   border-radius: 999px;
   background: var(--sa-surface);
-  color: var(--sa-text-2);
+  color: var(--sa-text);
+}
+
+.sa-v3 .sa-landing-templates .sa-starter:nth-child(3n+1) {
+  border-color: var(--sa-accent-soft);
+  background: var(--sa-tint-1);
+}
+
+.sa-v3 .sa-landing-templates .sa-starter:nth-child(3n+2) {
+  border-color: var(--sa-accent-2-soft);
+  background: var(--sa-tint-2);
+}
+
+.sa-v3 .sa-landing-templates .sa-starter:nth-child(3n) {
+  border-color: var(--sa-accent-3-soft);
+  background: var(--sa-tint-3);
 }
 
 .sa-v3 .sa-landing-templates .sa-starter:hover {
   border-color: var(--sa-line-strong);
-  background: var(--sa-surface-2);
   color: var(--sa-text);
 }
 
@@ -493,6 +537,9 @@
 
 .sa-v3 .sa-landing-needs,
 .sa-v3 .sa-landing-recent { display: flex; flex-direction: column; gap: 10px; }
+
+.sa-v3 .sa-landing-recent .sa-recent-item { grid-template-columns: 7px minmax(0, 1fr) auto auto; }
+.sa-v3 .sa-landing-recent .sa-status { justify-self: start; }
 
 .sa-v3 .sa-deck-section-head {
   display: flex;
@@ -678,13 +725,14 @@
 .sa-v3 .sa-turn-prompt { display: flex; flex-direction: column; gap: 8px; }
 
 .sa-v3 .sa-bubble-user.is-prompt {
-  width: 100%;
-  max-width: none;
-  margin: 0;
-  padding: 0 0 2px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
+  width: fit-content;
+  max-width: min(82%, 620px);
+  margin: 0 0 0 auto;
+  padding: 10px 14px;
+  border: 1px solid var(--sa-accent-line);
+  border-right: 3px solid var(--sa-accent);
+  border-radius: var(--sa-r-lg) var(--sa-r-sm) var(--sa-r-sm) var(--sa-r-lg);
+  background: var(--sa-accent-soft);
   font-size: 16px;
   font-weight: 500;
   line-height: 1.6;
@@ -738,20 +786,64 @@
 
 .sa-v3 .sa-status {
   gap: 6px;
-  height: auto;
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
+  height: 21px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--sa-r-sm);
+  background: var(--sa-neutral-soft);
+  color: var(--sa-text-2);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .sa-v3 .sa-status::before { width: 6px; height: 6px; }
 
+.sa-v3 .sa-status-completed,
+.sa-v3 .sa-status-accepted,
+.sa-v3 .sa-status-ready,
+.sa-v3 .sa-status-available,
+.sa-v3 .sa-status-connected {
+  background: var(--sa-success-soft);
+  color: var(--sa-success);
+}
+
+.sa-v3 .sa-status-working,
+.sa-v3 .sa-status-running {
+  background: var(--sa-accent-soft);
+  color: var(--sa-accent);
+}
+
+.sa-v3 .sa-status-awaiting_review,
+.sa-v3 .sa-status-waiting,
+.sa-v3 .sa-status-needs_setup,
+.sa-v3 .sa-status-needs_auth,
+.sa-v3 .sa-status-proposed,
+.sa-v3 .sa-status-needsApproval {
+  background: var(--sa-warning-soft);
+  color: var(--sa-warning);
+}
+
+.sa-v3 .sa-status-failed,
+.sa-v3 .sa-status-blocked,
+.sa-v3 .sa-status-unavailable,
+.sa-v3 .sa-status-rejected,
+.sa-v3 .sa-status-not_installed {
+  background: var(--sa-danger-soft);
+  color: var(--sa-danger);
+}
+
+.sa-v3 .sa-status-queued,
+.sa-v3 .sa-status-pending,
+.sa-v3 .sa-status-cancelled {
+  background: var(--sa-tint-neutral);
+  color: var(--sa-text-2);
+}
+
 .sa-v3 .sa-attention {
   border: 1px solid color-mix(in srgb, var(--sa-warning) 34%, var(--sa-line));
+  border-left: 3px solid var(--sa-warning);
   border-radius: var(--sa-r-lg);
-  background: color-mix(in srgb, var(--sa-warning-soft) 52%, var(--sa-surface));
+  background: var(--sa-warning-soft);
   box-shadow: none;
 }
 

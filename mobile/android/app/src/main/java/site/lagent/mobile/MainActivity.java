@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -13,6 +14,7 @@ import android.os.Environment;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
@@ -47,22 +49,19 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private volatile String pendingDownloadName = null;
     private long lastBackAt = 0L;
+    private View rootView;
+    private boolean darkTheme = false;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            getWindow().setStatusBarColor(Color.parseColor("#FBFAF8"));
-            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            getWindow().setNavigationBarColor(Color.parseColor("#FBFAF8"));
-        }
+        darkTheme = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
 
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.parseColor("#FBFAF8"));
+        rootView = root;
+        root.setBackgroundColor(Color.parseColor("#FFFFFF"));
         root.setFitsSystemWindows(true);
 
         webView = new WebView(this);
@@ -85,6 +84,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         setContentView(root);
+        applySystemBars(darkTheme);
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -112,6 +112,12 @@ public class MainActivity extends Activity {
                 } catch (Exception error) {
                     return "";
                 }
+            }
+
+            @JavascriptInterface
+            public void setTheme(final String theme) {
+                final boolean dark = "dark".equals(theme);
+                runOnUiThread(() -> applySystemBars(dark));
             }
         }, "LagentShell");
 
@@ -228,24 +234,42 @@ public class MainActivity extends Activity {
         return name.length() > 120 ? name.substring(name.length() - 120) : name;
     }
 
+    private void applySystemBars(boolean dark) {
+        darkTheme = dark;
+        int bg = Color.parseColor(dark ? "#000000" : "#FFFFFF");
+        Window window = getWindow();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            window.setStatusBarColor(bg);
+            View decor = window.getDecorView();
+            int flags = decor.getSystemUiVisibility();
+            flags = dark ? (flags & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR) : (flags | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                window.setNavigationBarColor(bg);
+                flags = dark ? (flags & ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR) : (flags | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            }
+            decor.setSystemUiVisibility(flags);
+        }
+        if (rootView != null) rootView.setBackgroundColor(bg);
+    }
+
     private LinearLayout buildErrorView() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
-        box.setBackgroundColor(Color.parseColor("#FBFAF8"));
+        box.setBackgroundColor(Color.parseColor(darkTheme ? "#000000" : "#FFFFFF"));
         box.setPadding(dp(32), dp(32), dp(32), dp(32));
 
         TextView title = new TextView(this);
         title.setText("连不上服务器");
         title.setTextSize(18f);
-        title.setTextColor(Color.parseColor("#1A1A1A"));
+        title.setTextColor(Color.parseColor(darkTheme ? "#F5F0E8" : "#161616"));
         title.setGravity(Gravity.CENTER);
         box.addView(title);
 
         TextView hint = new TextView(this);
         hint.setText("检查网络后重试，" + HOME_URL);
         hint.setTextSize(13f);
-        hint.setTextColor(Color.parseColor("#6B6B6B"));
+        hint.setTextColor(Color.parseColor(darkTheme ? "#C9BFB3" : "#666666"));
         hint.setGravity(Gravity.CENTER);
         hint.setPadding(0, dp(12), 0, dp(20));
         box.addView(hint);

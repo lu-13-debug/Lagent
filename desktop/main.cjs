@@ -13,7 +13,7 @@ const { createAppearancePolicy } = require('./appearance.cjs');
 const { downloadFilters } = require('./downloads.cjs');
 const { createUpdater } = require('./updater.cjs');
 const { runUpdate } = require('./update-ui.cjs');
-const { mkdirSync, appendFileSync, readFileSync, writeFileSync, existsSync, renameSync, openSync } = require('node:fs');
+const { mkdirSync, appendFileSync, readFileSync, writeFileSync, existsSync, renameSync, openSync, statSync } = require('node:fs');
 const { spawn } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const { desktopPaths, allowedNavigation, isPdfViewerUrl, safeExternalUrl, buildSupportDiagnostic, loadServerUrl, isConnectionSender, probeCloudServer, saveCloudConnection, isLocalServerUrl, probeLocalServer, saveLocalConnection, parseDeepLink, normalizeNotificationPayload } = require('./runtime.cjs');
@@ -79,6 +79,30 @@ async function start() {
   pendingDeepLink = deepLinkFromArgv(process.argv) || pendingDeepLink;
   updater = makeUpdater();
   try { await updater.initialize(); } catch (error) { log(`清理旧更新文件失败：${error.message}`); }
+  // WP5/WP6：仅本机直连模式允许打开目录/终端；云端窗口不能借桌面桥操作本机文件。
+  const openLocalTarget = async (value, kind) => {
+    if (!cloudOrigin || !isLocalServerUrl(cloudOrigin)) return { ok: false, error: '仅本机直连模式可以打开本机目录或终端' };
+    const target = typeof value === 'string' && value.trim() && !/[\0\r\n]/.test(value) ? path.resolve(value.trim()) : '';
+    if (!target || !path.isAbsolute(target)) return { ok: false, error: '目录路径无效' };
+    try { if (!statSync(target).isDirectory()) return { ok: false, error: '目录不存在或不是文件夹' }; }
+    catch { return { ok: false, error: '目录不存在或已被移动' }; }
+    if (kind === 'terminal') {
+      try {
+        const child = process.platform === 'win32'
+          ? spawn(process.env.ComSpec || 'cmd.exe', ['/K', 'cd', '/d', target], { cwd: target, detached: true, stdio: 'ignore' })
+          : process.platform === 'darwin'
+            ? spawn('open', ['-a', 'Terminal', target], { detached: true, stdio: 'ignore' })
+            : spawn(process.env.TERMINAL || 'x-terminal-emulator', [], { cwd: target, detached: true, stdio: 'ignore' });
+        child.on('error', () => {});
+        child.unref();
+        return { ok: true };
+      } catch (error) { return { ok: false, error: `无法打开终端：${error.message}` }; }
+    }
+    const failure = await shell.openPath(target);
+    return failure ? { ok: false, error: `无法打开目录：${failure}` } : { ok: true };
+  };
+  ipcMain.handle('lagent:open-path', async (event, value) => trustedSender(event, window?.webContents, cloudOrigin) ? openLocalTarget(value, 'directory') : { ok: false, error: '请求来源无效。' });
+  ipcMain.handle('lagent:open-terminal', async (event, value) => trustedSender(event, window?.webContents, cloudOrigin) ? openLocalTarget(value, 'terminal') : { ok: false, error: '请求来源无效。' });
   ipcMain.handle('lagent:connect', async (event, value) => {
     if (!isConnectionSender(event, connectionWindow?.webContents, connectionUrl)) throw new Error('连接请求来源无效。');
     if (switching) return { ok: false, error: '正在连接，请稍候。' };
@@ -193,6 +217,12 @@ function startTray() {
       if (contents && trustedSender({ sender: contents, senderFrame: contents.mainFrame }, contents, cloudOrigin)) contents.send('lagent:tray-new');
     },
     attention: () => focusDeepLink({ type: 'inbox' }),
+    openSummary: id => {
+      if (typeof id !== 'string' || !id || id.length > 200) return;
+      showMainWindow();
+      const contents = window?.webContents;
+      if (contents && trustedSender({ sender: contents, senderFrame: contents.mainFrame }, contents, cloudOrigin)) contents.send('lagent:tray-open-session', id);
+    },
     quit: () => app.quit(),
     save: value => writeFileSync(traySettingsFile, JSON.stringify({ closeToTray: value }), 'utf8'),
     initialCloseToTray: closeToTray,

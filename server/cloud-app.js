@@ -333,16 +333,19 @@ export function createCloudApp(options = {}) {
   // 否则云端会把它拦成 404；未登记路径仍保持 404，避免把 /api/mobile 变成任意路由入口。
   const mobileWorkRoute = req => {
     const { method, path: route } = req;
-    if (method === 'GET' && ['/api/mobile/bootstrap', '/api/mobile/policy', '/api/mobile/events', '/api/mobile/notifications', '/api/mobile/models', '/api/mobile/conversations', '/api/mobile/approvals', '/api/mobile/capabilities', '/api/mobile/push/config'].includes(route)) return true;
-    if (method === 'GET' && (/^\/api\/mobile\/conversations\/[^/]+$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+$/.test(route) || /^\/api\/mobile\/reports\/[^/]+\/text$/.test(route))) return true;
+    if (method === 'GET' && ['/api/mobile/bootstrap', '/api/mobile/policy', '/api/mobile/events', '/api/mobile/notifications', '/api/mobile/models', '/api/mobile/conversations', '/api/mobile/approvals', '/api/mobile/capabilities', '/api/mobile/push/config', '/api/mobile/routines', '/api/mobile/agent-sessions', '/api/mobile/projects', '/api/mobile/offline', '/api/mobile/offline/queue'].includes(route)) return true;
+    if (method === 'GET' && (/^\/api\/mobile\/conversations\/[^/]+$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+$/.test(route) || /^\/api\/mobile\/reports\/[^/]+\/text$/.test(route) || /^\/api\/mobile\/projects\/[^/]+$/.test(route))) return true;
+    // 例行任务运行记录与外部 Agent 会话消息：只读投影，仍由各自路由做设备鉴权。
+    if (method === 'GET' && (/^\/api\/mobile\/routines\/[^/]+\/runs$/.test(route) || /^\/api\/mobile\/agent-sessions\/[^/]+\/messages$/.test(route))) return true;
     // 工单产物列表、预览与签名下载；下载地址自带令牌，仍由路由自身校验。
     if (method === 'GET' && (/^\/api\/mobile\/tickets\/[^/]+\/files$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+\/file\/preview$/.test(route) || /^\/api\/mobile\/files\/[^/]+$/.test(route))) return true;
     if ((method === 'PATCH' || method === 'DELETE') && /^\/api\/mobile\/conversations\/[^/]+$/.test(route)) return true;
+    if (method === 'PATCH' && /^\/api\/mobile\/routines\/[^/]+$/.test(route)) return true;
     // 手机附件：上传、列表、原文件/预览读取与删除。
     if (method === 'POST' && route === '/api/mobile/attachments') return true;
     if (method === 'GET' && (route === '/api/mobile/attachments' || /^\/api\/mobile\/attachments\/[^/]+\/(content|preview)$/.test(route))) return true;
     if (method === 'DELETE' && /^\/api\/mobile\/attachments\/[^/]+$/.test(route)) return true;
-    return method === 'POST' && (route === '/api/mobile/command' || route === '/api/mcp' || route === '/api/mobile/notifications/read-all' || route === '/api/mobile/conversations' || route === '/api/mobile/push/subscribe' || route === '/api/mobile/push/unsubscribe' || /^\/api\/mobile\/conversations\/[^/]+\/messages$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+\/file\/link$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+\/actions$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+\/permissions\/[^/]+$/.test(route) || /^\/api\/mobile\/notifications\/[^/]+\/read$/.test(route) || /^\/api\/mobile\/approvals\/[^/]+\/decision$/.test(route) || /^\/api\/mobile\/tools\/[^/]+\/state$/.test(route) || /^\/api\/mobile\/market\/[^/]+\/install$/.test(route));
+    return method === 'POST' && (route === '/api/mobile/command' || route === '/api/mcp' || route === '/api/mobile/notifications/read-all' || route === '/api/mobile/conversations' || route === '/api/mobile/routines' || route === '/api/mobile/offline/queue' || route === '/api/mobile/offline/sync' || route === '/api/mobile/offline/apply' || route === '/api/mobile/push/subscribe' || route === '/api/mobile/push/unsubscribe' || /^\/api\/mobile\/conversations\/[^/]+\/messages$/.test(route) || /^\/api\/mobile\/routines\/[^/]+\/run$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+\/file\/link$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+\/actions$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+\/permissions\/[^/]+$/.test(route) || /^\/api\/mobile\/notifications\/[^/]+\/read$/.test(route) || /^\/api\/mobile\/approvals\/[^/]+\/decision$/.test(route) || /^\/api\/mobile\/agent-sessions\/[^/]+\/archive$/.test(route) || /^\/api\/mobile\/tools\/[^/]+\/state$/.test(route) || /^\/api\/mobile\/market\/[^/]+\/install$/.test(route));
   };
   app.use((req, res, next) => {
     if (!req.path.toLowerCase().startsWith('/api/')) return next();

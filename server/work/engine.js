@@ -55,6 +55,8 @@ import { attachPlanChanges, capturePlanCheckpoint } from './plan-checkpoints.js'
 import { analyzeTask } from './task-analyzer.js'; import { routeTask } from './router.js'; import { inferAcceptance } from './orchestrator/acceptance.js'; import { createDecisionMemory } from './decision-memory.js'; import { createDecisionPolicy } from './decision-policy.js'; import { undoAutoDecision as runAutoDecisionUndo } from './decision-undo.js'; import { applyScopeConflicts } from './orchestrator/dag.js'; import { inspectDeliverables, normalizeWorkspaceProfile } from './office-profile.js'; import { officeWorkOf, officeArtifactsOf, inspectOfficeAcceptance, unexpectedOfficeFiles } from './office-acceptance.js'; import { buildSuggestedManagedSteps } from './managed-suggested-steps.js'; import { createDecisionMcp } from './decision-mcp.js';
 import { failureNoteOf } from './plan-failures.js';
 import { buildLibraryContext, forAgent } from './agent-context.js';
+import { bibleContextFor } from './project-bible.js';
+import { skillCaptureContextFor, skillCaptureExport } from './skill-capture.js';
 import { recordTicketUsage, summarizeUsage, checkTokenBudget, ticketTokensUsed } from './usage.js';
 import { conversationUsage } from './conversation-usage.js'; import { backfillConversationEntries } from './conversation-backfill.js';
 import { createPlanLifecycle } from './plan-replan.js';
@@ -126,6 +128,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
   const verifyingTickets = new Set();
   const windowBridge = options.windowBridge || null;
   const projects = projectService(db, { environment: env, home: options.home });
+  const projectSettings = options.projectSettings || null;
   // 远程项目的文件在那台电脑上，服务器 fs 读不到；列表与预览要经节点回传。
   const nodeHub = typeof options.nodeHub === 'function' ? options.nodeHub : () => options.nodeHub || null;
   // 项目文件预览：路径始终相对项目根目录解析，越界与敏感文件在服务层直接拒绝。
@@ -439,6 +442,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       pushList('未解问题', brief.openQuestions, 'openQuestions');
       pushList('下一步', brief.nextSteps, 'nextSteps');
       pushList('接手先跑', brief.verifyCommands, 'verifyCommands');
+      const bibleBlock=bibleContextFor(db,project.id,{maxChars:700});if(bibleBlock)lines.push('',bibleBlock);
+      const skillBlock=skillCaptureContextFor(db,project.id,options.goal||'',{maxChars:500});if(skillBlock)lines.push('',skillBlock);
       const recent = changes.slice(0, 3);
       if (recent.length) {
         lines.push('', '最近变更：');
@@ -901,7 +906,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
   const libraryAutoSyncAt = new Map();
   function autoSyncLibrary(project) {
     try {
-      if (!project?.id || !library.shouldAutoSync(project.id)) return;
+      if (!project?.id || !library.shouldAutoSync(project.id) || (projectSettings && projectSettings.rulesSyncEnabled?.(project.id) === false)) return;
       const last = libraryAutoSyncAt.get(project.id) || 0;
       if (Date.now() - last < 15000) return;
       libraryAutoSyncAt.set(project.id, Date.now());
@@ -2834,8 +2839,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     deleteProjectChange(projectId,changeId){return projects.deleteChange(projectId,changeId);},
     projectBriefMarkdown(id){return projects.briefMarkdown(id);},
     libraryTargets(){return library.targets();},
-    libraryPreview(id,options){return library.preview(id,{...(options||{}),library:activeLibrary(id)});},
-    libraryApply(id,options){return library.apply(id,{...(options||{}),library:activeLibrary(id)});},
+    libraryPreview(id,options){return library.preview(id,{...(options||{}),library:activeLibrary(id),...(options?.includeBible?{bible:bibleContextFor(db,id,{maxChars:1200})}:{}),...(options?.includeCapturedSkills?{capturedSkills:skillCaptureExport(db,id)}:{})});},
+    libraryApply(id,options){return library.apply(id,{...(options||{}),library:activeLibrary(id),...(options?.includeBible?{bible:bibleContextFor(db,id,{maxChars:1200})}:{}),...(options?.includeCapturedSkills?{capturedSkills:skillCaptureExport(db,id)}:{})});},
     librarySyncs(id){return library.list(id);},
     libraryRollback(id,syncId){return library.rollback(id,syncId);},
     // 技能中心：来源预览 → 安装 → 启停/更新/卸载；插件交给本机 Claude Code CLI。
@@ -2880,7 +2885,8 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     // 给执行器（模型 Agent）用：按工作目录拿到「最近改了什么」，不泄露其它项目。
     projectStateBrief(workspace){return projectStateBrief(workspace);},
     createProjectChat(projectId,input){
-      const chat=projects.createChat(projectId,input);
+      const fallback=!input?.executorId&&projectSettings?.defaultExecutorId?.(projectId)||'';
+      const chat=projects.createChat(projectId,fallback?{...input,executorId:fallback}:input);
       try{
         const target=executors.requireAvailable(chat.executorId);
         if(chat.executorId==='window'&&!windowBridge)throw workError('窗口桥未启用',503);
@@ -2966,10 +2972,12 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       if(typeof input?.effort==='string'&&input.effort.trim())executorInput.effort=input.effort.trim();
       const conversation={...(typeof input?.conversationId==='string'&&input.conversationId.trim()?{conversationId:input.conversationId.trim()}:{}),...(typeof input?.turnId==='string'&&input.turnId.trim()?{turnId:input.turnId.trim()}:{}),...(typeof input?.agentId==='string'&&input.agentId.trim()?{agentId:input.agentId.trim()}:{}),...(['synthesis','step','verify'].includes(input?.role)?{role:input.role}:{})};
       const baseRequest=typeof input?.clientRequestId==='string'&&input.clientRequestId.trim()?input.clientRequestId.trim():'';
+      const legacyContext=typeof input?.commandContext==='string'&&input.commandContext.trim()?input.commandContext.trim().slice(0,12000):'';
       const tickets=targets.map(executorId=>api.command({
         text,
         executorId,
         projectChatId:chat.id,
+        ...(legacyContext?{commandContext:legacyContext}:{}),
         clientRequestId:baseRequest?(targets.length>1?`${baseRequest}-${executorId}`:baseRequest):undefined,
         ...(executorId!==chat.executorId?{executorSwitch:true}:{}),
         ...(targets.length>1?{...conversation,agentId:executorId}:conversation),
@@ -3566,7 +3574,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       let windows=[];
       if(windowBridge){try{windows=await windowBridge.listWindows();}catch{/* 忽略窗口桥错误，继续用其余执行器规划。 */}}
       const analysis=analyzeTask({goal,executors:allowedExecutors,...(projectRow?{project:{name:projectRow.name,path:projectRow.path,gitBranch:projectRow.gitBranch}}:{}),hasWindow:windows.length>0}); const baseRoster=buildRoster({agents:executors.list().map(agent=>({...agent,status:agent.id==='model'?(agent.available&&modelReady()?'available':'needs_setup'):(agent.available?'available':'unavailable')})),tickets:db.list('ticket'),usage:store.list('work-usage'),policy}); const learning=learnedRoutingFor(baseRoster,{decisionLog,projectId:projectRow?.id,analysis,enabled:!routingLearnOff}); const roster=learning.roster; const routing=routeTask({goal,analysis,roster,project:projectRow,policy,nodes:nodeHub()?.listNodes?.()||[],askThreshold:learning.askThreshold,learnedPreferred:decisionMemory.rules.preferredExecutors({goal,projectId:projectRow?.id||'',available:allowedExecutors})}); const routingEvent=decisionLog.record({projectId:projectRow?.id,kind:'routing',task:goal,domain:analysis.domain,deliverable:analysis.deliverable,risk:analysis.risk,candidates:routing.candidates.map(item=>item.executorId),chosenExecutor:routing.chosenExecutor,reasonCodes:routing.reasonCodes,confidence:routing.confidence});
-      const result=await options.planner({goal,executors:allowedExecutors,agents:agentDescriptors,windows,analysis,routing,roster,decisionPreferences:decisionMemory.preferencesFor({goal,projectId:projectRow?.id||''}),...(input?.context&&typeof input.context==='object'&&!Array.isArray(input.context)?{context:input.context}:{}),...(projectRow?{project:{name:projectRow.name,path:projectRow.path,gitBranch:projectRow.gitBranch,memory:memory.digest(projectRow.id,{limit:5}),chats:projectChats.map(chat=>({executorId:chat.executorId,title:chat.title,window:chat.window?.process||null}))}}:{})});
+      const result=await options.planner({goal,executors:allowedExecutors,agents:agentDescriptors,windows,analysis,routing,roster,decisionPreferences:decisionMemory.preferencesFor({goal,projectId:projectRow?.id||''}),...(input?.context&&typeof input.context==='object'&&!Array.isArray(input.context)?{context:input.context}:{}),...(projectRow?{project:{name:projectRow.name,path:projectRow.path,gitBranch:projectRow.gitBranch,memory:memory.digest(projectRow.id,{limit:5}),bible:bibleContextFor(db,projectRow.id,{maxChars:800}),capturedSkills:skillCaptureContextFor(db,projectRow.id,goal,{maxChars:400}),chats:projectChats.map(chat=>({executorId:chat.executorId,title:chat.title,window:chat.window?.process||null}))}}:{})});
       const steps=Array.isArray(result?.steps)?result.steps:[];
       if(steps.length<2||steps.length>5)throw workError('规划模型必须返回 2–5 个步骤',502);
       const allowedSet=new Set(allowedExecutors);
@@ -4064,6 +4072,10 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       if(['approve','retry'].includes(action)&&Number.isSafeInteger(retryTurns)&&retryTurns>=1&&retryTurns<=120){
         next.executorInput={...(next.executorInput&&typeof next.executorInput==='object'?next.executorInput:{}),maxTurns:retryTurns};
       }
+      const retryFeedback=input?.feedback;
+      if(action==='retry'&&typeof retryFeedback==='string'&&retryFeedback.trim()){const base=next.executorInput&&typeof next.executorInput==='object'?next.executorInput:{};next.executorInput={...base,prompt:`${retryFeedback.trim().slice(0,1600)}\n\n${typeof base.prompt==='string'&&base.prompt?base.prompt:(ticket.goal||'')}`.slice(0,12000)};}
+      const switchRaw=action==='retry'&&input&&typeof input.executorId==='string'?input.executorId.trim():'';
+      if(switchRaw&&switchRaw!==activeId){const targetId=executorId(switchRaw);executors.requireAvailable(targetId);guard(targetId,id,'switch-agent');const base=next.executorInput&&typeof next.executorInput==='object'&&!Array.isArray(next.executorInput)?next.executorInput:{};const hand=`【换 Agent 交接 · ${activeId} → ${targetId}】\n原目标：${ticket.goal||ticket.command||''}\n上一轮摘要：${String(ticket.summary||'').slice(0,1200)}\n请先检查已有改动与产物，在此基础上继续，不要重做已完成部分。`;const prior=typeof base.prompt==='string'&&base.prompt?base.prompt:(ticket.goal||ticket.command||'');next.executor=targetId;next.executorInput={...base,prompt:`${hand}\n\n${prior}`.slice(0,30000)};delete next.approvalSnapshot;delete next.approvalId;delete next.diagnosis;audit(ticket.id,'switch-agent',targetId,'accepted',`${activeId} → ${targetId}`);}
       // 跳过这一步：计划里某一步卡死（外部 CLI 装不上、环境缺变量）时，不能把整条
       // 计划永远堵在这里。跳过等于人工判定「这步不要了」，计划继续往下走。
       if(action==='skip'){

@@ -1,0 +1,95 @@
+/* 手机控制面 3.1 令牌：与桌面 3.0 同源；四条硬规则的唯一来源。 */
+.mob-ia {
+  /* 规则一：间距刻度 4/8/12/16/24/32 */
+  --m-space-1: 4px;
+  --m-space-2: 8px;
+  --m-space-3: 12px;
+  --m-space-4: 16px;
+  --m-space-5: 24px;
+  --m-space-6: 32px;
+
+  /* 圆角：外圆角 = 内圆角 + 内边距 */
+  --m-r-xs: 4px;
+  --m-r-sm: 8px;
+  --m-r-md: 12px;
+  --m-r-lg: 16px;
+  --m-r-xl: 20px;
+  --m-r-2xl: 24px;
+  --m-r-pill: 999px;
+
+  /* 图标、触控与结构尺寸（不属于间距刻度） */
+  --m-icon-sm: 16px;
+  --m-icon-md: 18px;
+  --m-icon-lg: 20px;
+  --m-touch: 44px;
+  --m-touch-lg: 48px;
+  --m-row: 52px;
+  --m-topbar: 52px;
+  --m-nav: 56px;
+
+  /* 规则二：两种字体各司其职 */
+  --m-font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --m-font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --m-fs-xs: 12px;
+  --m-fs-sm: 13px;
+  --m-fs-base: 15px;
+  --m-fs-md: 16px;
+  --m-fs-lg: 20px;
+  --m-fs-xl: 24px;
+  --m-fs-metric: 22px;
+  --m-lh-tight: 1.3;
+  --m-lh-body: 1.65;
+
+  /* 语义别名：颜色只引用全局 appearance.css，随 html[data-theme] 切换 */
+  --sa-bg: var(--surface-0);
+  --sa-surface: var(--surface-1);
+  --sa-surface-2: var(--surface-2);
+  --sa-surface-3: var(--surface-3);
+  --sa-ink: var(--text-1);
+  --sa-ink-2: var(--text-2);
+  --sa-muted: var(--text-3);
+  --sa-line: var(--line);
+  --sa-line-strong: var(--line-strong);
+  --sa-accent: var(--accent);
+  --sa-accent-2: var(--accent-hover);
+  --sa-accent-soft: var(--accent-soft);
+  --sa-on-accent: var(--accent-on);
+  --sa-accent-2nd: var(--accent-2);
+  --sa-accent-2nd-soft: var(--accent-2-soft);
+  --sa-accent-3rd: var(--accent-3);
+  --sa-accent-3rd-soft: var(--accent-3-soft);
+  --sa-tint-1: var(--tint-1);
+  --sa-tint-2: var(--tint-2);
+  --sa-tint-3: var(--tint-3);
+  --sa-tint-neutral: var(--tint-neutral);
+  --sa-chart-4: var(--chart-4);
+  --sa-chart-5: var(--chart-5);
+  --sa-ok: var(--success);
+  --sa-warn: var(--warning);
+  --sa-danger: var(--danger);
+  --sa-chip: var(--surface-2);
+
+  --m-warn-soft: var(--warning-soft);
+  --m-danger-soft: var(--danger-soft);
+  --m-ok-soft: var(--success-soft);
+  --m-scrim: color-mix(in srgb, black 42%, transparent);
+  --m-accent-scrim: color-mix(in srgb, black 35%, transparent);
+  --m-shadow-float: var(--shadow-float);
+  --m-safe-top: max(8px, env(safe-area-inset-top));
+  --m-safe-bottom: env(safe-area-inset-bottom);
+
+}
+
+html[data-theme="dark"] .mob-ia {
+  --m-scrim: color-mix(in srgb, black 60%, transparent);
+  --m-accent-scrim: color-mix(in srgb, black 55%, transparent);
+}
+
+.mob-num {
+  font-family: var(--m-font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+.mob-num--right {
+  text-align: right;
+}

@@ -8,5 +8,5 @@ declare const __MOBILE_APK_URL__: string;
 
 // Android 外壳通过 addJavascriptInterface 注入；旧外壳没有这个对象。
 interface Window {
-  LagentShell?: { version?: () => string };
+  LagentShell?: { version?: () => string; setTheme?: (theme: 'light' | 'dark') => void };
 }

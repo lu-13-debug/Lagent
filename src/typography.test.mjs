@@ -55,3 +55,37 @@ test('screen typography uses tokens without sub-12px information text', () => {
     if (token && /^\d+(?:\.\d+)?px$/.test(tokens[token] || '')) assert.ok(parseFloat(tokens[token]) >= 12, `${file}: ${decl.parent.selector}`);
   });
 });
+
+test('移动样式字号令牌化且不低于 12px', async () => {
+  const path = await import('node:path');
+  const mobileDir = path.resolve(import.meta.dirname, 'mobile');
+  const files = [];
+  const walk = dir => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith('.css')) files.push(full);
+    }
+  };
+  walk(mobileDir);
+  const sizes = {};
+  for (const file of files) {
+    const root = postcss.parse(fs.readFileSync(file, 'utf8'));
+    root.walkDecls(decl => {
+      if (/^--m-fs-/.test(decl.prop)) {
+        sizes[decl.prop] = decl.value;
+        assert.ok(parseFloat(decl.value) >= 12, `${decl.prop}: ${decl.value}`);
+      }
+    });
+  }
+  assert.equal(sizes['--m-fs-xs'], '12px');
+  assert.equal(sizes['--m-fs-sm'], '13px');
+  assert.equal(sizes['--m-fs-base'], '15px');
+  for (const file of files) {
+    const root = postcss.parse(fs.readFileSync(file, 'utf8'));
+    root.walkDecls('font-size', decl => {
+      assert.match(decl.value.trim(), /^var\(--m-fs-(?:xs|sm|base|md|lg|xl|metric)\)$/, `${path.basename(file)}: ${decl.parent.selector}`);
+      assert.doesNotMatch(decl.value, /\b(?:10|11)px\b/);
+    });
+  }
+});

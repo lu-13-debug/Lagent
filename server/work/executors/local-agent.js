@@ -1,5 +1,6 @@
 import process from 'node:process';
-import { createCliExecutor, normalizeCliInput, sanitizeText } from './cli.js';
+import { createCliExecutor, normalizeCliInput, sanitizeText, slashPrompt } from './cli.js';
+import { createAcpCliExecutor } from './acp-cli.js';
 import { resolveLocalCommand } from '../providers.js';
 
 const MAX_SUMMARY = 6000;
@@ -26,7 +27,7 @@ function customArgs(id) {
 function argTemplate(id, input, readArgs, writeArgs) {
   const custom = customArgs(id);
   const template = custom || (input.write === true ? [...readArgs, ...writeArgs] : readArgs);
-  return template.map(item => item.replaceAll(promptPlaceholder, input.prompt));
+  return template.map(item => item.replaceAll(promptPlaceholder, slashPrompt(input)));
 }
 
 /**
@@ -47,7 +48,8 @@ export const LOCAL_AGENT_PROFILES = Object.freeze({
     buildArgs(input, workspace) {
       const args = ['run'];
       if (input.write === true) args.push('--auto');
-      args.push('--dir', workspace, input.prompt);
+      if (input.model) args.push('--model', input.model);
+      args.push('--dir', workspace, slashPrompt(input));
       return args;
     }
   },
@@ -58,7 +60,8 @@ export const LOCAL_AGENT_PROFILES = Object.freeze({
     capability: '-p',
     capabilities: ['cli', 'gemini', 'text-output', 'read-only', 'project-write'],
     buildArgs(input) {
-      const args = ['-p', input.prompt, '--output-format', 'text'];
+      const args = ['-p', slashPrompt(input), '--output-format', 'text'];
+      if (input.model) args.push('--model', input.model);
       if (input.write === true) args.push('--yolo');
       return args;
     }
@@ -70,7 +73,8 @@ export const LOCAL_AGENT_PROFILES = Object.freeze({
     capability: '-p',
     capabilities: ['cli', 'qwen', 'text-output', 'read-only', 'project-write'],
     buildArgs(input) {
-      const args = ['-p', input.prompt, '--output-format', 'text'];
+      const args = ['-p', slashPrompt(input), '--output-format', 'text'];
+      if (input.model) args.push('--model', input.model);
       if (input.write === true) args.push('--yolo');
       return args;
     }
@@ -82,7 +86,8 @@ export const LOCAL_AGENT_PROFILES = Object.freeze({
     capability: '-p',
     capabilities: ['cli', 'cursor', 'text-output', 'read-only', 'project-write'],
     buildArgs(input) {
-      const args = ['-p', input.prompt, '--output-format', 'text'];
+      const args = ['-p', slashPrompt(input), '--output-format', 'text'];
+      if (input.model) args.push('--model', input.model);
       if (input.write === true) args.push('--force');
       return args;
     }
@@ -140,6 +145,23 @@ export const LOCAL_AGENT_PROFILES = Object.freeze({
     }
   }
 });
+
+// 各 CLI 的 ACP 启动参数（可用 LAGENT_ACP_ARGS_<ID> JSON 数组覆盖）；未列出的档位不支持 ACP。
+const ACP_MODES = Object.freeze({
+  opencode: ['acp'],
+  gemini: ['--experimental-acp'],
+  qwen: ['--experimental-acp'],
+  'cursor-agent': ['acp'],
+  kimi: ['acp']
+});
+
+export function acpArgsFor(id, environment = process.env) {
+  if (!environment || environment.LAGENT_ACP_EXECUTORS !== '1') return null;
+  const custom = customArgs(`acp-${id}`);
+  if (custom) return custom;
+  const fallback = ACP_MODES[id];
+  return fallback ? [...fallback] : null;
+}
 
 export const LOCAL_AGENT_IDS = Object.freeze(Object.keys(LOCAL_AGENT_PROFILES));
 
@@ -205,6 +227,25 @@ export function localAgentExecutor(profileName, {
   if (!profile) throw new TypeError(`未知的本机 Agent 档位：${profileName}`);
   const detected = binary ? { binary, prefix: [] } : resolveProfileBinary(profile, environment);
   const buildArgs = (input, workspace) => profile.buildArgs(input, workspace);
+  // 结构化 ACP 模式：显式开启且该 CLI 可用时改用 ACP 单趟协议执行器；关闭时保持原有文本模式不变。
+  const acpArgs = acpArgsFor(profile.id, environment);
+  if (acpArgs && detected) {
+    return createAcpCliExecutor({
+      id: profile.id,
+      name: profile.name,
+      store,
+      cwd,
+      binary: detected.binary,
+      binaryPrefix: detected.prefix,
+      acpArgs,
+      timeoutMs,
+      maxOutputBytes,
+      spawnImpl,
+      environment,
+      capabilities: profile.capabilities.filter(item => item !== 'text-output'),
+      validateInput: input => normalizeCliInput(input, { defaultMaxTurns: 8, maxTurns: 120, maxPromptBytes: 64 * 1024 })
+    });
+  }
   const executor = createCliExecutor({
     id: profile.id,
     name: profile.name,

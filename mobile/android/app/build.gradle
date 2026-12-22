@@ -19,8 +19,8 @@ android {
         applicationId 'site.lagent.mobile'
         minSdk 24
         targetSdk 34
-        versionCode 20708
-        versionName '2.7.8'
+        versionCode 20802
+        versionName '2.8.2'
     }
 
     signingConfigs {

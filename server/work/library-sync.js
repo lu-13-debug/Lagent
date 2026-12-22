@@ -11,6 +11,12 @@ export const LIBRARY_TARGETS = Object.freeze([
   { id: 'claude', path: 'CLAUDE.md', label: 'Claude Code', mode: 'managed' },
   { id: 'agents', path: 'AGENTS.md', label: '通用 Agent', mode: 'managed' },
   { id: 'cursor', path: '.cursor/rules/lagent.mdc', label: 'Cursor 规则', mode: 'managed' },
+  { id: 'gemini', path: 'GEMINI.md', label: 'Gemini CLI 规则', mode: 'managed' },
+  { id: 'copilot', path: '.github/copilot-instructions.md', label: 'GitHub Copilot 规则', mode: 'managed' },
+  { id: 'windsurf', path: '.windsurf/rules/lagent.md', label: 'Windsurf 规则', mode: 'managed' },
+  { id: 'opencode', path: '.opencode/rules/lagent.md', label: 'OpenCode 规则', mode: 'managed' },
+  { id: 'qwen', path: 'QWEN.md', label: 'Qwen Code 规则', mode: 'managed' },
+  { id: 'kimi', path: 'KIMI.md', label: 'Kimi 规则', mode: 'managed' },
   { id: 'mcp', path: '.mcp.json', label: 'Claude Code MCP', mode: 'json', optIn: true }
 ]);
 
@@ -27,7 +33,7 @@ const relPosix = value => value.replaceAll('\\', '/');
 
 function normalizeTargets(value) {
   if (value === undefined || value === null) return DEFAULT_TARGETS.slice();
-  if (!Array.isArray(value) || value.length > LIBRARY_TARGETS.length) throw workError('library.targets 必须是不超过 4 项的数组', 400);
+  if (!Array.isArray(value) || value.length > LIBRARY_TARGETS.length) throw workError(`library.targets 必须是不超过 ${LIBRARY_TARGETS.length} 项的数组`, 400);
   const result = [];
   for (const raw of value) {
     const id = typeof raw === 'string' ? raw.trim() : '';
@@ -110,7 +116,23 @@ function libraryLines(library) {
   return lines;
 }
 
-function generatedBody({ project, brief, digest, library }) {
+function capturedSkillLines(skills) {
+  if (!Array.isArray(skills) || !skills.length) return [];
+  const lines = ['### 可用技能（来自 Lagent 技能捕获，仅启用项）', ''];
+  for (const item of skills.slice(0, 20)) {
+    if (!item || typeof item !== 'object') continue;
+    const name = String(item.name || '').trim().slice(0, 80);
+    const slug = String(item.slug || '').trim().slice(0, 40);
+    const description = String(item.description || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+    if (!name) continue;
+    lines.push(`- ${name}${slug ? `（${slug}）` : ''}${description ? `：${description}` : ''}`);
+  }
+  if (lines.length <= 2) return [];
+  lines.push('');
+  return lines;
+}
+
+function generatedBody({ project, brief, digest, library, bible = '', capturedSkills = [] }) {
   const lines = [
     '<!-- 由 Lagent 自动生成。请修改 Lagent 里的项目简报，不要手工编辑本段。 -->',
     `## Lagent 项目上下文：${project.name}`,
@@ -137,7 +159,9 @@ function generatedBody({ project, brief, digest, library }) {
     for (const item of items) lines.push(`- ${item}`);
     lines.push('');
   }
+  if (bible) lines.push('### Project Bible（项目知识库摘要，由用户确认）', '', bible, '');
   lines.push(...libraryLines(library));
+  lines.push(...capturedSkillLines(capturedSkills));
   if (digest) lines.push('### 项目记忆', '', digest, '');
   if (!briefData.goal && !briefData.summary && !digest) {
     lines.push('> 项目简报还是空的。先在 Lagent 里填写目标与当前进展，再同步一次。', '');
@@ -182,7 +206,8 @@ export function createLibrarySync(db, { projects, memory, now = Date.now } = {})
     const stamp = nowIso(now);
     const brief = projects.getBrief(project.id);
     const digest = memory.digest(project.id, { limit: 12 });
-    const body = generatedBody({ project, brief, digest, library: options.library });
+    const bible = typeof options.bible === 'string' ? options.bible.trim().slice(0, 1600) : '';
+    const body = generatedBody({ project, brief, digest, library: options.library, bible, capturedSkills: options.capturedSkills });
     const ids = normalizeTargets(options.targets);
     const mcpUrl = typeof options.mcpUrl === 'string' && options.mcpUrl.trim() ? options.mcpUrl.trim() : '';
     if (mcpUrl && !/^https?:\/\/[^\s]+$/i.test(mcpUrl)) throw workError('MCP 地址必须是 http(s) URL', 400);

@@ -3,9 +3,11 @@ import { MobileApp } from './MobileApp';
 import '@fontsource/ibm-plex-mono/400.css';
 import '@fontsource/ibm-plex-mono/500.css';
 import '../appearance.css';
-import './mobile.css';
-import './mobile-chat.css';
-import './mobile-ia.css';
+import './styles/mobile-tokens.css';
+import './styles/mobile-base.css';
+import './styles/mobile-shell.css';
+import './styles/mobile-pages.css';
+import './styles/mobile-media.css';
 
 export default function MobileEntry() {
   return <MobileApp />;

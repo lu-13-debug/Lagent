@@ -169,7 +169,7 @@ export function registerModelHub(app, { store, ownerId = 'local', masterKey, ass
       poolId: modelContext.poolId,
       maxTokens: 1600,
       timeoutMs: Math.min(modelContext.timeoutMs, 60000),
-      messages: [{ role: 'system', content: PLAN_SYSTEM_PROMPT }, { role: 'user', content: JSON.stringify({ goal: goalText, executors: plannerExecutors, windows: windowList, project: project && typeof project === 'object' ? { name: typeof project.name === 'string' ? project.name.slice(0, 80) : '', path: typeof project.path === 'string' ? project.path.slice(0, 300) : '', gitBranch: typeof project.gitBranch === 'string' ? project.gitBranch.slice(0, 80) : '', memory: typeof project.memory === 'string' ? project.memory.slice(0, 1600) : '' } : null }) }],
+      messages: [{ role: 'system', content: PLAN_SYSTEM_PROMPT }, { role: 'user', content: JSON.stringify({ goal: goalText, executors: plannerExecutors, windows: windowList, project: project && typeof project === 'object' ? { name: typeof project.name === 'string' ? project.name.slice(0, 80) : '', path: typeof project.path === 'string' ? project.path.slice(0, 300) : '', gitBranch: typeof project.gitBranch === 'string' ? project.gitBranch.slice(0, 80) : '', memory: typeof project.memory === 'string' ? project.memory.slice(0, 1600) : '', bible: typeof project.bible === 'string' ? project.bible.slice(0, 1000) : '' } : null }) }],
       fetchImpl: modelContext.fetchImpl,
       onUsage: value => { usage = value || null; }
     });
@@ -399,5 +399,61 @@ export function registerModelHub(app, { store, ownerId = 'local', masterKey, ass
     }
     store.config(skillKey, privateSkills().filter(skill => skill.id !== previous.id)); store.config(workflowKey, config); res.json({ ok: true });
   }));
-  return { publicState, captureWorkflow, context, contextForProfile, suggestWorkPlan, reviewerContext, decryptCredential: id => vault.decrypt(id), subagentContext: (stage,index) => { if(stage.ownerId !== ownerId || !['insights','report'].includes(stage.stageId) || !Number.isInteger(index) || !stage.subagents?.[index]) throw vaultError('子智能体快照无效',403); return context({...stage.subagents[index],stageId:stage.stageId}); } };
+  const compileIdea = async ({ text } = {}) => {
+    if (typeof text !== 'string' || !text.trim()) throw vaultError('缺少想法内容');
+    const stage = captureWorkflow().stages.plan;
+    const modelContext = context(stage);
+    let usage = null;
+    const reply = await chat({
+      settings: modelContext.settings, key: modelContext.key, pool: modelContext.pool, poolId: modelContext.poolId,
+      maxTokens: 700, timeoutMs: Math.min(modelContext.timeoutMs, 60000),
+      messages: [
+        { role: 'system', content: '你是 Lagent 的需求编译器。把用户口语化的想法整理成可执行任务草稿，只输出严格 JSON：{"goal":"一句话目标","constraints":["必须满足的约束"],"prohibitions":["禁止事项"],"verifyCommands":["可执行的验收命令，仅限 npm test / npm run test|build|lint|typecheck|check|coverage / pytest / go test / cargo test / node --test / git diff --check"],"priority":"low|normal|high","notes":""}。不要编造用户没说的需求，不要输出密钥或敏感信息。' },
+        { role: 'user', content: text.slice(0, 3000) }
+      ],
+      fetchImpl: modelContext.fetchImpl,
+      onUsage: value => { usage = value || null; }
+    });
+    const raw = String(reply || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+    const start = raw.indexOf('{'); const end = raw.lastIndexOf('}');
+    let parsed;
+    try { parsed = JSON.parse(raw.slice(start, end + 1)); } catch { throw vaultError('需求编译模型返回格式无效', 502); }
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.goal !== 'string' || !parsed.goal.trim()) throw vaultError('需求编译模型缺少目标', 502);
+    if (usage) {
+      try {
+        store.put('model-call', modelCallEntry({
+          call: { provider: modelContext.settings.provider, model: modelContext.settings.model, protocol: modelContext.settings.protocol, effort: modelContext.settings.effort, usage },
+          taskId: null, stage: { id: 'work-idea-compile', name: '需求编译' }, kind: 'idea-compile', now: new Date().toISOString()
+        }));
+      } catch { /* 用量账本失败不阻断需求编译。 */ }
+    }
+    return { draft: parsed, usage: usage || null, model: { provider: modelContext.settings.provider, model: modelContext.settings.model } };
+  };
+  const analyzeReference = async ({ name, mime, base64, purposeLabel, note } = {}) => {
+    if (typeof base64 !== 'string' || !base64) throw vaultError('缺少参考图片内容');
+    const stage = captureWorkflow().stages.plan;
+    const modelContext = context(stage);
+    let usage = null;
+    const detail = [purposeLabel ? `用途：${purposeLabel}` : '', note ? `用户说明：${String(note).slice(0, 300)}` : '', name ? `文件名：${String(name).slice(0, 120)}` : ''].filter(Boolean).join('\n');
+    const reply = await chat({
+      settings: modelContext.settings, key: modelContext.key, pool: modelContext.pool, poolId: modelContext.poolId,
+      maxTokens: 900, timeoutMs: Math.min(modelContext.timeoutMs, 60000),
+      messages: [
+        { role: 'system', content: '你是 Lagent 的设计参考分析器。只根据用户提供的图片输出一张中文 Markdown「风格提示词卡」，包含：风格关键词、配色、布局与构图、交互或动效线索、可复用提示词（一段可直接放进任务提示词的中文描述）、避免事项。不要编造图片没有的信息，不要输出密钥或隐私。' },
+        { role: 'user', content: [{ type: 'text', text: `${detail ? `${detail}\n` : ''}请分析这张参考图并生成风格提示词卡。` }, { type: 'image_url', image_url: { url: `data:${mime || 'image/png'};base64,${base64}` } }] }
+      ],
+      fetchImpl: modelContext.fetchImpl,
+      onUsage: value => { usage = value || null; }
+    });
+    if (usage) {
+      try {
+        store.put('model-call', modelCallEntry({
+          call: { provider: modelContext.settings.provider, model: modelContext.settings.model, protocol: modelContext.settings.protocol, effort: modelContext.settings.effort, usage },
+          taskId: null, stage: { id: 'work-reference', name: '参考分析' }, kind: 'reference', now: new Date().toISOString()
+        }));
+      } catch { /* 用量账本失败不阻断参考分析。 */ }
+    }
+    return { text: typeof reply === 'string' ? reply : String(reply ?? ''), usage: usage || null, model: { provider: modelContext.settings.provider, model: modelContext.settings.model } };
+  };
+  return { publicState, captureWorkflow, context, contextForProfile, suggestWorkPlan, analyzeReference, compileIdea, reviewerContext, decryptCredential: id => vault.decrypt(id), subagentContext: (stage,index) => { if(stage.ownerId !== ownerId || !['insights','report'].includes(stage.stageId) || !Number.isInteger(index) || !stage.subagents?.[index]) throw vaultError('子智能体快照无效',403); return context({...stage.subagents[index],stageId:stage.stageId}); } };
 }

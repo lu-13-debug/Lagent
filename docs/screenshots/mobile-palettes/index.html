@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lagent 海盐蓝灰配色预览</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --surface-0: #F5F7F9;
+      --surface-1: #FFFFFF;
+      --surface-2: #EBF0F4;
+      --line: #CFD9E1;
+      --text-1: #141C24;
+      --text-2: #3A4956;
+      --text-3: #5E6E7C;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px; background: var(--surface-0); color: var(--text-1); font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; line-height: 1.6; }
+    main { max-width: 1400px; margin: 0 auto; display: grid; gap: 24px; }
+    header h1 { margin: 0 0 8px; font-size: 24px; }
+    header p { margin: 0; color: var(--text-2); }
+    .panel { background: var(--surface-1); border: 1px solid var(--line); border-radius: 16px; padding: 18px; display: grid; gap: 16px; }
+    .panel h2 { margin: 0 0 4px; font-size: 18px; }
+    .panel p { margin: 0; color: var(--text-2); font-size: 13px; }
+    .swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+    .swatch { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-1); font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .swatch i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgb(0 0 0 / .12); display: inline-block; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 12px; }
+    .grid.wide { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+    figure { margin: 0; display: grid; gap: 6px; }
+    figure img { width: 100%; height: auto; display: block; border: 1px solid var(--line); border-radius: 12px; }
+    figcaption { color: var(--text-2); font-size: 12px; }
+    .note { color: var(--text-2); font-size: 13px; margin: 0; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Lagent「海盐蓝灰」配色预览</h1>
+    <p>当前桌面端与手机版的默认配色：蓝灰/深蓝墨中性底 + 雾蓝主操作、海盐绿辅色、灰紫第三类目。色板唯一定义在 <code>src/appearance.css</code>，手机端经 <code>src/mobile/styles/mobile-tokens.css</code> 的 <code>.mob-ia</code> 别名引用。</p>
+  </header>
+  <p class="note">四条 UI 规则保持不变：间距刻度、Sans/Mono 分工、16px 左缘、颜色不单独承载信息（状态同时有文字/图标）。绿/黄/红只用于状态，每屏只保留一个实心主 CTA，大面积只用中性表面与浅 tint，不使用大面积渐变、发光或玻璃拟态。</p>
+
+  <section class="panel" data-palette="sea-salt-light">
+    <div>
+      <h2>浅色 · 蓝灰</h2>
+      <p>中性色令牌</p>
+    </div>
+    <div class="swatches">
+      <span class="swatch"><i style="background:#F5F7F9"></i>--surface-0 #F5F7F9</span>
+      <span class="swatch"><i style="background:#FFFFFF"></i>--surface-1 #FFFFFF</span>
+      <span class="swatch"><i style="background:#EBF0F4"></i>--surface-2 #EBF0F4</span>
+      <span class="swatch"><i style="background:#DDE5EB"></i>--surface-3 #DDE5EB</span>
+      <span class="swatch"><i style="background:#CFD9E1"></i>--line #CFD9E1</span>
+      <span class="swatch"><i style="background:#ADBDC9"></i>--line-strong #ADBDC9</span>
+      <span class="swatch"><i style="background:#141C24"></i>--text-1 #141C24</span>
+      <span class="swatch"><i style="background:#3A4956"></i>--text-2 #3A4956</span>
+      <span class="swatch"><i style="background:#5E6E7C"></i>--text-3 #5E6E7C</span>
+    </div>
+    <p>三强调色、状态与 tint</p>
+    <div class="swatches">
+      <span class="swatch"><i style="background:#2C628A"></i>--accent #2C628A</span>
+      <span class="swatch"><i style="background:#EAEFF3"></i>--accent-soft #EAEFF3</span>
+      <span class="swatch"><i style="background:#3F6B5C"></i>--accent-2 #3F6B5C</span>
+      <span class="swatch"><i style="background:#ECF0EF"></i>--accent-2-soft #ECF0EF</span>
+      <span class="swatch"><i style="background:#7A5F86"></i>--accent-3 #7A5F86</span>
+      <span class="swatch"><i style="background:#F2EFF3"></i>--accent-3-soft #F2EFF3</span>
+      <span class="swatch"><i style="background:#146C43"></i>--success #146C43</span>
+      <span class="swatch"><i style="background:#E8F0EC"></i>--success-soft #E8F0EC</span>
+      <span class="swatch"><i style="background:#8A5A00"></i>--warning #8A5A00</span>
+      <span class="swatch"><i style="background:#F3EFE6"></i>--warning-soft #F3EFE6</span>
+      <span class="swatch"><i style="background:#B3261E"></i>--danger #B3261E</span>
+      <span class="swatch"><i style="background:#F7E9E9"></i>--danger-soft #F7E9E9</span>
+      <span class="swatch"><i style="background:#E7EDF1"></i>--tint-1 #E7EDF1</span>
+      <span class="swatch"><i style="background:#E8EDEE"></i>--tint-2 #E8EDEE</span>
+      <span class="swatch"><i style="background:#ECECF1"></i>--tint-3 #ECECF1</span>
+      <span class="swatch"><i style="background:#ECEEF0"></i>--tint-neutral #ECEEF0</span>
+      <span class="swatch"><i style="background:#D1DCE5"></i>--selection #D1DCE5</span>
+    </div>
+    <p>图表色：accent / accent-2 / accent-3 / chart-4 #9A7B46 / chart-5 #5D6575（均配同名 soft 透明色）</p>
+  </section>
+
+  <section class="panel" data-palette="sea-salt-dark">
+    <div>
+      <h2>深色 · 深蓝墨</h2>
+      <p>中性色令牌</p>
+    </div>
+    <div class="swatches">
+      <span class="swatch"><i style="background:#0A1117"></i>--surface-0 #0A1117</span>
+      <span class="swatch"><i style="background:#111A22"></i>--surface-1 #111A22</span>
+      <span class="swatch"><i style="background:#19242E"></i>--surface-2 #19242E</span>
+      <span class="swatch"><i style="background:#23313D"></i>--surface-3 #23313D</span>
+      <span class="swatch"><i style="background:#324250"></i>--line #324250</span>
+      <span class="swatch"><i style="background:#4D6274"></i>--line-strong #4D6274</span>
+      <span class="swatch"><i style="background:#EAF1F6"></i>--text-1 #EAF1F6</span>
+      <span class="swatch"><i style="background:#BCCBD6"></i>--text-2 #BCCBD6</span>
+      <span class="swatch"><i style="background:#91A5B4"></i>--text-3 #91A5B4</span>
+    </div>
+    <p>三强调色、状态与 tint</p>
+    <div class="swatches">
+      <span class="swatch"><i style="background:#7DB8E0"></i>--accent #7DB8E0</span>
+      <span class="swatch"><i style="background:#273A48"></i>--accent-soft #273A48</span>
+      <span class="swatch"><i style="background:#8DC7B4"></i>--accent-2 #8DC7B4</span>
+      <span class="swatch"><i style="background:#2A3D3F"></i>--accent-2-soft #2A3D3F</span>
+      <span class="swatch"><i style="background:#CBAEDC"></i>--accent-3 #CBAEDC</span>
+      <span class="swatch"><i style="background:#363847"></i>--accent-3-soft #363847</span>
+      <span class="swatch"><i style="background:#5FD08A"></i>--success #5FD08A</span>
+      <span class="swatch"><i style="background:#213E37"></i>--success-soft #213E37</span>
+      <span class="swatch"><i style="background:#F2C14E"></i>--warning #F2C14E</span>
+      <span class="swatch"><i style="background:#3E3B2B"></i>--warning-soft #3E3B2B</span>
+      <span class="swatch"><i style="background:#FF8A7A"></i>--danger #FF8A7A</span>
+      <span class="swatch"><i style="background:#413034"></i>--danger-soft #413034</span>
+      <span class="swatch"><i style="background:#18252F"></i>--tint-1 #18252F</span>
+      <span class="swatch"><i style="background:#1A272A"></i>--tint-2 #1A272A</span>
+      <span class="swatch"><i style="background:#21242F"></i>--tint-3 #21242F</span>
+      <span class="swatch"><i style="background:#171E24"></i>--tint-neutral #171E24</span>
+      <span class="swatch"><i style="background:#31495B"></i>--selection #31495B</span>
+    </div>
+    <p>图表色：accent / accent-2 / accent-3 / chart-4 #E7C27A / chart-5 #AAB4C4（均配同名 soft 透明色）</p>
+  </section>
+
+  <section class="panel" data-palette="mobile-sea-salt">
+    <div>
+      <h2>手机版界面</h2>
+      <p>390px 宽，工作台 / 需要你 / 运行 / 任务详情 × 浅色 / 深色，使用 <code>e2e/mobile-visual.spec.ts</code> 的演示数据与冻结时间。</p>
+    </div>
+    <div class="grid">
+      <figure><img src="sea-salt/home-light.png" alt="手机版 工作台 浅色"><figcaption>工作台 · 浅色</figcaption></figure>
+      <figure><img src="sea-salt/home-dark.png" alt="手机版 工作台 深色"><figcaption>工作台 · 深色</figcaption></figure>
+      <figure><img src="sea-salt/needs-light.png" alt="手机版 需要你 浅色"><figcaption>需要你 · 浅色</figcaption></figure>
+      <figure><img src="sea-salt/needs-dark.png" alt="手机版 需要你 深色"><figcaption>需要你 · 深色</figcaption></figure>
+      <figure><img src="sea-salt/runs-light.png" alt="手机版 运行 浅色"><figcaption>运行 · 浅色</figcaption></figure>
+      <figure><img src="sea-salt/runs-dark.png" alt="手机版 运行 深色"><figcaption>运行 · 深色</figcaption></figure>
+      <figure><img src="sea-salt/detail-light.png" alt="手机版 任务详情 浅色"><figcaption>任务详情 · 浅色</figcaption></figure>
+      <figure><img src="sea-salt/detail-dark.png" alt="手机版 任务详情 深色"><figcaption>任务详情 · 深色</figcaption></figure>
+    </div>
+  </section>
+
+  <section class="panel" data-palette="desktop-sea-salt">
+    <div>
+      <h2>桌面端工作台</h2>
+      <p>1440px 宽，标准 / 简洁视图 × 浅色 / 深色；标准视图仅用于样式对照，当前产品默认使用简洁壳。</p>
+    </div>
+    <div class="grid wide">
+      <figure><img src="../desktop-sea-salt/workbench-concise-light.png" alt="桌面端工作台 简洁视图 浅色"><figcaption>简洁视图 · 浅色</figcaption></figure>
+      <figure><img src="../desktop-sea-salt/workbench-concise-dark.png" alt="桌面端工作台 简洁视图 深色"><figcaption>简洁视图 · 深色</figcaption></figure>
+      <figure><img src="../desktop-sea-salt/workbench-standard-light.png" alt="桌面端工作台 标准视图 浅色"><figcaption>标准视图 · 浅色</figcaption></figure>
+      <figure><img src="../desktop-sea-salt/workbench-standard-dark.png" alt="桌面端工作台 标准视图 深色"><figcaption>标准视图 · 深色</figcaption></figure>
+    </div>
+  </section>
+
+  <p class="note">旧配色（控制面宝蓝、暖纸墨色、松石青墨、暗梅紫与纸墨三彩）已归档到 <code>archive/</code>，八套候选方案见 <code>../palette-options/index.html</code>。</p>
+</main>
+</body>
+</html>

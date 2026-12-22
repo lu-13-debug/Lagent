@@ -51,6 +51,33 @@ export type MobileCapabilities = {
   };
 };
 export type MobileProject = { id: string; name: string; path?: string; gitBranch?: string };
+export type MobileBibleDoc = {
+  goal: string;
+  rules: string[];
+  style: string[];
+  glossary: { term: string; meaning: string }[];
+  references: { title: string; note: string }[];
+  decisions: { text: string; at?: string }[];
+  prohibitions: string[];
+  verifyCommands: string[];
+  milestones: { title: string; status: 'todo' | 'doing' | 'done'; note?: string }[];
+  notes: string;
+};
+export type MobileBible = {
+  enabled: boolean; projectId: string; projectName: string; version: number; updatedAt: string | null;
+  doc: MobileBibleDoc | null;
+};
+export type MobileMemoryEntry = {
+  id: string; title: string; summary: string; kind: string; scope: string; executorId: string; status: string;
+  tags: string[]; files: string[]; improvements: string[]; openQuestions: string[];
+  createdAt: string | null; updatedAt: string | null;
+};
+export type MobileProjectDetail = {
+  project: MobileProject;
+  bible: MobileBible | null;
+  memory: { digest: string; entries: MobileMemoryEntry[] };
+  settings: { enabled: boolean; defaultExecutorId: string; rulesSyncEnabled: boolean; updatedAt: string | null };
+};
 export type MobileNotification = { id: string; ticketId?: string; title: string; status: string; summary: string; createdAt: string; unread: boolean };
 export type MobileConversationStatus = 'waiting' | 'working' | 'awaiting_review' | 'completed' | 'failed' | 'cancelled';
 export type MobileConversationSummary = {
@@ -85,6 +112,8 @@ export type MobileRoutineInput = {
   schedule: MobileRoutineSchedule; enabled?: boolean;
 };
 export type MobileRoutine = { id: string; name: string; enabled: boolean; kind: string; projectId: string; schedule: MobileRoutineSchedule; nextAt: string | null; lastRunAt: string | null; lastError: string; failures: number };
+export type MobileRoutineRun = { id?: string; routineId?: string; at?: string; status: string; reason?: string; ticketIds?: string[]; ticketId?: string };
+export type MobileOfflineItem = { id: string; clientId: string; type: string; text: string; projectId: string; status: string; createdAt?: string };
 /** P0.2 审批：手机只拿决定所需字段，原始输入与结构化路径不下发。 */
 export type MobileApproval = {
   id: string; threadId?: string; ticketId?: string; runId?: string;

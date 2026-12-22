@@ -47,13 +47,13 @@ const prepare = async (page: Page, bootstrap: Record<string, unknown> = emptyBoo
   await page.route('**/api/work/usage**', route => route.fulfill({ json: { range: { days: 30, from: '2026-11-04', to: '2026-12-04', timeZone: 'Asia/Shanghai' }, totals: { calls: 0, tokensIn: 0, tokensOut: 0, totalTokens: 0, durationMs: 0, costEstimate: 0 }, byExecutor: [], byDay: [], byTicket: [] } }));
 };
 
-test('侧栏保留四个一级入口，Agents 与设置收进左下角折叠菜单', async ({ page }) => {
+test('侧栏保留六个一级入口，Agents 与设置收进左下角折叠菜单', async ({ page }) => {
   await prepare(page);
   await page.goto('/');
 
   const nav = page.locator('.sa-sidebar nav.sa-nav[aria-label="主导航"] .sa-nav-item');
-  await expect(nav).toHaveCount(4);
-  await expect(nav).toHaveText(['工作台', '项目', '运行与产物', '定时任务']);
+  await expect(nav).toHaveCount(6);
+  await expect(nav).toHaveText(['工作台', '需要你', '项目', 'Agent 会话', '运行与产物', '定时任务']);
   await expect(page.getByRole('button', { name: '更多', exact: true })).toHaveCount(0);
   // 宽屏导航必须是图标 + 文字，不能只剩纯图标轨。
   const workbenchLabel = nav.first().locator('span').first();
@@ -71,7 +71,7 @@ test('侧栏保留四个一级入口，Agents 与设置收进左下角折叠菜�
   await fold.click();
   await expect(fold).toHaveAttribute('aria-expanded', 'true');
   const menu = page.getByRole('menu', { name: '更多入口' });
-  await expect(menu.getByRole('menuitem')).toHaveText(['Agents', '设置']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Agents', '模型接入', '设置']);
   await menu.getByRole('menuitem', { name: '设置', exact: true }).click();
   await expect(page.locator('.sa-settings-page')).toBeVisible();
   await expect(page.getByRole('menu', { name: '更多入口' })).toHaveCount(0);
@@ -117,7 +117,7 @@ test('?ui.shellV2=0 回退到旧导航，页面仍可用', async ({ page }) => {
   await page.goto('/?ui.shellV2=0');
 
   const nav = page.locator('.sa-edge nav.sa-nav .sa-nav-item');
-  await expect(nav).toHaveText(['指挥台', '项目', '运行', '定时任务', '设置', '更多']);
+  await expect(nav).toHaveText(['指挥台', '需要你', '项目', 'Agent 会话', '运行', '定时任务', '设置', '更多']);
   await expect(page.getByRole('button', { name: '工作台', exact: true })).toHaveCount(0);
 
   await page.getByRole('button', { name: '更多', exact: true }).click();

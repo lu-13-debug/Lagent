@@ -1,11 +1,11 @@
 import express from 'express';
 import path from 'node:path';
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createWorkEngine } from './engine.js';
 import { analyzeTask } from './task-analyzer.js';
 import { routeTask } from './router.js';
 import { createBackupService } from './backup.js';
-import { scanHistoricalUsage } from './session-usage.js';
+import { createUsageLedger } from './usage-ledger.js';
 import { workEvents } from './effects.js';
 import { createRunEventLog, RUN_EVENT_LIMITS } from './run-events.js';
 import { createJsonlArchive } from './run-events-archive.js';
@@ -49,6 +49,50 @@ import { listMcpConfig, mcpChangeRequiresConfirmation, publicMcpServer, saveMcpC
 import { createImNotifier } from './im-notify.js';
 import { createLiveService, SENSITIVE_TITLE } from './live-session.js';
 import { withNodeProviders } from './providers.js';
+import { buildProjectLinks } from './project-links.js';
+import { createProjectBible } from './project-bible.js';
+import { workStore } from './store.js';
+import { registerProjectBibleRoutes } from './project-bible-routes.js';
+import { createReferenceService } from './references.js';
+import { registerReferenceRoutes } from './reference-routes.js';
+import { createIdeaInbox } from './idea-inbox.js';
+import { registerIdeaRoutes } from './idea-routes.js';
+import { createSkillCapture } from './skill-capture.js';
+import { registerSkillCaptureRoutes } from './skill-capture-routes.js';
+import { createTuneService } from './tunes.js';
+import { registerTuneRoutes } from './tune-routes.js';
+import { createGlobalSearch } from './global-search.js';
+import { registerGlobalSearchRoutes } from './global-search-routes.js';
+import { createSessionTerminal } from './session-terminal.js';
+import { registerSessionTerminalRoutes } from './session-terminal-routes.js';
+import { createSwarmService } from './swarm-v2.js';
+import { registerSwarmRoutes } from './swarm-routes.js';
+import { createQaEngine } from './qa-engine.js';
+import { registerQaRoutes } from './qa-routes.js';
+import { createInboxService } from './inbox.js';
+import { registerInboxRoutes } from './inbox-routes.js';
+import { createCostGuard } from './cost-guard.js';
+import { registerCostRoutes } from './cost-routes.js';
+import { createDomainPackService } from './domain-packs.js';
+import { registerDomainPackRoutes } from './domain-pack-routes.js';
+import { createMemoryLedger } from './memory-ledger.js';
+import { registerMemoryLedgerRoutes } from './memory-ledger-routes.js';
+import { createSandboxService } from './sandbox-profiles.js';
+import { registerSandboxRoutes } from './sandbox-routes.js';
+import { createMobileOfflineService } from './mobile-offline.js';
+import { registerMobileOfflineRoutes } from './mobile-offline-routes.js';
+import { createEvalBaselineService } from './eval-baseline.js';
+import { registerEvalBaselineRoutes } from './eval-baseline-routes.js';
+import { createModelAccessService } from './local-proxy.js';
+import { registerModelAccessRoutes } from './model-access-routes.js';
+import { createLedgerGitService } from './ledger-git.js';
+import { registerLedgerGitRoutes } from './ledger-git-routes.js';
+import { createWidgetService } from './widgets.js';
+import { registerWidgetRoutes } from './widgets-routes.js';
+import { createProjectSessionSettings } from './project-session-settings.js';
+import { createSessionActions } from './session-actions.js';
+import { registerSessionActionsRoutes } from './session-actions-routes.js';
+import { registerExternalChatRoutes } from './external-chat/routes.js';
 import { PROJECT_FILE_CSP, PROJECT_IMAGE_CSP } from './project-files.js';
 
 // 执行器（特别是模型 Agent）需要知道「这个工作目录属于哪个项目、最近改了什么」。
@@ -70,7 +114,7 @@ export function projectStateOf(workspace) {
   }
 }
 
-export function registerWork(app,store,executor,{isSessionValid,onConnect,mobileGateway,mobileOwnerId,onMobileEventConnect,planner,windowBridge,providerRegistry,workspace,brain,ownerId='local',allowFilesystemBrowser=false,mcpTokenIndex=null,webPush:webPushImpl=null,home,marketDir,marketRemoteUrl,orchestratorFactory,customClis=null}={}) {
+export function registerWork(app,store,executor,{isSessionValid,onConnect,mobileGateway,mobileOwnerId,onMobileEventConnect,planner,windowBridge,providerRegistry,externalSessions=null,externalChat=null,referenceAnalyzer=null,ideaCompiler=null,workspace,brain,ownerId='local',allowFilesystemBrowser=false,mcpTokenIndex=null,webPush:webPushImpl=null,home,marketDir,marketRemoteUrl,orchestratorFactory,customClis=null}={}) {
   // P0.1：双写 run-event，并让 SSE 带上 id/after_seq。默认开启；LAGENT_RUN_EVENTS=0 退回旧路径。
   const runEventsOn=(process.env.LAGENT_RUN_EVENTS||'').trim()!=='0';
   // 记忆分层 P0 默认关闭；LAGENT_MEMORY_LAYERS=1 时才注册路由与注入。
@@ -294,7 +338,46 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     maxBytes: positiveInt(process.env.LAGENT_MEMORY_INJECT_MAX_BYTES, 8 * 1024),
     minConfidence: confidenceValue(process.env.LAGENT_MEMORY_INJECT_MIN_CONFIDENCE, 0.5)
   });
-  const engine=createWorkEngine(store,executor,publish,{planner,windowBridge,workspace,brain,runEvents,approvals,checkpoints,worktrees,memoryNotes,memoryCapture,memoryPages,memoryInjection,nodeHub:()=>app.locals.nodeHub,outboxEnabled:process.env.LAGENT_WORK_OUTBOX==='1',home,ownerId,marketDir,marketRemoteUrl});
+  const projectSettings=createProjectSessionSettings({store:workStore(store,()=>{}),environment:process.env});
+  const engine=createWorkEngine(store,executor,publish,{planner,windowBridge,workspace,brain,runEvents,approvals,checkpoints,worktrees,memoryNotes,memoryCapture,memoryPages,memoryInjection,projectSettings,nodeHub:()=>app.locals.nodeHub,outboxEnabled:process.env.LAGENT_WORK_OUTBOX==='1',home,ownerId,marketDir,marketRemoteUrl});
+  const sessionActions=createSessionActions({store:workStore(store,()=>{}),externalSessions,engine,projectSettings,environment:process.env,allowLocalOpen:Boolean(allowFilesystemBrowser)});
+  const projectBible=createProjectBible(workStore(store,()=>{}),{projects:{getProject:id=>engine.getProject(id),getBrief:id=>engine.projectBrief(id),listChanges:id=>engine.projectChanges(id)}});
+  const projectReferences=createReferenceService({store:workStore(store,()=>{}),dataDir:path.dirname(store.dbPath),projects:{getProject:id=>engine.getProject(id)},analyzer:referenceAnalyzer,environment:process.env});
+  const referenceBlockOf=(body,projectId)=>projectReferences.contextFor(projectId,Array.isArray(body?.references)?body.references:[]).text;
+  const ideaInbox=createIdeaInbox({store:workStore(store,()=>{}),projects:{getProject:id=>engine.getProject(id)},compiler:ideaCompiler,environment:process.env});
+  const mobileOffline=createMobileOfflineService({store:workStore(store,()=>{}),environment:process.env,ideas:{get enabled(){return ideaInbox.enabled;},add:(projectId,input)=>ideaInbox.add(projectId,input)}});
+  const skillCapture=createSkillCapture({store:workStore(store,()=>{}),projects:{getProject:id=>engine.getProject(id)},loadTicket:id=>engine.detail(id),environment:process.env});
+  const tunePanel=createTuneService({store:workStore(store,()=>{}),projects:{getProject:id=>engine.getProject(id)},environment:process.env});
+  const globalSearch=createGlobalSearch({store,externalSessions,ownerId,environment:process.env});
+  const sessionTerminal=createSessionTerminal({projects:{getProject:id=>engine.getProject(id)},approvals,environment:process.env});
+  const swarm=createSwarmService({projects:{getProject:id=>engine.getProject(id)},environment:process.env});
+  const qaEngine=createQaEngine({environment:process.env,loadTicket:id=>engine.detail(id)});
+  const inbox=createInboxService({
+    approvals,
+    engine:{
+      listProfiles:()=>engine.listProfiles(),
+      saveProfile:input=>engine.saveProfile(input),
+      updateProfile:(id,input)=>engine.updateProfile(id,input),
+      applyProfile:(id,input)=>engine.applyProfile(id,input),
+      action:(id,action,input)=>engine.action(id,action,input)
+    },
+    snapshot:()=>engine.bootstrap().tickets,
+    ticketOf:id=>{try{return engine.detail(id)?.ticket||null;}catch{return null;}},
+    store:workStore(store,()=>{}),
+    environment:process.env
+  });
+  const cost=createCostGuard({store:workStore(store,()=>{}),usageRows:()=>store.list('work-usage'),environment:process.env});
+  const domainPacks=createDomainPackService({store:workStore(store,()=>{}),environment:process.env});
+  const memoryLedger=createMemoryLedger({store,environment:process.env});
+  const sandbox=createSandboxService({environment:process.env,nodes:()=>app.locals.nodeHub?.listNodes?.()||[]});
+  const evalBaseline=createEvalBaselineService({environment:process.env});
+  const modelAccess=createModelAccessService({environment:process.env,store,fetcher:fetch});
+  const ledgerGit=createLedgerGitService({rows:()=>store.list('work-usage'),environment:process.env});
+  const widgets=createWidgetService({store:workStore(store,()=>{}),environment:process.env,providers:{
+    attention:()=>{const summary=inbox.list({limit:1});return {enabled:summary.enabled,counts:summary.counts,total:summary.total,generatedAt:summary.generatedAt};},
+    usage:()=>{const rows=store.list('work-usage');return {records:rows.length,totalTokens:rows.reduce((sum,row)=>sum+(Number.isFinite(row.totalTokens)?row.totalTokens:0),0),totalCostUsd:Number(rows.reduce((sum,row)=>sum+(Number.isFinite(row.costEstimate)?row.costEstimate:0),0).toFixed(4))};},
+    nodes:()=>{const nodes=app.locals.nodeHub?.listNodes?.()||[];return {online:nodes.length,nodeIds:nodes.map(node=>node.nodeId).slice(0,10)};}
+  }});
   // 定时 dreaming 默认关闭；只有显式给出正数间隔才启动，避免后台无端消耗。
   const memoryDreamScheduler = createMemoryDreamScheduler({
     engine,
@@ -624,6 +707,46 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     res.json({project:engine.bindProjectNode(req.params.id,req.body||{})});
   });
   app.delete('/api/work/projects/:id/remote',(req,res)=>res.json({project:engine.unbindProjectNode(req.params.id)}));
+  // 统一项目视图：把外部 Agent 会话按其工作目录/git 根归并到项目，支持手动挂接、解除与纳入。
+  app.get('/api/work/projects/links',(_req,res)=>{
+    if(!externalSessions)return res.json({enabled:false,groups:[],byProject:{},sessions:[],generatedAt:new Date().toISOString()});
+    const links=store.list('project-external-link').map(row=>({...row,id:row.sessionId||row.id}));
+    const sessions=externalSessions.snapshot();
+    const result=buildProjectLinks({projects:engine.listProjects(),sessions,links});
+    res.json({enabled:true,groups:result.groups,byProject:result.byProject,sessions:sessions.map(({id,agentId,agentName,title,projectPath,status,updatedAt})=>({id,agentId,agentName,title,projectPath,status,updatedAt})),generatedAt:new Date().toISOString()});
+  });
+  app.post('/api/work/projects/import-external',(req,res)=>{
+    try{
+      const body=req.body&&typeof req.body==='object'?req.body:{};
+      if(typeof body.nodeId==='string'&&body.nodeId.trim())return res.status(409).json({error:'远程节点上的项目请在对应电脑的 Lagent 中纳入'}); 
+      const result=engine.importProject({path:body.path,name:body.name});
+      res.status(result.created?201:200).json(result);
+    }catch(error){apiError(res,error,'纳入外部项目失败');}
+  });
+  app.post('/api/work/projects/:id/external-links',(req,res)=>{
+    try{
+      if(!externalSessions)return res.status(409).json({error:'外部会话功能未开启（需要 LAGENT_EXTERNAL_SESSIONS=1）'});
+      const project=engine.getProject(req.params.id);
+      const sessionId=typeof req.body?.sessionId==='string'?req.body.sessionId.trim():'';
+      if(!sessionId)return res.status(400).json({error:'缺少会话 id'});
+      const session=externalSessions.get(sessionId);
+      if(!session)return res.status(404).json({error:'外部会话不存在'});
+      const linked=req.body?.linked!==false;
+      const link={id:createHash('sha1').update(sessionId).digest('hex').slice(0,24),sessionId,projectId:project.id,linked,updatedAt:new Date().toISOString()};
+      store.put('project-external-link',link);
+      res.json({link:{...link,id:sessionId}});
+    }catch(error){apiError(res,error,'保存外部会话挂接失败');}
+  });
+  app.delete('/api/work/projects/:id/external-links/:sessionId',(req,res)=>{
+    try{
+      engine.getProject(req.params.id);
+      const sessionId=String(req.params.sessionId||'').trim();
+      const linkId=createHash('sha1').update(sessionId).digest('hex').slice(0,24);
+      const existing=store.get('project-external-link',linkId);
+      if(existing&&existing.sessionId===sessionId&&existing.projectId===req.params.id)store.delete('project-external-link',linkId);
+      res.json({id:sessionId});
+    }catch(error){apiError(res,error,'恢复外部会话自动关联失败');}
+  });
   app.get('/api/work/projects/:id',(req,res)=>res.json({project:engine.getProject(req.params.id)}));
   // 工作区画像：code / office / personal / auto；办公模式才会挂办公工具白名单与交付物校验。
   app.put('/api/work/projects/:id/profile',(req,res)=>res.json({project:engine.setWorkspaceProfile(req.params.id,req.body?.workspaceProfile)}));
@@ -879,7 +1002,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   app.post('/api/work/chats/:id/messages',async(req,res)=>{
     try{
       const body=req.body||{};
-      const chat=store.get('project-chat',req.params.id);
+      const chat=store.get('work-project-chat',req.params.id)||store.get('project-chat',req.params.id);
       const targets=Array.isArray(body.executorIds)&&body.executorIds.length
         ?body.executorIds
         :(body.executorId?[body.executorId]:(chat?.executorId?[chat.executorId]:[]));
@@ -890,7 +1013,9 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
         executorCount:targets.length||1
       }):{};
       const attached=await resolveAttachments(body,chat?.projectId||'');
-      const tickets=engine.projectChatMessages(req.params.id,{...body,...(prepared.engine||{}),...(attached?{attachments:attached.ids,commandContext:[attached.block,prepared.engine?.commandContext].filter(Boolean).join('\n\n'),...(Array.isArray(attached.images)&&attached.images.length?{commandImages:attached.images}:{})}:{})});
+      const referenceText=referenceBlockOf(body,chat?.projectId||'');
+      const commandContext=[attached?.block,referenceText,prepared.engine?.commandContext].filter(Boolean).join('\n\n');
+      const tickets=engine.projectChatMessages(req.params.id,{...body,...(prepared.engine||{}),...(attached?{attachments:attached.ids,...(Array.isArray(attached.images)&&attached.images.length?{commandImages:attached.images}:{})}:{}),...(commandContext?{commandContext}:{})});
       publishCommandEvent(prepared.event,{ticketId:tickets[0]?.id,conversationId:tickets[0]?.conversationId});
       res.status(201).json({ticket:tickets[0],tickets,conversationId:tickets[0]?.conversationId||null});
     }catch(error){apiError(res,error,'发送消息失败');}
@@ -918,7 +1043,9 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
         executorCount
       }):{};
       const attached=await resolveAttachments(body,conversation.projectId||'');
-      const result=await engine.conversationMessage(req.params.id,{...body,...(prepared.engine||{}),...(attached?{attachments:attached.ids,commandContext:[attached.block,prepared.engine?.commandContext].filter(Boolean).join('\n\n'),...(Array.isArray(attached.images)&&attached.images.length?{commandImages:attached.images}:{})}:{})});
+      const referenceText=referenceBlockOf(body,conversation.projectId||'');
+      const commandContext=[attached?.block,referenceText,prepared.engine?.commandContext].filter(Boolean).join('\n\n');
+      const result=await engine.conversationMessage(req.params.id,{...body,...(prepared.engine||{}),...(attached?{attachments:attached.ids,...(Array.isArray(attached.images)&&attached.images.length?{commandImages:attached.images}:{})}:{}),...(commandContext?{commandContext}:{})});
       publishCommandEvent(prepared.event,{ticketId:result.tickets?.[0]?.id||result.ticket?.id,conversationId:req.params.id,turnId:result.turn?.id});
       res.status(201).json(result);
     }catch(error){apiError(res,error,'发送消息失败');}
@@ -976,11 +1103,31 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   // Library 同步：先预览托管块差异，确认后写文件并备份，可随时回滚。
   app.get('/api/work/projects/:id/library/preview',(req,res)=>{
     const targets=typeof req.query?.targets==='string'&&req.query.targets.trim()?req.query.targets.split(',').map(item=>item.trim()).filter(Boolean):undefined;
-    res.json(engine.libraryPreview(req.params.id,{targets,mcpUrl:req.query?.mcpUrl}));
+    res.json(engine.libraryPreview(req.params.id,{targets,mcpUrl:req.query?.mcpUrl,includeBible:req.query?.includeBible==='1',includeCapturedSkills:req.query?.includeCapturedSkills==='1'}));
   });
   app.post('/api/work/projects/:id/library/apply',(req,res)=>res.json(engine.libraryApply(req.params.id,req.body||{})));
   app.get('/api/work/projects/:id/library/syncs',(req,res)=>res.json({syncs:engine.librarySyncs(req.params.id)}));
   app.post('/api/work/projects/:id/library/rollback',(req,res)=>res.json(engine.libraryRollback(req.params.id,req.body?.syncId)));
+  registerProjectBibleRoutes(app,{bible:projectBible});
+  registerReferenceRoutes(app,{references:projectReferences});
+  registerIdeaRoutes(app,{ideas:ideaInbox,engine});
+  registerSkillCaptureRoutes(app,{capture:skillCapture});
+  registerTuneRoutes(app,{tunes:tunePanel});
+  registerGlobalSearchRoutes(app,{search:globalSearch});
+  registerSessionTerminalRoutes(app,{terminal:sessionTerminal});
+  registerSwarmRoutes(app,{swarm});
+  registerQaRoutes(app,{qa:qaEngine,dispatchRework:(ticketId,instruction)=>engine.action(ticketId,'retry',{feedback:instruction})});
+  registerInboxRoutes(app,{inbox});
+  registerCostRoutes(app,{cost});
+  registerDomainPackRoutes(app,{domainPacks});
+  registerMemoryLedgerRoutes(app,{memoryLedger});
+  registerSandboxRoutes(app,{sandbox});
+  registerEvalBaselineRoutes(app,{baseline:evalBaseline});
+  registerModelAccessRoutes(app,{modelAccess});
+  registerLedgerGitRoutes(app,{ledgerGit});
+  registerWidgetRoutes(app,{widgets});
+  registerSessionActionsRoutes(app,{actions:sessionActions});
+  registerExternalChatRoutes(app,{externalChat});
   // 技能中心：推荐清单、预览、安装与生命周期；插件交给本机 Claude Code CLI。
   app.get('/api/work/skills',(_req,res)=>res.json(engine.listSkills()));
   app.post('/api/work/skills/preview',async(req,res)=>{res.json(await engine.previewSkill(req.body||{}));});
@@ -1588,7 +1735,8 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   app.post('/api/work/tickets/:id/team/:nodeId/review',(req,res)=>res.json({team:engine.reviewTeamNode(req.params.id,req.params.nodeId,req.body?.decision)}));
   app.post('/api/work/tickets/:id/team/:nodeId/proposals/:proposalId',(req,res)=>res.json({team:engine.decideTeamProposal(req.params.id,req.params.nodeId,req.params.proposalId,req.body?.decision)}));
   app.get('/api/work/events',(req,res)=>{onConnect?.(req,res);events.connect(req,res,isSessionValid);});
-  const usageHistory=include=>include?scanHistoricalUsage({home:process.env.LAGENT_HOME||undefined}):{entries:[],scanned:{files:0,claudeFiles:0,codexFiles:0},note:''};
+  const usageLedger=createUsageLedger({store,externalSessions,environment:process.env,home:home||undefined});
+  const usageHistory=include=>include?usageLedger.historyEntries():{entries:[],scanned:{files:0,claudeFiles:0,codexFiles:0,externalSessions:0,externalEntries:0},note:''};
   app.get('/api/work/usage',(req,res)=>{
     const includeHistory=req.query?.includeHistory==='1';
     const history=usageHistory(includeHistory);
@@ -1601,9 +1749,8 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     const day=value=>new Date(Date.parse(value)+8*3600000).toISOString().slice(0,10);
     const from=req.query?.from||null,to=req.query?.to||null;
     const projects=new Map(engine.listProjects().map(project=>[project.id,project.name]));
-    const rows=[...store.list('work-usage'),...usageHistory(includeHistory).entries]
-      .filter(row=>(!req.query?.projectId||row.projectId===req.query.projectId)&&(!req.query?.executorId||row.executorId===req.query.executorId))
-      .filter(row=>{const date=row.recordedAt?day(row.recordedAt):'';return (!from||date>=from)&&(!to||date<=to);})
+    const rows=usageLedger.rows({includeHistory,projectId:req.query?.projectId||'',executorId:req.query?.executorId||'',from:from||'',to:to||''})
+      .slice()
       .sort((left,right)=>String(right.recordedAt).localeCompare(String(left.recordedAt)))
       .slice(0,50000);
     const escape=value=>{const text=String(value??'');return /[",\n]/.test(text)?`"${text.replace(/"/g,'""')}"`:text;};
@@ -1612,6 +1759,15 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     res.setHeader('Content-Disposition',`attachment; filename="lagent-usage-${new Date().toISOString().slice(0,10)}.csv"`);
     // 显式 BOM：Excel 直接打开时按 UTF-8 识别中文表头。
     res.type('text/csv; charset=utf-8').send(`﻿${lines.map(line=>line.map(escape).join(',')).join('\n')}`);
+  });
+  // 统一用量账本：Lagent 调用 + Claude/Codex 历史 + OpenCode/Copilot 等外部会话，一次聚合多维视图。
+  app.get('/api/work/usage/ledger',(req,res)=>{
+    res.json(usageLedger.ledger({includeHistory:req.query?.includeHistory!=='0',projectId:req.query?.projectId||'',executorId:req.query?.executorId||'',from:req.query?.from||'',to:req.query?.to||''}));
+  });
+  app.get('/api/work/usage/ledger.jsonl',(req,res)=>{
+    const body=usageLedger.exportJsonl({includeHistory:req.query?.includeHistory!=='0',projectId:req.query?.projectId||'',executorId:req.query?.executorId||'',from:req.query?.from||'',to:req.query?.to||''});
+    res.setHeader('Content-Disposition',`attachment; filename="lagent-ledger-${new Date().toISOString().slice(0,10)}.jsonl"`);
+    res.type('application/x-ndjson; charset=utf-8').send(body);
   });
   // 加密备份、恢复与脱敏诊断包。备份文件只包含当前工作区的 SQLite 快照，
   // 凭据本身仍是工作区主密钥加密后的密文。
@@ -1641,6 +1797,21 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   app.get('/api/work/effects',(req,res)=>res.json({effects:engine.listEffects({ticketId:req.query?.ticketId,kind:req.query?.kind,status:req.query?.status,limit:Number(req.query?.limit)||200})}));
   app.post('/api/work/effects/:id/retry',(req,res)=>{try{res.json({effect:engine.retryEffect(req.params.id)});}catch(error){res.status(error?.status||500).json({error:error?.message||'重试失败'});}});
   if(providerRegistry)app.get('/api/work/providers',async(req,res)=>res.json({providers:withNodeProviders(await providerRegistry.snapshots({force:req.query?.refresh==='1'}),executor.list(),app.locals.nodeHub?.listNodes?.()||[])}));
+  if(externalSessions){
+    app.get('/api/work/external-sessions',(req,res)=>res.json(sessionActions.listSessions({agent:req.query?.agent,project:req.query?.project,status:req.query?.status,archived:req.query?.archived,q:req.query?.q,limit:Number(req.query?.limit)||100,offset:Number(req.query?.offset)||0})));
+    app.get('/api/work/external-sessions/stream',(req,res)=>{
+      res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache, no-transform','Connection':'keep-alive','X-Accel-Buffering':'no'});
+      let closed=false;
+      const send=()=>{if(closed)return;try{const data=externalSessions.list({limit:200});res.write(`event: sessions\ndata: ${JSON.stringify({sessions:data.sessions,total:data.total,generatedAt:data.generatedAt})}\n\n`);}catch{/* 单次推送失败等下一轮 */}};
+      const unsubscribe=externalSessions.subscribe(send);
+      const timer=setInterval(()=>{try{externalSessions.scan();}catch{/* 扫描异常不关闭连接 */}},3000);
+      const cleanup=()=>{if(closed)return;closed=true;clearInterval(timer);unsubscribe();};
+      req.on('close',cleanup);res.on('error',cleanup);
+      send();
+    });
+    app.get('/api/work/external-sessions/:id/messages',(req,res)=>{const result=externalSessions.messages(req.params.id,{limit:Number(req.query?.limit)||200});if(!result)return res.status(404).json({error:'会话不存在或外部会话功能未开启'});res.json(result);});
+    app.get('/api/work/external-sessions/:id',(req,res)=>{const session=externalSessions.get(req.params.id);if(!session)return res.status(404).json({error:'会话不存在或外部会话功能未开启'});res.json({session});});
+  }
   if(windowBridge){
     const findWindow=async id=>{
       const windows=await windowBridge.listWindows().catch(()=>[]);
@@ -1658,8 +1829,9 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
       res.json(result);
     });
   }
-  if(mobileGateway)registerMobileWorkRoutes(app,mobileGateway,{engine,executors:executor,ownerId:mobileOwnerId,onConnect:onMobileEventConnect,runEvents:sseV2?runEvents:null,approvals,decideApproval,toolRegistry,attachments,telemetry,routines});
+  if(mobileGateway)registerMobileWorkRoutes(app,mobileGateway,{engine,executors:executor,ownerId:mobileOwnerId,onConnect:onMobileEventConnect,runEvents:sseV2?runEvents:null,approvals,decideApproval,toolRegistry,attachments,telemetry,routines,externalSessions,sessionActions,projectBible,projectSettings});
   if(mobileGateway)registerMobilePushRoutes(app,mobileGateway,{ownerId:mobileOwnerId,push:webPush});
+  if(mobileGateway)registerMobileOfflineRoutes(app,{gateway:mobileGateway,ownerId:mobileOwnerId,offline:mobileOffline});
   if(mobileGateway){
     const mcpTokens=createMcpTokenService({store,engine,onIssue:mcpTokenIndex?.onIssue,onRevoke:mcpTokenIndex?.onRevoke});
     registerMcpRoutes(app,{engine,gateway:mobileGateway,ownerId:mobileOwnerId,windowBridge,mcpTokens});

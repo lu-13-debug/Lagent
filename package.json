@@ -1,6 +1,6 @@
 {
   "name": "lagent",
-  "version": "2.8.1",
+  "version": "2.8.2",
   "private": true,
   "type": "module",
   "main": "desktop/main.cjs",
@@ -42,7 +42,9 @@
     "eval:decision:guardrail": "node scripts/eval-decision.mjs --guardrail",
     "eval:workflow": "node scripts/eval.mjs --suite workflow",
     "eval:details": "node scripts/eval-details.mjs",
-    "eval:quality": "node scripts/eval-quality.mjs"
+    "eval:quality": "node scripts/eval-quality.mjs",
+    "gate:release": "node scripts/release-gate.mjs",
+    "eval:baseline": "node scripts/eval-baseline.mjs"
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.0",

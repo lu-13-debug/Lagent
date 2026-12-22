@@ -1,28 +1,28 @@
 /* ==========================================================================
    Lagent 3.0 · 控制面视觉层
    只在 .sa-shell-v2.sa-ia 下生效；?ui.iaVisual=0 时整层不参与。
-   3.0 方向：白天纯白画布、单一宝蓝信号色、无衬线层级、10–12px 容器圆角。
-   组件层不写硬编码色值，颜色一律经 --sa-* 取。
+   海盐蓝灰：蓝灰画布、墨色文字，雾蓝主操作 + 海盐绿辅色 + 灰紫第三类目。
+   色板唯一来源是 appearance.css，这里只做别名映射。
    ========================================================================== */
 
 /* 1. Tokens ---------------------------------------------------------------- */
 .sa-shell-v2.sa-ia {
-  --sa-ia-bg: #ffffff;
-  --sa-ia-surface: #ffffff;
-  --sa-ia-surface-2: #f5f5f4;
-  --sa-ia-surface-3: #ebebea;
-  --sa-ia-ink: #161616;
-  --sa-ia-ink-2: #474747;
-  --sa-ia-muted: #666666;
-  --sa-ia-line: #e1e1df;
-  --sa-ia-line-strong: #c6c6c4;
-  --sa-ia-accent: #1d4ed8;
-  --sa-ia-accent-2: #1e40af;
-  --sa-ia-accent-soft: #e8eeff;
-  --sa-ia-ok: #0d6b3b;
-  --sa-ia-warn: #7d5000;
-  --sa-ia-danger: #b02016;
-  --sa-ia-chip: #f0f0ef;
+  --sa-ia-bg: var(--surface-0);
+  --sa-ia-surface: var(--surface-1);
+  --sa-ia-surface-2: var(--surface-2);
+  --sa-ia-surface-3: var(--surface-3);
+  --sa-ia-ink: var(--text-1);
+  --sa-ia-ink-2: var(--text-2);
+  --sa-ia-muted: var(--text-3);
+  --sa-ia-line: var(--line);
+  --sa-ia-line-strong: var(--line-strong);
+  --sa-ia-accent: var(--accent);
+  --sa-ia-accent-2: var(--accent-hover);
+  --sa-ia-accent-soft: var(--accent-soft);
+  --sa-ia-ok: var(--success);
+  --sa-ia-warn: var(--warning);
+  --sa-ia-danger: var(--danger);
+  --sa-ia-chip: var(--surface-2);
 
   --sa-bg: var(--sa-ia-bg);
   --sa-canvas: var(--sa-ia-bg);
@@ -39,13 +39,13 @@
   --sa-accent-ink: var(--sa-ia-accent);
   --sa-accent-soft: var(--sa-ia-accent-soft);
   --sa-accent-line: color-mix(in srgb, var(--sa-ia-accent) 28%, var(--sa-ia-line));
-  --sa-on-accent: #ffffff;
+  --sa-on-accent: var(--accent-on);
   --sa-success: var(--sa-ia-ok);
-  --sa-success-soft: color-mix(in srgb, var(--sa-ia-ok) 12%, var(--sa-ia-surface));
+  --sa-success-soft: var(--success-soft);
   --sa-warning: var(--sa-ia-warn);
-  --sa-warning-soft: color-mix(in srgb, var(--sa-ia-warn) 13%, var(--sa-ia-surface));
+  --sa-warning-soft: var(--warning-soft);
   --sa-danger: var(--sa-ia-danger);
-  --sa-danger-soft: color-mix(in srgb, var(--sa-ia-danger) 11%, var(--sa-ia-surface));
+  --sa-danger-soft: var(--danger-soft);
   --sa-neutral-soft: var(--sa-ia-chip);
   --sa-chip: var(--sa-ia-chip);
 
@@ -80,24 +80,6 @@
 }
 
 html[data-theme="dark"] .sa-shell-v2.sa-ia {
-  --sa-ia-bg: #0b0a09;
-  --sa-ia-surface: #161412;
-  --sa-ia-surface-2: #1e1b18;
-  --sa-ia-surface-3: #28231f;
-  --sa-ia-ink: #f5f0e8;
-  --sa-ia-ink-2: #c9bfb3;
-  --sa-ia-muted: #a89d90;
-  --sa-ia-line: #3b342d;
-  --sa-ia-line-strong: #564c43;
-  --sa-ia-accent: #60a5fa;
-  --sa-ia-accent-2: #93c5fd;
-  --sa-ia-accent-soft: #172a4a;
-  --sa-ia-ok: #4ade80;
-  --sa-ia-warn: #facc15;
-  --sa-ia-danger: #f87171;
-  --sa-ia-chip: #1e1b18;
-
-  --sa-on-accent: #0b1a33;
   --sa-shadow-sm: 0 1px 2px rgb(0 0 0 / .35);
   --sa-shadow-md: 0 2px 4px rgb(0 0 0 / .25), 0 14px 34px -12px rgb(0 0 0 / .5);
   --sa-shadow-lg: 0 20px 50px -24px rgb(0 0 0 / .7);
@@ -207,7 +189,7 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
   background: var(--sa-accent-soft);
   color: var(--sa-accent);
   font-weight: 550;
-  box-shadow: none;
+  box-shadow: inset 3px 0 0 var(--sa-accent);
 }
 
 .sa-ia .sa-side-nav .sa-nav-item.active svg,
@@ -229,18 +211,18 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 .sa-ia .sa-side-panel .sa-newchat {
   height: 34px;
   margin: 4px 0 6px;
-  border: 1px solid var(--sa-line);
+  border: 1px solid var(--sa-accent);
   border-radius: 8px;
-  background: var(--sa-surface);
-  color: var(--sa-text-2);
+  background: var(--sa-accent);
+  color: var(--sa-on-accent);
   font-size: 14px;
   font-weight: 550;
 }
 
 .sa-ia .sa-side-panel .sa-newchat:hover {
-  border-color: var(--sa-line-strong);
-  background: var(--sa-surface-2);
-  color: var(--sa-text);
+  border-color: var(--sa-accent-hover);
+  background: var(--sa-accent-hover);
+  color: var(--sa-on-accent);
 }
 
 /* 左栏只保留一条滚动条：最近对话与工作文件夹一起滚动，避免并列两条滑轨。 */
@@ -674,13 +656,12 @@ html[data-theme="dark"] .sa-shell-v2.sa-ia {
 
 .sa-ia .sa-recent-item .sa-status {
   justify-self: start;
-  height: auto;
-  padding: 0;
+  height: 21px;
+  padding: 0 8px;
   border: 0;
-  background: transparent;
-  color: var(--sa-text-3);
+  border-radius: var(--sa-r-sm);
   font-size: 12px;
-  font-weight: 400;
+  font-weight: 500;
 }
 
 .sa-ia .sa-recent-item .sa-status::before {

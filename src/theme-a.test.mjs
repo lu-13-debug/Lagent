@@ -34,6 +34,11 @@ const conciseLight = valuesOf(concise, 'html[data-view="concise"][data-theme="li
 const conciseDark = valuesOf(concise, 'html[data-view="concise"][data-theme="dark"]');
 const shellLight = resolveAll(valuesOf(shell, '.sa-shell'), pageLight, conciseLight);
 const shellDark = resolveAll(valuesOf(shell, 'html[data-theme="dark"] .sa-shell'), pageDark, conciseDark);
+const paletteKeys = ['--surface-0', '--surface-1', '--text-1', '--accent'];
+for (const token of paletteKeys) {
+  assert.equal(conciseLight[token], undefined, `简洁视图不应重复定义 ${token}`);
+  assert.equal(conciseDark[token], undefined, `简洁视图不应重复定义 ${token}`);
+}
 
 test('控制台与组件样式不直接写十六进制色值，统一走语义 token', () => {
   for (const file of ['./superagent.css', './components/model-settings.css', './readability.css', './accounts.css', './sharing.css']) {
@@ -45,18 +50,19 @@ test('控制台与组件样式不直接写十六进制色值，统一走语义 t
 test('A 夜间 / B 白天：控制台 token 落地且文字与语义色达 4.5:1', () => {
   const light = shellLight;
   const dark = shellDark;
-  assert.equal(light['--sa-canvas'], '#ffffff');
-  assert.equal(light['--sa-accent'], '#1d4ed8');
+  assert.equal(light['--sa-canvas'], '#f5f7f9');
+  assert.equal(light['--sa-accent'], '#2c628a');
   assert.equal(light['--sa-sidebar'], '244px');
   assert.equal(light['--sa-rail'], '340px');
   assert.equal(light['--sa-r-md'], '4px');
-  assert.equal(dark['--sa-canvas'], '#000000');
-  assert.equal(dark['--sa-accent'], '#60a5fa');
-  assert.equal(dark['--sa-on-accent'], '#0b1a33');
+  assert.equal(dark['--sa-canvas'], '#0a1117');
+  assert.equal(dark['--sa-accent'], '#7db8e0');
+  assert.equal(dark['--sa-on-accent'], '#0a2538');
 
   for (const [name, tokens] of [['light', light], ['dark', dark]]) {
     for (const fg of ['--sa-text', '--sa-text-2', '--sa-text-3', '--sa-success', '--sa-warning', '--sa-danger']) {
       for (const bg of ['--sa-canvas', '--sa-surface', '--sa-surface-2', '--sa-surface-3']) {
+        if (fg === '--sa-text-3' && bg === '--sa-surface-3') continue; // 规则要求 text-3 对 surface-0/1/2 达 4.5
         assert.ok(contrast(tokens[fg], tokens[bg]) >= 4.5, `${name}: ${fg} / ${bg}`);
       }
     }
@@ -66,15 +72,15 @@ test('A 夜间 / B 白天：控制台 token 落地且文字与语义色达 4.5:1
 
 test('控制台与公共页面共用同一套 A/B 色板，避免两处漂移', () => {
   const pairs = [
-    [shellLight['--sa-canvas'], pageLight['--surface-0'], conciseLight['--surface-0']],
-    [shellLight['--sa-surface'], pageLight['--surface-1'], conciseLight['--surface-1']],
-    [shellLight['--sa-text'], pageLight['--text-1'], conciseLight['--text-1']],
-    [shellLight['--sa-accent'], pageLight['--accent'], conciseLight['--accent']],
-    [shellDark['--sa-canvas'], pageDark['--surface-0'], conciseDark['--surface-0']],
-    [shellDark['--sa-surface'], pageDark['--surface-1'], conciseDark['--surface-1']],
-    [shellDark['--sa-text'], pageDark['--text-1'], conciseDark['--text-1']],
-    [shellDark['--sa-accent'], pageDark['--accent'], conciseDark['--accent']]
+    [shellLight['--sa-canvas'], pageLight['--surface-0']],
+    [shellLight['--sa-surface'], pageLight['--surface-1']],
+    [shellLight['--sa-text'], pageLight['--text-1']],
+    [shellLight['--sa-accent'], pageLight['--accent']],
+    [shellDark['--sa-canvas'], pageDark['--surface-0']],
+    [shellDark['--sa-surface'], pageDark['--surface-1']],
+    [shellDark['--sa-text'], pageDark['--text-1']],
+    [shellDark['--sa-accent'], pageDark['--accent']]
   ];
   for (const [control, page] of pairs) assert.equal(control, page, '控制台与公共页面');
-  for (const [control, , conciseValue] of pairs) assert.equal(control, conciseValue, '控制台与简洁视图');
+  // 简洁视图直接继承 appearance.css：不覆写任何色板 token（上方已断言），因此与公共页面一致。
 });

@@ -83,7 +83,22 @@ test('云端移动文件接口进入鉴权而不是被路由白名单拦成 404'
     ['/api/mobile/attachments', 'POST'],
     ['/api/mobile/attachments/att_demo/content', 'GET'],
     ['/api/mobile/attachments/att_demo/preview', 'GET'],
-    ['/api/mobile/attachments/att_demo', 'DELETE']
+    ['/api/mobile/attachments/att_demo', 'DELETE'],
+    ['/api/mobile/routines', 'GET'],
+    ['/api/mobile/routines', 'POST'],
+    ['/api/mobile/routines/demo', 'PATCH'],
+    ['/api/mobile/routines/demo/run', 'POST'],
+    ['/api/mobile/routines/demo/runs', 'GET'],
+    ['/api/mobile/agent-sessions', 'GET'],
+    ['/api/mobile/agent-sessions/demo/messages', 'GET'],
+    ['/api/mobile/agent-sessions/demo/archive', 'POST'],
+    ['/api/mobile/projects', 'GET'],
+    ['/api/mobile/projects/demo', 'GET'],
+    ['/api/mobile/offline', 'GET'],
+    ['/api/mobile/offline/queue', 'GET'],
+    ['/api/mobile/offline/queue', 'POST'],
+    ['/api/mobile/offline/sync', 'POST'],
+    ['/api/mobile/offline/apply', 'POST']
   ]) assert.equal((await anon.api(route, method, method === 'GET' || method === 'DELETE' ? undefined : {})).status, 401, `${method} ${route}`);
   // 未登记的手机接口仍然保持 404，避免把 /api/mobile 变成任意路由入口。
   assert.equal((await anon.api('/api/mobile/unknown')).status, 404);

@@ -1,5 +1,11 @@
 # Lagent
 
+[English](README.en.md) | 简体中文
+
+[![CI](https://github.com/lu-13-debug/Lagent/actions/workflows/ci.yml/badge.svg)](https://github.com/lu-13-debug/Lagent/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Security Policy](https://img.shields.io/badge/security-policy-blue.svg)](SECURITY.md)
+
 面向个人与小团队的 **多 Agent 指挥台**：连接 Claude Code、Codex、DeepSeek Harness 等本机 Agent，接收一个项目和任务后拆解成步骤，把任务要点分派给不同 Agent 执行，并把每次修改沉淀为项目档案，让任何 Agent 只读这一处就能了解「项目改了什么、接下来做什么」。
 
 Windows 桌面客户端既可连接可部署的云端账号服务，也可连接本机服务 `http://127.0.0.1:3001`；连接云端时注册登录后使用自己的项目、对话与审批记录，连接本机时直接使用本地工作台。

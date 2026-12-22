@@ -19,20 +19,24 @@ function recentRuns(agent: MobileAgent, tickets: MobileTicket[]) {
 }
 
 /** Agents 一级页：列表与只读详情，数据全部来自 bootstrap。 */
-export function MobileAgents({ agents, allowed, tickets, onOpenTicket, onStart }: {
-  agents: MobileAgent[]; allowed: string[]; tickets: MobileTicket[];
-  onOpenTicket: (id: string) => void; onStart: (agentId: string) => void;
+export function MobileAgents({ agents, allowed, tickets, online = false, onOpenTicket, onStart, onBack }: {
+  agents: MobileAgent[]; allowed: string[]; tickets: MobileTicket[]; online?: boolean;
+  onOpenTicket: (id: string) => void; onStart: (agentId: string) => void; onBack: () => void;
 }) {
   const [selectedId, setSelectedId] = useState('');
   const list = agents.filter(agent => agent.id !== 'model' && isAgentKind(agent.kind) && (!allowed.length || allowed.includes(agent.id)));
   const selected = list.find(agent => agent.id === selectedId);
 
   if (selected) return <AgentDetail
-    agent={selected} tickets={tickets} onBack={() => setSelectedId('')}
+    agent={selected} tickets={tickets} online={online} onBack={() => setSelectedId('')}
     onOpenTicket={onOpenTicket} onStart={() => onStart(selected.id)}
   />;
 
   return <section className="mob-page">
+    <div className="mob-me-sub-head">
+      <button type="button" className="mob-back" onClick={onBack}><ArrowLeft size={16} />返回</button>
+      <span className={`mob-online${online ? ' is-online' : ''}`}><i className="online-dot" aria-hidden="true" />{online ? '在线' : '重连中'}</span>
+    </div>
     <h1>Agents</h1>
     <p className="mob-lead">电脑端已启用的执行者。</p>
     {list.length ? <ul className="mob-agent-list">{list.map(agent => {
@@ -44,7 +48,7 @@ export function MobileAgents({ agents, allowed, tickets, onOpenTicket, onStart }
           <span className="mob-agent-info">
             <strong>{agent.name}</strong>
             <span className="mob-agent-meta">{kindLabel(agent)} · <span className={`mob-status mob-status-${available ? 'available' : 'unavailable'}`}>{available ? '可用' : '不可用'}</span></span>
-            <small>{recent ? `最近运行 ${time(recent.updatedAt || recent.createdAt)}` : '还没有运行'}</small>
+            <small>{recent ? <>最近运行 <time className="mob-num">{time(recent.updatedAt || recent.createdAt)}</time></> : '还没有运行'}</small>
           </span>
           <ChevronRight size={16} />
         </button>
@@ -53,14 +57,17 @@ export function MobileAgents({ agents, allowed, tickets, onOpenTicket, onStart }
   </section>;
 }
 
-function AgentDetail({ agent, tickets, onBack, onOpenTicket, onStart }: {
-  agent: MobileAgent; tickets: MobileTicket[]; onBack: () => void;
+function AgentDetail({ agent, tickets, online = false, onBack, onOpenTicket, onStart }: {
+  agent: MobileAgent; tickets: MobileTicket[]; online?: boolean; onBack: () => void;
   onOpenTicket: (id: string) => void; onStart: () => void;
 }) {
   const available = agent.status === 'available';
   const runs = recentRuns(agent, tickets).slice(0, 3);
   return <section className="mob-page mob-agent-detail">
-    <button type="button" className="mob-back" onClick={onBack}><ArrowLeft size={16} />返回</button>
+    <div className="mob-me-sub-head">
+      <button type="button" className="mob-back" onClick={onBack}><ArrowLeft size={16} />返回</button>
+      <span className={`mob-online${online ? ' is-online' : ''}`}><i className="online-dot" aria-hidden="true" />{online ? '在线' : '重连中'}</span>
+    </div>
     <div className="mob-agent-detail-head">
       <span className="mob-agent-avatar" aria-hidden="true">{agent.name.slice(0, 1)}</span>
       <div>
@@ -74,7 +81,7 @@ function AgentDetail({ agent, tickets, onBack, onOpenTicket, onStart }: {
       <div><dt>类型</dt><dd>{kindLabel(agent)}</dd></div>
       <div><dt>状态</dt><dd>{available ? '可用' : '不可用'}</dd></div>
       <div><dt>能力</dt><dd>{agent.capabilities?.length || 0} 项</dd></div>
-      <div><dt>最近运行</dt><dd>{runs[0] ? time(runs[0].updatedAt || runs[0].createdAt) : '—'}</dd></div>
+      <div><dt>最近运行</dt><dd className="mob-num">{runs[0] ? time(runs[0].updatedAt || runs[0].createdAt) : '—'}</dd></div>
     </dl>
 
     <h2 className="mob-section-title">能力</h2>
@@ -83,7 +90,7 @@ function AgentDetail({ agent, tickets, onBack, onOpenTicket, onStart }: {
     <h2 className="mob-section-title">最近 3 次运行</h2>
     {runs.length ? <ul className="mob-agent-runs">{runs.map(ticket => <li key={ticket.id}>
       <button type="button" onClick={() => onOpenTicket(ticket.id)}>
-        <span className="mob-agent-run-main"><strong>{ticket.title || '未命名任务'}</strong><small>{time(ticket.updatedAt || ticket.createdAt)}</small></span>
+        <span className="mob-agent-run-main"><strong>{ticket.title || '未命名任务'}</strong><small className="mob-num">{time(ticket.updatedAt || ticket.createdAt)}</small></span>
         <span className={`mob-status mob-status-${ticket.status}`}>{statusNames[ticket.status] || ticket.status}</span>
         <ChevronRight size={15} />
       </button>

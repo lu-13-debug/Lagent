@@ -108,7 +108,7 @@ export function registerNodeRoutes(mount, { resolveHub, authenticate, secret, is
       }
       const hub = resolveHub(userId);
       if (!hub) return res.status(503).json({ error: '工作区暂不可用' });
-      const result = hub.registerNode({ nodeId, userId, agents: req.body?.agents, detected: req.body?.detected, features: req.body?.features, workspaces: req.body?.workspaces, fresh: req.body?.fresh === true });
+      const result = hub.registerNode({ nodeId, userId, agents: req.body?.agents, detected: req.body?.detected, features: req.body?.features, workspaces: req.body?.workspaces, fresh: req.body?.fresh === true, capabilities: req.body?.capabilities, platform: req.body?.platform });
       // 注册成功才消耗一次配额：参数错误或节点暂不可用时，用户可以直接重试。
       if (pairingEntry) pairingEntry.uses++;
       const token = signNodeToken(secret, { nodeId, userId, now: now() });

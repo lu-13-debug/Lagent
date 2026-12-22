@@ -4,6 +4,8 @@ import process from 'node:process';
 import { spawn } from 'node:child_process';
 import { findClaudeCodeCli, findCodexBinary } from './executors/discover.js';
 import { resolveWorkbuddyExe } from './workbuddy-app.js';
+import { AGENT_CATALOG, agentMeta } from '../application/agent-registry.js';
+import { discoverLocalAgents } from '../adapter/local-agent-discovery.js';
 
 const VERSION_TIMEOUT_MS = 5000;
 const MAX_OUTPUT = 16 * 1024;
@@ -121,7 +123,9 @@ export function withNodeProviders(providers, executors = [], nodes = []) {
       kind: product.kind || provider.kind || 'cli',
       version: product.version || provider.version || null,
       command: product.command || null,
-      message: product.status === 'ready' ? '本机已安装（通过执行节点识别）' : '本机已安装；登录状态需要在该应用里确认'
+      message: product.status === 'ready' ? '本机已安装（通过执行节点识别）' : '本机已安装；登录状态需要在该应用里确认',
+      ...(product.running ? { running: true } : {}),
+      ...(Array.isArray(product.evidence) ? { evidence: product.evidence } : {})
     };
   });
 
@@ -138,7 +142,10 @@ export function withNodeProviders(providers, executors = [], nodes = []) {
       status: product.status === 'ready' ? 'ready' : product.status,
       message: product.status === 'ready' ? '本机已安装（通过执行节点识别）' : '本机已安装；登录状态需要在该应用里确认',
       auth: { loggedIn: null, method: null, message: '由本机应用管理' },
-      capabilities: []
+      capabilities: [],
+      ...(product.discovered ? { discovered: true } : {}),
+      ...(product.running ? { running: true } : {}),
+      ...(Array.isArray(product.evidence) ? { evidence: product.evidence } : {})
     }));
 
   // 同一 Agent 在第二台电脑上会带节点前缀，清单里没有对应条目，单独补一行。
@@ -235,6 +242,101 @@ function authOf(kind, result) {
   return { loggedIn: null, method: null, message: '登录状态未知' };
 }
 
+const EVIDENCE_LABELS = Object.freeze({
+  command: 'PATH 命令', 'config-dir': '配置目录', shortcut: '快捷方式', registry: '注册表卸载项',
+  'program-dir': '安装目录', 'data-dir': '数据目录', process: '运行进程', window: '窗口', profile: '自定义档案'
+});
+
+function evidenceList(list) {
+  return (Array.isArray(list) ? list : []).filter(item => item && typeof item.kind === 'string').slice(0, 16).map(item => ({
+    kind: item.kind,
+    ...(item.path ? { path: String(item.path).slice(0, 320) } : {}),
+    ...(item.target ? { target: String(item.target).slice(0, 320) } : {})
+  }));
+}
+
+function withMeta(snapshot, extra = {}) {
+  const meta = agentMeta(snapshot.id);
+  const evidence = evidenceList([...(snapshot.evidence || []), ...(extra.evidence || [])]);
+  const base = {
+    ...snapshot,
+    ...(meta ? {
+      vendor: meta.vendor, region: meta.region, category: meta.category, description: meta.description,
+      configPaths: [...meta.configPaths], instructionFiles: [...meta.instructionFiles], sessionSupport: { ...meta.sessionSupport }
+    } : {}),
+    evidence,
+    running: snapshot.running === true || extra.running === true
+  };
+  return base;
+}
+
+function applyLocalDiscovery(snapshot, entry) {
+  if (!entry) return snapshot;
+  const evidence = evidenceList([...(snapshot.evidence || []), ...(entry.evidence || [])]);
+  const running = snapshot.running === true || entry.running === true;
+  if (snapshot.installed) return { ...snapshot, evidence, running };
+  if (!evidence.length) return { ...snapshot, evidence, running };
+  const primary = evidence.find(item => item.kind === 'command') || evidence.find(item => item.kind === 'shortcut')
+    || evidence.find(item => item.kind === 'program-dir') || evidence.find(item => item.kind === 'registry')
+    || evidence.find(item => item.kind === 'config-dir') || evidence[0];
+  const label = EVIDENCE_LABELS[primary.kind] || '本机发现';
+  return {
+    ...snapshot,
+    installed: true,
+    status: 'ready',
+    command: snapshot.command || entry.installPath || primary.target || primary.path || null,
+    message: running ? `正在运行（本机发现：${label}）` : `已检测到安装（本机发现：${label}）`,
+    evidence,
+    running
+  };
+}
+
+function catalogSnapshot(meta, entry) {
+  const evidence = evidenceList(entry?.evidence || []);
+  const installed = evidence.length > 0;
+  const running = entry?.running === true;
+  const primary = evidence.find(item => item.kind === 'shortcut') || evidence.find(item => item.kind === 'program-dir')
+    || evidence.find(item => item.kind === 'registry') || evidence.find(item => item.kind === 'command') || evidence[0];
+  const kind = meta.category === 'desktop' ? 'desktop' : 'cli';
+  return withMeta({
+    id: meta.id,
+    name: meta.name,
+    executorId: null,
+    kind,
+    command: entry?.installPath || primary?.target || primary?.path || null,
+    installed,
+    version: null,
+    status: installed ? 'ready' : 'not_installed',
+    message: installed ? (running ? '正在运行（仅识别，暂无可调用适配器）' : '已检测到安装（仅识别，暂无可调用适配器）') : '未检测到安装',
+    auth: { loggedIn: null, method: null, message: '仅识别，未探测登录状态' },
+    capabilities: [],
+    evidence,
+    running
+  });
+}
+
+function discoveredSnapshot(item) {
+  const evidence = evidenceList(item.evidence || []);
+  return withMeta({
+    id: item.id,
+    name: item.name || item.id,
+    executorId: null,
+    kind: 'cli',
+    discovered: true,
+    command: item.installPath || evidence.find(row => row.target)?.target || evidence[0]?.path || null,
+    installed: evidence.length > 0,
+    version: null,
+    status: evidence.length ? 'ready' : 'not_installed',
+    message: evidence.length ? '本机发现的应用（未在注册表内，仅识别）' : '未检测到安装',
+    auth: { loggedIn: null, method: null, message: '仅识别，未探测登录状态' },
+    capabilities: [],
+    evidence,
+    running: item.running === true,
+    ...(item.configPaths ? { configPaths: [...item.configPaths] } : {}),
+    ...(item.instructionFiles ? { instructionFiles: [...item.instructionFiles] } : {})
+  });
+}
+
 function normalizeSnapshot(def, resolved, versionResult, authResult, error) {
   const installed = Boolean(resolved);
   const version = versionResult ? versionOf(versionResult.stdout) || versionOf(versionResult.stderr) : null;
@@ -250,7 +352,7 @@ function normalizeSnapshot(def, resolved, versionResult, authResult, error) {
   if (installed && auth.loggedIn === false && def.id !== 'codex') { status = 'needs_auth'; message = auth.message; }
   if (installed && def.id === 'codex' && auth.loggedIn === false) message = '未登录；执行器会使用 Codex 自定义 provider 配置（如已配置）';
   if (error) { status = 'error'; message = String(error).slice(0, 200); }
-  return {
+  return withMeta({
     id: def.id,
     name: def.name,
     executorId: def.executorId || null,
@@ -261,8 +363,10 @@ function normalizeSnapshot(def, resolved, versionResult, authResult, error) {
     status,
     message,
     auth,
-    capabilities: def.id === 'codex' || def.id === 'claude-code' ? ['cli', 'read-only', 'chat'] : ['cli', 'chat']
-  };
+    capabilities: def.id === 'codex' || def.id === 'claude-code' ? ['cli', 'read-only', 'chat'] : ['cli', 'chat'],
+    evidence: resolved ? [{ kind: 'command', path: resolved.via || resolved.command, target: resolved.entry || resolved.command }] : [],
+    running: false
+  });
 }
 
 // 桌面版 Agent 没有 CLI 命令，但仍可作为窗口 Agent 使用。
@@ -281,8 +385,9 @@ function desktopFor(def, desktops) {
 
 function desktopSnapshot(def, desktop) {
   const processName = String(desktop.process || '').slice(0, 80) || 'DeepSeek Harness';
+  const windowEvidence = [{ kind: 'window', path: processName, target: String(desktop.title || '').slice(0, 160) }];
   if (def.id === 'codex-desktop') {
-    return {
+    return withMeta({
       ...normalizeSnapshot(def, null, null, null, null),
       kind: 'desktop',
       command: processName,
@@ -291,10 +396,12 @@ function desktopSnapshot(def, desktop) {
       status: 'ready',
       message: `已检出 Codex 桌面版「${processName}」；用「窗口 · ${processName}」新建对话即可发送指令`,
       auth: { loggedIn: null, method: null, message: '由桌面应用管理' },
-      capabilities: ['desktop', 'window', 'chat']
-    };
+      capabilities: ['desktop', 'window', 'chat'],
+      evidence: windowEvidence,
+      running: true
+    });
   }
-  return {
+  return withMeta({
     id: def.id,
     name: def.name,
     executorId: def.executorId || null,
@@ -305,16 +412,18 @@ function desktopSnapshot(def, desktop) {
     status: 'ready',
     message: `已安装（桌面版运行中）；使用「窗口 · ${processName}」发送指令`,
     auth: { loggedIn: null, method: null, message: '由桌面应用管理' },
-    capabilities: ['desktop', 'window', 'chat']
-  };
+    capabilities: ['desktop', 'window', 'chat'],
+    evidence: windowEvidence,
+    running: true
+  });
 }
 
-export function createProviderRegistry({ env = process.env, spawnImpl = spawn, now = Date.now, desktopProbe = null } = {}) {
+export function createProviderRegistry({ env = process.env, spawnImpl = spawn, now = Date.now, desktopProbe = null, localDiscovery = null, discoveryImpl = discoverLocalAgents } = {}) {
   let cache = null;
   let cacheAt = 0;
   let inflight = null;
   function workbuddySnapshot(def, exe) {
-    return {
+    return withMeta({
       id: def.id,
       name: def.name,
       executorId: def.executorId,
@@ -325,8 +434,10 @@ export function createProviderRegistry({ env = process.env, spawnImpl = spawn, n
       status: 'ready',
       message: '已安装 WorkBuddy 桌面版；启用后可在新对话里直接派发任务，Lagent 会在需要时以调试端口启动它',
       auth: { loggedIn: null, method: null, message: '由桌面应用管理' },
-      capabilities: ['desktop', 'chat', 'text-output']
-    };
+      capabilities: ['desktop', 'chat', 'text-output'],
+      evidence: [{ kind: 'program-dir', path: exe, target: exe }],
+      running: false
+    });
   }
   async function probe(def, desktops) {
     // WorkBuddy 没有可执行 --version 的 CLI，直接按安装位置识别，避免探测时把桌面端拉起来。
@@ -348,6 +459,10 @@ export function createProviderRegistry({ env = process.env, spawnImpl = spawn, n
     const authResult = def.authArgs.length ? await run(resolved.command, [...prefix, ...def.authArgs], { env, shell: resolved.shell, spawnImpl }) : null;
     return normalizeSnapshot(def, resolved, versionResult, authResult, null);
   }
+  const discoveryEnabled = typeof localDiscovery === 'function'
+    ? true
+    : localDiscovery === null ? /^(?:1|true|on)$/i.test(String(env.LAGENT_AGENT_DISCOVERY || '')) : Boolean(localDiscovery);
+  const discoveryRunner = typeof localDiscovery === 'function' ? localDiscovery : discoveryImpl;
   async function refresh() {
     if (inflight) return inflight;
     inflight = (async () => {
@@ -355,7 +470,22 @@ export function createProviderRegistry({ env = process.env, spawnImpl = spawn, n
       if (desktopProbe) {
         try { desktops = await desktopProbe() || []; } catch { desktops = []; }
       }
-      const snapshots = await Promise.all(PROVIDERS.map(def => probe(def, desktops)));
+      let local = null;
+      if (discoveryEnabled) {
+        try { local = await discoveryRunner({ env, now }); } catch { local = null; }
+      }
+      const snapshots = await Promise.all(PROVIDERS.map(async def => {
+        const snapshot = await probe(def, desktops);
+        return discoveryEnabled ? applyLocalDiscovery(snapshot, local?.entries?.[def.id]) : snapshot;
+      }));
+      if (discoveryEnabled) {
+        const known = new Set(PROVIDERS.map(def => def.id));
+        for (const meta of AGENT_CATALOG) {
+          if (known.has(meta.id)) continue;
+          snapshots.push(catalogSnapshot(meta, local?.entries?.[meta.id]));
+        }
+        for (const item of local?.discovered || []) snapshots.push(discoveredSnapshot(item));
+      }
       cache = snapshots;
       cacheAt = now();
       return snapshots;

@@ -56,10 +56,8 @@ export function MobileCommand({ token, bootstrap, loading, error, allowed, agent
   if (loading && !bootstrap) return <p className="mob-loading"><RefreshCw size={16} className="mob-spin" />正在载入工具…</p>;
   if (error && !bootstrap) return <section className="mob-empty"><AlertTriangle size={22} /><h2>无法载入工具</h2><p>{error}</p></section>;
 
-  return <section className="mob-page">
-    <p className="mob-eyebrow">工具直连</p>
-    <h1>直接调用工具</h1>
-    <p className="mob-lead">日常任务请回到「对话」，这里只用来执行一次具体的终端、浏览器或 GitHub 操作。</p>
+  return <div className="mob-command">
+    <p className="mob-hint">日常任务请回到「对话」，这里只用来执行一次具体的终端、浏览器或 GitHub 操作。</p>
     <form className="mob-composer" onSubmit={submit}>
       <textarea value={text} onChange={event => setText(event.target.value)} rows={4} placeholder="例如：查看仓库 CI 状态" aria-label="指令" />
       <div className="mob-field-row">
@@ -83,5 +81,5 @@ export function MobileCommand({ token, bootstrap, loading, error, allowed, agent
       <button type="submit" className="mob-primary" disabled={!canSend}>{busy ? <RefreshCw size={16} className="mob-spin" /> : <Send size={16} />}{busy ? '提交中' : '发送指令'}</button>
     </form>
     <p className="mob-note"><ShieldCheck size={13} />只会执行你明确授权或规则允许的操作；危险动作会先请求确认。</p>
-  </section>;
+  </div>;
 }

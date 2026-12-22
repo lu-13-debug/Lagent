@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { normalizeCapabilityReport } from './sandbox-profiles.js';
 
 /**
  * 本机执行节点：桌面端在自己的电脑上跑 CLI，把过程与结果回传给云端。
@@ -130,6 +131,14 @@ function cleanProducts(input) {
     if (!AGENT_ID.test(id) || seen.has(id)) continue;
     seen.add(id);
     const executorId = typeof raw?.executorId === 'string' ? raw.executorId.trim().toLowerCase() : '';
+    const evidence = [];
+    if (Array.isArray(raw?.evidence)) {
+      for (const item of raw.evidence.slice(0, 12)) {
+        const kind = text(item?.kind, 20).trim();
+        if (!kind) continue;
+        evidence.push({ kind, ...(item?.path ? { path: text(item.path, 300).trim() } : {}), ...(item?.target ? { target: text(item.target, 300).trim() } : {}) });
+      }
+    }
     products.push({
       id,
       name: text(raw?.name, 60).trim() || id,
@@ -137,7 +146,10 @@ function cleanProducts(input) {
       version: text(raw?.version, 40).trim(),
       command: text(raw?.command, 300).trim(),
       status: ['ready', 'needs_auth', 'error'].includes(raw?.status) ? raw.status : 'ready',
-      executorId: AGENT_ID.test(executorId) ? executorId : ''
+      executorId: AGENT_ID.test(executorId) ? executorId : '',
+      ...(raw?.running === true ? { running: true } : {}),
+      ...(raw?.discovered === true ? { discovered: true } : {}),
+      ...(evidence.length ? { evidence } : {})
     });
   }
   return products;
@@ -358,7 +370,7 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
     return true;
   }
 
-  function registerNode({ nodeId, userId, agents, detected, features, workspaces, fresh }) {
+  function registerNode({ nodeId, userId, agents, detected, features, workspaces, fresh, capabilities, platform }) {
     if (typeof nodeId !== 'string' || !nodeId || nodeId.length > 80) throw Object.assign(new Error('节点 id 无效'), { status: 400 });
     if (typeof userId !== 'string' || !userId) throw Object.assign(new Error('节点缺少账号'), { status: 400 });
     const list = cleanAgents(agents);
@@ -371,6 +383,7 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
       agents: [],
       detected: cleanProducts(detected),
       features: cleanFeatures(features),
+      capabilities: normalizeCapabilityReport({ ...(capabilities && typeof capabilities === 'object' ? capabilities : {}), ...(platform ? { platform } : {}) }, { agents: list }),
       allowedWorkspaces: new Set(cleanWorkspaces(workspaces)),
       workspaces: new Set(),
       executors: new Map(), previous: new Map(), queue: [], waiters: [],
@@ -644,6 +657,7 @@ export function createNodeHub({ store, registry, engine = null, now = Date.now, 
       agents: node.agents.map(agent => ({ ...agent })),
       detected: (node.detected || []).map(product => ({ ...product })),
       features: [...node.features],
+      capabilities: node.capabilities ? { ...node.capabilities } : null,
       workspaces: [...node.allowedWorkspaces]
     }));
   }

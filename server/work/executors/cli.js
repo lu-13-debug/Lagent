@@ -78,6 +78,9 @@ export function normalizeCliInput(input, { defaultMaxTurns = 5, maxTurns = 20, m
   // 思考强度：不同 CLI 的原生档位不同，由各执行器自己决定是否拼进参数。
   const effort = typeof input.effort === 'string' ? input.effort.trim() : '';
   if (effort && !/^[a-z]{2,10}$/.test(effort)) throw statusError('effort 无效');
+  // 每步可选的 slash 命令（CLI 自带命令，如 /review）：只做名字校验，由各 CLI 自己解释。
+  const slash = typeof input.slash === 'string' ? input.slash.trim() : '';
+  if (slash && !/^\/[A-Za-z0-9_:-]{1,40}$/.test(slash)) throw statusError('slash 命令无效（形如 /review）');
   // 权限档位：read / workspace / full。CLI 自己决定怎么映射；不认识就按 workspace 处理。
   const permission = ['read', 'workspace', 'full'].includes(input.permission) ? input.permission : '';
   // 单步执行可以覆盖默认超时：大型项目一步跑 30 分钟以上很常见，但也不允许无限挂起。
@@ -92,10 +95,18 @@ export function normalizeCliInput(input, { defaultMaxTurns = 5, maxTurns = 20, m
     ...(resume ? { resume } : {}),
     ...(model ? { model } : {}),
     ...(effort ? { effort } : {}),
+    ...(slash ? { slash } : {}),
     ...(permission ? { permission } : {}),
     ...(timeoutMs ? { timeoutMs } : {}),
     ...(input.write === true ? { write: true } : {})
   };
+}
+
+// slash 命令只在用户显式给出时拼到任务最前面；不影响任何未传 slash 的既有参数。
+export function slashPrompt(input) {
+  const prompt = typeof input?.prompt === 'string' ? input.prompt : '';
+  if (!input?.slash) return prompt;
+  return `${input.slash}${prompt ? ` ${prompt}` : ''}`;
 }
 
 const CLARIFY_RULE = '遇到关键文件缺失、数据矛盾或需求有歧义时，先明确指出缺失或不确定之处，说明你的假设，必要时请用户确认；不得编造缺失内容，也不要在口径未说明时默默下结论。';

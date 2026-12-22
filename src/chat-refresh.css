@@ -8,27 +8,27 @@
 
 /* ---------- A：去掉亮蓝实心块，选中态改浅蓝底 / 蓝字 ---------- */
 .sa-shell.sa-v3.sa-shell-v2 .sa-side-panel .sa-newchat {
-  border: 1px solid var(--sa-line);
+  border: 1px solid var(--sa-accent);
   border-radius: 9px;
-  background: var(--sa-surface);
-  color: var(--sa-text);
-  font-weight: 500;
+  background: var(--sa-accent);
+  color: var(--sa-on-accent);
+  font-weight: 600;
   box-shadow: none;
 }
 
 .sa-shell.sa-v3.sa-shell-v2 .sa-side-panel .sa-newchat:hover {
-  border-color: var(--sa-line-strong);
-  background: var(--sa-surface-2);
-  color: var(--sa-text);
+  border-color: var(--sa-accent-hover);
+  background: var(--sa-accent-hover);
+  color: var(--sa-on-accent);
 }
 
-.sa-shell.sa-v3.sa-shell-v2 .sa-side-panel .sa-newchat svg { color: var(--sa-text-2); }
+.sa-shell.sa-v3.sa-shell-v2 .sa-side-panel .sa-newchat svg { color: var(--sa-on-accent); }
 
 .sa-shell.sa-v3.sa-shell-v2 .sa-side-nav .sa-nav-item.active,
 .sa-shell.sa-v3.sa-shell-v2 .sa-nav-settings-panel.active {
   background: var(--sa-accent-soft);
   color: var(--sa-accent);
-  box-shadow: inset 2px 0 0 var(--sa-accent);
+  box-shadow: inset 3px 0 0 var(--sa-accent);
 }
 
 .sa-shell.sa-v3.sa-shell-v2 .sa-side-nav .sa-nav-item.active svg,
@@ -446,7 +446,7 @@
   .sa-shell.sa-v3.sa-shell-v2 .sa-side-nav .sa-nav-item.active {
     background: var(--sa-accent-soft);
     color: var(--sa-accent);
-    box-shadow: none;
+    box-shadow: inset 3px 0 0 var(--sa-accent);
   }
 
   .sa-shell.sa-v3.sa-shell-v2 .sa-side-panel .sa-newchat {
@@ -456,16 +456,16 @@
     margin: 0 0 2px;
     padding: 0;
     justify-content: center;
-    border: 1px solid var(--sa-line);
+    border: 1px solid var(--sa-accent);
     border-radius: 10px;
-    background: var(--sa-surface);
-    color: var(--sa-text);
+    background: var(--sa-accent);
+    color: var(--sa-on-accent);
     font-size: 0;
   }
 
   .sa-shell.sa-v3.sa-shell-v2 .sa-side-panel .sa-newchat:hover {
-    border-color: var(--sa-line-strong);
-    background: var(--sa-surface-2);
+    border-color: var(--sa-accent-hover);
+    background: var(--sa-accent-hover);
   }
 
   .sa-shell.sa-v3.sa-shell-v2 .sa-side-panel .sa-newchat-label { gap: 0; font-size: 0; }
@@ -542,9 +542,10 @@
   .sa-shell.sa-v3.sa-shell-v2 .sa-thread-row { padding: 0 0 10px; }
   .sa-shell.sa-v3.sa-shell-v2 .sa-turn-index { display: none; }
   .sa-shell.sa-v3.sa-shell-v2 .sa-bubble-user.is-prompt {
-    border-color: transparent;
+    border-color: var(--sa-accent-line);
+    border-right-color: var(--sa-accent);
     border-radius: 14px;
-    background: var(--sa-surface-2);
+    background: var(--sa-accent-soft);
   }
 
   /* 卡片收成无外框，过程改用左侧细线时间线 */

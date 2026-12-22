@@ -13,7 +13,8 @@ test('仅当前服务主框架可更新托盘', () => {
 
 test('只接受有限数量和字段的运行或待确认摘要', () => {
   assert.deepEqual(validateSummaries([{ id: '1', title: '分析', status: 'running' }]), [{ id: '1', title: '分析', status: 'running' }]);
-  for (const invalid of [[{ id: '1', title: 'x', status: 'completed' }], [{ id: '1', title: 'x', status: 'running', key: 'secret' }], [{ id: 'x'.repeat(129), title: 'x', status: 'running' }], Array(21).fill({ id: '1', title: 'x', status: 'running' })]) assert.equal(validateSummaries(invalid), null);
+  assert.equal(validateSummaries([{ id: '1', title: 'x', status: 'completed' }, { id: 'external:claude-code:abc', title: '外部会话', status: 'failed' }]).length, 2);
+  for (const invalid of [[{ id: '1', title: 'x', status: 'unknown' }], [{ id: '1', title: 'x', status: 'running', key: 'secret' }], [{ id: 'x'.repeat(129), title: 'x', status: 'running' }], Array(21).fill({ id: '1', title: 'x', status: 'running' })]) assert.equal(validateSummaries(invalid), null);
 });
 
 test('托盘只提供展示、新建向导、退出和关闭方式，失败安全降级', () => {
@@ -73,4 +74,26 @@ test('未读数进托盘提示与「需要你」入口，登录前不显示', ()
   menu.find(item => item.label === '需要你（3）').click(); assert.equal(opened, 1);
   controller.setAttention(1000); assert.match(tooltip, /999/);
   controller.setState('login'); assert.equal(tooltip, 'Lagent');
+});
+
+test('托盘中外部 Agent 运行/完成/失败摘要可点击跳转，并显示计数', () => {
+  let menu, opened = ''; const tray = { on() {}, setToolTip() {}, setContextMenu(value) { menu = value; }, destroy() {} };
+  const controller = createTrayController({ create: () => tray, buildMenu: value => value, openSummary: id => { opened = id; }, initialCloseToTray: false });
+  controller.start(); controller.setState('ready');
+  controller.update([
+    { id: 'external:claude-code:aaa', title: '修复登录', status: 'running' },
+    { id: 'task:1', title: '跑测试', status: 'awaiting_approval' },
+    { id: 'task:2', title: '已完成任务', status: 'completed' },
+    { id: 'task:3', title: '失败任务', status: 'failed' }
+  ]);
+  const labels = menu.map(item => item.label).filter(Boolean);
+  assert.ok(labels.includes('运行中 1 · 待确认 1'));
+  assert.ok(labels.includes('外部 Agent 运行中：修复登录'));
+  assert.ok(labels.includes('待确认：跑测试'));
+  assert.ok(labels.includes('最近完成：已完成任务'));
+  assert.ok(labels.includes('最近失败：失败任务'));
+  menu.find(item => item.label === '外部 Agent 运行中：修复登录').click();
+  assert.equal(opened, 'external:claude-code:aaa');
+  menu.find(item => item.label === '待确认：跑测试').click();
+  assert.equal(opened, 'task:1');
 });

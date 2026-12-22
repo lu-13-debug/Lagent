@@ -43,7 +43,7 @@ test('首帧脚本读取非敏感显示缓存并同步主题颜色', async () =>
   const meta={setAttribute(k,v){this[k]=v}}, root={dataset:{}};
   const context={document:{documentElement:root,querySelector:()=>meta},localStorage:{getItem:()=>JSON.stringify({theme:'dark',view:'concise'})},matchMedia:()=>({matches:false})};
   vm.runInNewContext(code,context);
-  assert.equal(root.dataset.theme,'dark'); assert.equal(root.dataset.view,'concise'); assert.equal(root.dataset.themeFix,''); assert.equal(meta.content,'#000000');
+  assert.equal(root.dataset.theme,'dark'); assert.equal(root.dataset.view,'concise'); assert.equal(root.dataset.themeFix,''); assert.equal(meta.content,'#0A1117');
 });
 
 test('侧栏默认随视图收放，显式选择优先且按账号隔离', async () => {
@@ -54,38 +54,72 @@ test('侧栏默认随视图收放，显式选择优先且按账号隔离', async
   assert.equal(readRail(storage,'https://host','b'),null);assert.notEqual(railKey('https://host','a'),railKey('https://host','b'));
 });
 
-test('3.0 暖石纸底与宝蓝信号色：主色与画布按方向落地', async () => {
+test('海盐蓝灰：主色、画布与三种强调色按方向落地', async () => {
   const fs = await import('node:fs'); const postcss = (await import('postcss')).default;
   const css = postcss.parse(fs.readFileSync(new URL('./appearance.css', import.meta.url), 'utf8'));
   const values = selector => { const result = {}; css.walkRules(rule => { if (rule.selector === selector) rule.walkDecls(d => { result[d.prop] = d.value; }); }); return result; };
   const light = values(':root, html[data-theme="light"]'), dark = values('html[data-theme="dark"]');
-  assert.equal(light['--surface-0'], '#ffffff');
-  assert.equal(light['--primary-bg'], '#1d4ed8'); assert.equal(light['--primary-text'], '#ffffff');
-  assert.equal(dark['--surface-0'], '#000000');
-  assert.equal(dark['--primary-bg'], '#60a5fa'); assert.equal(dark['--primary-text'], '#0b1a33');
-  assert.equal(light['--accent'], '#1d4ed8');
-  assert.equal(dark['--accent'], '#60a5fa');
+  assert.equal(light['--surface-0'], '#f5f7f9');
+  assert.equal(light['--primary-bg'], '#2c628a'); assert.equal(light['--primary-text'], '#ffffff');
+  assert.equal(light['--primary-bg'], light['--accent']); assert.equal(light['--primary-hover'], light['--accent-hover']);
+  assert.equal(dark['--surface-0'], '#0a1117');
+  assert.equal(dark['--primary-bg'], '#7db8e0'); assert.equal(dark['--primary-text'], '#0a2538');
+  assert.equal(dark['--primary-bg'], dark['--accent']); assert.equal(dark['--primary-hover'], dark['--accent-hover']);
+  assert.equal(light['--accent'], '#2c628a'); assert.equal(light['--accent-2'], '#3f6b5c'); assert.equal(light['--accent-3'], '#7a5f86');
+  assert.equal(dark['--accent'], '#7db8e0'); assert.equal(dark['--accent-2'], '#8dc7b4'); assert.equal(dark['--accent-3'], '#cbaedc');
+  for (const key of ['--tint-1', '--tint-2', '--tint-3', '--tint-neutral', '--chart-1', '--chart-2', '--chart-3', '--chart-4', '--chart-5']) {
+    assert.ok(light[key], `浅色缺少 ${key}`); assert.ok(dark[key], `深色缺少 ${key}`);
+  }
 });
 
-test('手机 3.0 令牌与桌面同源：纯黑夜间与 4.5:1 对比度', async () => {
+test('三种强调色在画布、各自淡底与反色文字上达到 4.5:1', async () => {
   const fs = await import('node:fs'); const postcss = (await import('postcss')).default;
-  const css = postcss.parse(fs.readFileSync(new URL('./mobile/mobile-ia.css', import.meta.url), 'utf8'));
-  const tokens = selector => { const result = {}; css.walkRules(rule => { if (rule.selector === selector) rule.walkDecls(d => { result[d.prop] = d.value; }); }); return result; };
-  const light = tokens('.mob-ia'), dark = tokens('html[data-theme="dark"] .mob-ia');
-  assert.equal(light['--sa-bg'], '#ffffff');
-  assert.equal(light['--sa-surface'], '#ffffff');
-  assert.equal(light['--sa-accent'], '#1d4ed8');
-  assert.equal(dark['--sa-bg'], '#000000');
-  assert.equal(dark['--sa-surface'], '#161412');
-  assert.equal(dark['--sa-accent'], '#60a5fa');
+  const css = postcss.parse(fs.readFileSync(new URL('./appearance.css', import.meta.url), 'utf8'));
+  const values = selector => { const result = {}; css.walkRules(rule => { if (rule.selector === selector) rule.walkDecls(d => { result[d.prop] = d.value; }); }); return result; };
   const lum = hex => hex.slice(1).match(/../g).map(n => parseInt(n, 16) / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((sum, v, index) => sum + v * [.2126, .7152, .0722][index], 0);
   const contrast = (a, b) => (Math.max(lum(a), lum(b)) + .05) / (Math.min(lum(a), lum(b)) + .05);
-  for (const [name, t] of [['light', light], ['dark', dark]]) {
+  const light = values(':root, html[data-theme="light"]'), dark = values('html[data-theme="dark"]');
+  for (const [name, tokens] of [['light', light], ['dark', dark]]) {
+    for (const [accent, soft, on] of [['--accent', '--accent-soft', '--accent-on'], ['--accent-2', '--accent-2-soft', '--accent-2-on'], ['--accent-3', '--accent-3-soft', '--accent-3-on']]) {
+      for (const bg of ['--surface-0', soft, on]) assert.ok(contrast(tokens[accent], tokens[bg]) >= 4.5, `${name}: ${accent} / ${bg}`);
+    }
+  }
+});
+
+test('手机令牌引用全局语义色：深浅主题自动跟随并可读', async () => {
+  const fs = await import('node:fs'); const postcss = (await import('postcss')).default;
+  const globalCss = postcss.parse(fs.readFileSync(new URL('./appearance.css', import.meta.url), 'utf8'));
+  const globalValues = selector => { const result = {}; globalCss.walkRules(rule => { if (rule.selector === selector) rule.walkDecls(d => { result[d.prop] = d.value; }); }); return result; };
+  const lightGlobal = globalValues(':root, html[data-theme="light"]'), darkGlobal = globalValues('html[data-theme="dark"]');
+  const mobileCss = postcss.parse(fs.readFileSync(new URL('./mobile/styles/mobile-tokens.css', import.meta.url), 'utf8'));
+  const aliases = {}; mobileCss.walkRules(rule => { if (rule.selector === '.mob-ia') rule.walkDecls(d => { aliases[d.prop] = d.value; }); });
+  const expected = {
+    '--sa-bg': '--surface-0', '--sa-surface': '--surface-1', '--sa-surface-2': '--surface-2', '--sa-surface-3': '--surface-3',
+    '--sa-ink': '--text-1', '--sa-ink-2': '--text-2', '--sa-muted': '--text-3', '--sa-line': '--line', '--sa-line-strong': '--line-strong',
+    '--sa-accent': '--accent', '--sa-accent-2': '--accent-hover', '--sa-accent-soft': '--accent-soft', '--sa-on-accent': '--accent-on',
+    '--sa-accent-2nd': '--accent-2', '--sa-accent-2nd-soft': '--accent-2-soft', '--sa-accent-3rd': '--accent-3', '--sa-accent-3rd-soft': '--accent-3-soft',
+    '--sa-tint-1': '--tint-1', '--sa-tint-2': '--tint-2', '--sa-tint-3': '--tint-3', '--sa-tint-neutral': '--tint-neutral',
+    '--sa-chart-4': '--chart-4', '--sa-chart-5': '--chart-5',
+    '--sa-ok': '--success', '--sa-warn': '--warning', '--sa-danger': '--danger', '--sa-chip': '--surface-2'
+  };
+  for (const [alias, source] of Object.entries(expected)) assert.equal(aliases[alias], `var(${source})`, alias);
+  assert.doesNotMatch(fs.readFileSync(new URL('./mobile/styles/mobile-tokens.css', import.meta.url), 'utf8'), /#[0-9a-fA-F]{3,8}\b/);
+  const resolve = (name, theme) => theme[name] ?? lightGlobal[name];
+  const lum = hex => hex.slice(1).match(/../g).map(n => parseInt(n, 16) / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((sum, v, index) => sum + v * [.2126, .7152, .0722][index], 0);
+  const contrast = (a, b) => (Math.max(lum(a), lum(b)) + .05) / (Math.min(lum(a), lum(b)) + .05);
+  for (const [name, theme] of [['light', {}], ['dark', darkGlobal]]) {
+    const color = alias => resolve(expected[alias], theme);
+    assert.equal(color('--sa-bg'), name === 'light' ? '#f5f7f9' : '#0a1117');
+    assert.equal(color('--sa-surface'), name === 'light' ? '#ffffff' : '#111a22');
+    assert.equal(color('--sa-accent'), name === 'light' ? '#2c628a' : '#7db8e0');
     for (const fg of ['--sa-ink', '--sa-ink-2', '--sa-muted', '--sa-ok', '--sa-warn', '--sa-danger']) {
-      for (const bg of ['--sa-bg', '--sa-surface', '--sa-surface-2', '--sa-surface-3']) {
-        assert.ok(contrast(t[fg], t[bg]) >= 4.5, `${name}: ${fg} / ${bg}`);
+      for (const bg of ['--sa-bg', '--sa-surface', '--sa-surface-2']) {
+        assert.ok(contrast(color(fg), color(bg)) >= 4.5, `${name}: ${fg} / ${bg}`);
       }
     }
-    assert.ok(contrast(t['--sa-accent'], t['--sa-on-accent']) >= 4.5, `${name}: 手机主色`);
+    for (const fg of ['--sa-ink', '--sa-ink-2', '--sa-ok', '--sa-warn', '--sa-danger']) {
+      assert.ok(contrast(color(fg), color('--sa-surface-3')) >= 4.5, `${name}: ${fg} / --sa-surface-3`);
+    }
+    assert.ok(contrast(color('--sa-accent'), color('--sa-on-accent')) >= 4.5, `${name}: 手机主色`);
   }
 });

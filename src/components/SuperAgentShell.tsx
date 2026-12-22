@@ -1,15 +1,17 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { Activity, AlertTriangle, AppWindow, ArrowLeft, Bell, Bot, Brain, Bug, Check, ChevronRight, ChevronUp, Clock, Compass, Database, FileText, FlaskConical, FolderGit2, GitBranch, GitPullRequest, Globe, Info, ListChecks, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Paperclip, Pin, Plus, Presentation, Puzzle, RefreshCw, Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, Square, SunMoon, Terminal, Trash2, Undo2, Users, Wrench, X } from 'lucide-react';
+import { Activity, AlertTriangle, AppWindow, ArrowLeft, Bell, Bot, Brain, Bug, Check, ChevronRight, ChevronUp, Clock, Compass, Database, FileText, FlaskConical, FolderGit2, GitBranch, GitPullRequest, Globe, Info, ListChecks, Menu, MessageSquare, MoreHorizontal, MessagesSquare, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Presentation, Puzzle, RefreshCw, Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, Square, SunMoon, Terminal, Trash2, Undo2, Users, Wrench, X } from 'lucide-react';
 import { api } from '../api';
+import type { WorkSearchGroup, WorkSearchResultItem } from '../api';
 import { useAppearance } from '../appearance-context';
 import type { Settings, User } from '../types';
 import { decisionRuleDraft } from '../superagent';
 import type { WorkAction, WorkApproval, WorkAttentionEventPayload, WorkAttentionRecord, WorkAttentionSettings, WorkAttentionState, WorkBootstrap, WorkCheckpoint, WorkCheckpointPreview, WorkCommandInvocation, WorkCommandPaletteItem, WorkConversation, WorkConversationRun, WorkConversationSummary, WorkConversationTurn, WorkConversationUsage, WorkInboxItem, WorkMcpToken, WorkPlan, WorkPolicy, WorkProject, WorkProjectChange, WorkProjectChat, WorkReport, WorkRosterEntry, WorkRun, WorkOrchestrationAttempt, WorkWorkersView, WorkTeam, WorkTeamTemplate, WorkThread, WorkThreadTimelineRow, WorkTicket, WorkTicketDetail, WorkTrace, WorkUsageReport, WorkRouting, WorkTaskAnalysis } from '../superagent';
-import { notifyDesktop, setDesktopAttention, subscribeDesktopOpenThread } from '../desktop-tray';
+import { buildTraySummaries, notifyDesktop, setDesktopAttention, setDesktopSummaries, subscribeDesktopOpenThread, subscribeDesktopTraySession } from '../desktop-tray';
 import { checkMobileUpdate } from '../mobile/mobile-update';
 import { AgentThinkingPanel } from './AgentThinkingPanel';
+import { TaskReworkFeedback } from './TaskReworkFeedback';
 import { ResultMarkdown } from './ResultMarkdown';
 import { ChatModelPicker, CliModelPicker, readChatModel, writeChatModel, type ChatModelChoice } from './ChatModelPicker';
 import { FileKindIcon, FilePreviewBody, fileKindFromPath, formatFileTime, useProjectFilePreview } from './ProjectFilePreview';
@@ -53,18 +55,24 @@ const ToolRegistryPanel = lazy(() => import('./ToolRegistryPanel').then(module =
 const ConnectorsPanel = lazy(() => import('./ConnectorsPanel').then(module => ({ default: module.ConnectorsPanel })));
 const RemoteNodesPanel = lazy(() => import('./RemoteNodesPanel').then(module => ({ default: module.RemoteNodesPanel })));
 const CustomCliPanel = lazy(() => import('./CustomCliPanel').then(module => ({ default: module.CustomCliPanel })));
+const ExternalSessionsPanel = lazy(() => import('./ExternalSessionsPanel').then(module => ({ default: module.ExternalSessionsPanel })));
 const AppearanceSettings = lazy(() => import('./AppearanceSettings').then(module => ({ default: module.AppearanceSettings })));
 const AccountModal = lazy(() => import('./AccountModal').then(module => ({ default: module.AccountModal })));
+const InboxPanel = lazy(() => import('./InboxPanel').then(module => ({ default: module.InboxPanel })));
+const ModelAccessPanel = lazy(() => import('./ModelAccessPanel').then(module => ({ default: module.ModelAccessPanel })));
+const OnboardingWizard = lazy(() => import('./OnboardingWizard').then(module => ({ default: module.OnboardingWizard })));
 const SettingsModal = lazy(() => import('./ModelSettings').then(module => ({ default: module.SettingsModal })));
 function PanelFallback() { return <p className="sa-empty" role="status">正在加载…</p>; }
 const withPanel = (node: ReactNode) => <Suspense fallback={<PanelFallback />}>{node}</Suspense>;
 
-type ShellView = 'command' | 'project' | 'projects' | 'agents' | 'runs' | 'routines' | 'reports' | 'tools' | 'skills' | 'memory' | 'diagnostics' | 'settings';
+type ShellView = 'command' | 'project' | 'projects' | 'sessions' | 'agents' | 'runs' | 'routines' | 'reports' | 'tools' | 'skills' | 'memory' | 'diagnostics' | 'inbox' | 'model-access' | 'settings';
 type ShellNavItem = { id: ShellView; label: string; icon: typeof Terminal };
 // 1.4.9 导航：指挥台 / 项目 / 运行 / 设置，其余收进「更多」。ui.shellV2=0 时回退到这一组。
 const legacyPrimaryNav: ShellNavItem[] = [
   { id: 'command', label: '指挥台', icon: MessageSquare },
+  { id: 'inbox', label: '需要你', icon: Bell },
   { id: 'projects', label: '项目', icon: FolderGit2 },
+  { id: 'sessions', label: 'Agent 会话', icon: MessagesSquare },
   { id: 'runs', label: '运行', icon: Activity },
   { id: 'routines', label: '定时任务', icon: Clock },
   { id: 'settings', label: '设置', icon: Settings2 },
@@ -75,18 +83,22 @@ const legacyMoreNav: (ShellNavItem & { group: string })[] = [
   { id: 'tools', label: '工具', icon: Wrench, group: '能力' },
   { id: 'skills', label: '技能与插件', icon: Puzzle, group: '能力' },
   { id: 'memory', label: '记忆', icon: Brain, group: '能力' },
+  { id: 'model-access', label: '模型接入', icon: Globe, group: '能力' },
 ];
 // 2.0 导航：侧栏保留工作台、项目、合并后的运行与产物、定时任务；Agents 与设置收进左下角折叠菜单。
 const reportsNavItem: ShellNavItem = { id: 'reports', label: '产物', icon: FileText };
 const v2PrimaryNav: ShellNavItem[] = [
   { id: 'command', label: '工作台', icon: MessageSquare },
+  { id: 'inbox', label: '需要你', icon: Bell },
   { id: 'projects', label: '项目', icon: FolderGit2 },
+  { id: 'sessions', label: 'Agent 会话', icon: MessagesSquare },
   { id: 'runs', label: '运行与产物', icon: Activity },
   { id: 'routines', label: '定时任务', icon: Clock },
 ];
 const settingsNavItem: ShellNavItem = { id: 'settings', label: '设置', icon: Settings2 };
 const sideMoreNav: ShellNavItem[] = [
   { id: 'agents', label: 'Agents', icon: Users },
+  { id: 'model-access', label: '模型接入', icon: Globe },
   settingsNavItem,
 ];
 // 不占一级、但仍要能被 Ctrl+K 搜到并直达 Agents 二级 tab 的页面。
@@ -95,6 +107,7 @@ const capabilityNav: ShellNavItem[] = [
   { id: 'skills', label: '技能与插件', icon: Puzzle },
   { id: 'memory', label: '记忆', icon: Brain },
   { id: 'diagnostics', label: '运行诊断', icon: Activity },
+  { id: 'model-access', label: '模型接入', icon: Globe },
 ];
 type AgentTab = 'agents' | 'tools' | 'skills' | 'memory';
 const statusNames: Record<string, string> = {
@@ -210,9 +223,49 @@ const BRAND_MARKS: Record<string, { text: string; bg: string; icon?: string; mon
   comate: { text: 'Co', bg: '#2932e1', icon: 'comate.png' },
   lingma: { text: '通', bg: '#ff6a00', icon: 'lingma.png' },
   codegeex: { text: 'GX', bg: '#3859ff', icon: 'codegeex.png' },
-  workbuddy: { text: 'WB', bg: '#0ea5a4', icon: 'workbuddy.svg' }
+  workbuddy: { text: 'WB', bg: '#0ea5a4', icon: 'workbuddy.svg' },
+  windsurf: { text: 'WS', bg: '#09b6a2', icon: 'windsurf.svg', mono: true },
+  cline: { text: 'CN', bg: '#1f2937', icon: 'cline.svg', mono: true },
+  'roo-code': { text: 'RC', bg: '#7c3aed' },
+  'kilo-code': { text: 'KC', bg: '#f59e0b' },
+  'continue-dev': { text: 'CT', bg: '#111827' },
+  'copilot-cli': { text: 'GH', bg: '#24292f', icon: 'githubcopilot.svg', mono: true },
+  goose: { text: 'GO', bg: '#111111' },
+  kiro: { text: 'KR', bg: '#6d28d9' },
+  junie: { text: 'JU', bg: '#6366f1' },
+  doubao: { text: 'DB', bg: '#1f6feb', icon: 'bytedance.svg', mono: true },
+  yuanbao: { text: 'YB', bg: '#2563eb' },
+  'minimax-code': { text: 'MM', bg: '#e11d48', icon: 'minimax.svg', mono: true },
+  'mimo-code': { text: 'MI', bg: '#ff6900', icon: 'xiaomi.svg', mono: true },
+  antigravity: { text: 'AG', bg: '#4285f4' },
+  zcode: { text: 'ZC', bg: '#0f766e' },
+  'mistral-vibe': { text: 'MV', bg: '#fa520f', icon: 'mistral.svg', mono: true },
+  marscode: { text: 'MS', bg: '#1d4ed8' },
+  'deveco-code': { text: 'DV', bg: '#c8102e' },
+  warp: { text: 'WP', bg: '#01a4ff', icon: 'warp.svg', mono: true },
+  zed: { text: 'ZD', bg: '#084ccf', icon: 'zed.svg', mono: true },
+  'alibabacloud': { text: 'AL', bg: '#ff6a00', icon: 'alibabacloud.svg', mono: true }
 };
-const brandOf = (id: string) => BRAND_MARKS[baseExecutorId(id).replace(/-desktop$/, '')] || null;
+// 未登记的自定义/发现 Agent 用首字母 + 稳定色块兜底，避免全部落到同一个通用图标。
+const BRAND_PALETTE = ['#2563eb', '#7c3aed', '#db2777', '#ea580c', '#ca8a04', '#16a34a', '#0891b2', '#4f46e5'];
+const brandFallback = (id: string) => {
+  const slug = baseExecutorId(id).replace(/^found-/, '');
+  if (!slug) return null;
+  const words = slug.split(/[-_\s]+/).filter(Boolean);
+  const letters = words.length > 1 ? words.slice(0, 2).map(word => word[0]).join('') : slug.slice(0, 2);
+  let hash = 0;
+  for (const char of slug) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return { text: (letters || '?').toUpperCase(), bg: BRAND_PALETTE[hash % BRAND_PALETTE.length] };
+};
+const brandOf = (id: string) => BRAND_MARKS[baseExecutorId(id).replace(/-desktop$/, '')] || (baseExecutorId(id).startsWith('found-') ? brandFallback(id) : null);
+// 工作区头像按名称稳定轮换三种强调色，颜色只做区分不承载状态。
+const WORKSPACE_TONES = ['accent', 'accent-2', 'accent-3'];
+const workspaceTone = (name: string) => {
+  let hash = 0;
+  for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return WORKSPACE_TONES[hash % WORKSPACE_TONES.length];
+};
+const workspaceInitial = (name: string) => (Array.from(name.trim())[0] || '?').toUpperCase();
 // 本机节点连上来时，执行器 id 可能带 node-<短id>- 前缀，但它在对话里和内置的同名 Agent 是一类。
 const isConversationExecutor = (id: string) => conversationExecutorIds.includes(id) || conversationExecutorIds.includes(baseExecutorId(id));
 const time = (value?: string) => value ? new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '–';
@@ -408,7 +461,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     if (raw === 'tickets') return 'reports';
     // shellV2 不再给工具/技能/记忆一级入口，旧链接落到 Agents 的对应 tab。
     if (shellV2 && ['tools', 'skills', 'memory'].includes(raw || '')) return 'agents';
-    const known: ShellView[] = ['command', 'project', 'projects', 'agents', 'runs', 'routines', 'reports', 'tools', 'skills', 'memory', 'diagnostics', 'settings'];
+    const known: ShellView[] = ['command', 'project', 'projects', 'sessions', 'agents', 'runs', 'routines', 'reports', 'tools', 'skills', 'memory', 'diagnostics', 'inbox', 'model-access', 'settings'];
     if (known.includes(raw as ShellView)) return raw as ShellView;
     return params.get('project') ? 'projects' : 'command';
   });
@@ -444,6 +497,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const [importTick, setImportTick] = useState(0);
   const [collapsedProjects, setCollapsedProjects] = useState<string[]>([]);
   const [folderState, setFolderState] = useState<{ projects: WorkProject[]; projectId: string | null; chatId: string | null }>({ projects: [], projectId: null, chatId: null });
+  const [externalFocusId, setExternalFocusId] = useState('');
   const [activeTicketId, setActiveTicketId] = useState<string | null>(() => new URLSearchParams(window.location.search).get('ticket'));
   // 旧 URL 仍可能带 ?chat=：打开时先物化成 Lagent 会话，再落到统一线程。
   const [projectChatId, setProjectChatId] = useState<string | null>(() => new URLSearchParams(window.location.search).get('chat'));
@@ -569,6 +623,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   // 普通「执行前确认」也走弹窗：点过「稍后」的记在这里，下次刷新会再问一次。
   const [handoffExecutor, setHandoffExecutor] = useState('');
   const [handoffText, setHandoffText] = useState('');
+  const [switchExecutor, setSwitchExecutor] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState('general');
   const [railFollowupDraft, setRailFollowupDraft] = useState('');
@@ -627,6 +682,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const [workerBusy, setWorkerBusy] = useState('');
   const [usage, setUsage] = useState<WorkUsageReport | null>(null);
   const [usageHistory, setUsageHistory] = useState(false);
+  const [trayExternal, setTrayExternal] = useState<{ id: string; title: string; agentName?: string; agentId?: string; status: string; updatedAt?: string }[]>([]);
   const [roster, setRoster] = useState<WorkRosterEntry[]>([]);
   const [teamTemplates, setTeamTemplates] = useState<WorkTeamTemplate[]>([]);
   const [trace, setTrace] = useState<WorkTrace | null>(null);
@@ -695,6 +751,19 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const attachmentUploads = useRef<Record<string, AbortController>>({});
   const attachmentInputRef = useRef<HTMLInputElement | null>(null);
   const draftFiles = composerFiles[attachmentDraftKey] || [];
+  // 参考库勾选：仅当项目开启参考库且已有素材时出现；发送时只传 id，由服务端拼摘要，不重复塞原图。
+  const [referenceOptions, setReferenceOptions] = useState<{ id: string; name: string; purposeLabel: string; kind: string }[]>([]);
+  const [selectedReferences, setSelectedReferences] = useState<string[]>([]);
+  useEffect(() => {
+    setSelectedReferences([]);
+    if (!composerProjectId) { setReferenceOptions([]); return; }
+    let cancelled = false;
+    api.workProjectReferences(composerProjectId).then(result => {
+      if (cancelled) return;
+      setReferenceOptions(result.enabled ? result.references.map(item => ({ id: item.id, name: item.name, purposeLabel: item.purposeLabel || item.kind, kind: item.kind })) : []);
+    }).catch(() => { if (!cancelled) setReferenceOptions([]); });
+    return () => { cancelled = true; };
+  }, [composerProjectId]);
   const taskIdFor = (draft: string) => attachmentTaskIds.current[draft] || (attachmentTaskIds.current[draft] = newAttachmentTaskId());
   const patchComposerFile = useCallback((key: string, patch: Partial<ComposerFile>) => {
     setComposerFiles(previous => {
@@ -871,6 +940,9 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState('');
   const [paletteIndex, setPaletteIndex] = useState(0);
+  const [searchGroups, setSearchGroups] = useState<WorkSearchGroup[]>([]);
+  const [searchBusy, setSearchBusy] = useState(false);
+  const [searchExternalIndex, setSearchExternalIndex] = useState(false);
   const [folderMenu, setFolderMenu] = useState<string | null>(null);
   const [folderRename, setFolderRename] = useState<{ id: string; value: string } | null>(null);
   const [chatRename, setChatRename] = useState<{ projectId: string; chatId: string; value: string } | null>(null);
@@ -1071,6 +1143,24 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   }, []);
   const attention = work?.attention || [];
   const tickets = work?.tickets || [];
+  // 桌面托盘：外部 Agent 运行态每 15 秒刷新一次；工单摘要随 SSE 更新的 tickets 立即推送。
+  useEffect(() => {
+    if (typeof window.lagentDesktop?.setTaskSummaries !== 'function') return;
+    let alive = true;
+    const poll = () => {
+      api.workExternalSessions({ status: 'running', limit: 20 }).then(result => {
+        if (!alive) return;
+        setTrayExternal(result.sessions.map(session => ({ id: session.id, title: session.title, agentName: session.agentName, agentId: session.agentId, status: session.status, updatedAt: session.updatedAt })));
+      }).catch(() => { /* 托盘摘要失败不影响界面 */ });
+    };
+    poll();
+    const timer = window.setInterval(poll, 15000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, []);
+  useEffect(() => {
+    if (typeof window.lagentDesktop?.setTaskSummaries !== 'function') return;
+    setDesktopSummaries(window.lagentDesktop, buildTraySummaries(tickets, trayExternal));
+  }, [tickets, trayExternal]);
   // 注意力快照随 bootstrap 回到界面；SSE 已经更新过时以较新的 updatedAt 为准。
   useEffect(() => {
     if (!work?.attentionStates) return;
@@ -1196,7 +1286,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const [windowDrafts, setWindowDrafts] = useState<Record<string, string>>({});
   const [windowOutputs, setWindowOutputs] = useState<Record<string, string>>({});
   const [windowsLoading, setWindowsLoading] = useState(false);
-  const [providers, setProviders] = useState<{ id: string; name: string; executorId?: string | null; kind?: string; command: string | null; installed: boolean; version: string | null; status: string; message: string; auth: { loggedIn: boolean | null; method: string | null; message: string } }[]>([]);
+  const [providers, setProviders] = useState<{ id: string; name: string; executorId?: string | null; kind?: string; command: string | null; installed: boolean; running?: boolean; discovered?: boolean; version: string | null; status: string; message: string; evidence?: { kind: string; path?: string; target?: string }[]; auth: { loggedIn: boolean | null; method: string | null; message: string } }[]>([]);
   const [providersLoading, setProvidersLoading] = useState(false);
   const [executorBusy, setExecutorBusy] = useState('');
   useEffect(() => { if (work?.policy) setPolicy(work.policy); }, [work?.policy]);
@@ -1430,6 +1520,10 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     try { downloadBlob(await api.workUsageCsv({ includeHistory: usageHistory }), `lagent-usage-${new Date().toISOString().slice(0, 10)}.csv`); }
     catch (cause) { notify((cause as Error).message, true); }
   };
+  const exportUsageLedger = async () => {
+    try { downloadBlob(await api.workUsageLedgerJsonl({ includeHistory: usageHistory }), `lagent-ledger-${new Date().toISOString().slice(0, 10)}.jsonl`); }
+    catch (cause) { notify((cause as Error).message, true); }
+  };
   const [terminalProgram, setTerminalProgram] = useState('git');
   const [terminalArgs, setTerminalArgs] = useState('status --short');
   const [browserUrl, setBrowserUrl] = useState('');
@@ -1590,10 +1684,13 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     } catch (cause) { notify((cause as Error).message, true); }
   };
   const revealFolder = async (project: WorkProject) => {
-    const bridge = (window as unknown as { lagentDesktop?: { openPath?: (path: string) => Promise<unknown> } }).lagentDesktop;
+    const bridge = (window as unknown as { lagentDesktop?: { openPath?: (path: string) => Promise<{ ok?: boolean; error?: string } | undefined> } }).lagentDesktop;
     setFolderMenu(null);
     if (bridge?.openPath) {
-      try { await bridge.openPath(project.path); return; } catch { /* 落到复制路径。*/ }
+      try {
+        const opened = await bridge.openPath(project.path);
+        if (!opened || opened.ok !== false) return;
+      } catch { /* 落到复制路径。*/ }
     }
     try { await navigator.clipboard.writeText(project.path); notify(`已复制路径：${project.path}`); }
     catch { notify(project.path); }
@@ -1877,6 +1974,49 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     if (!query) return paletteItems.slice(0, 40);
     return paletteItems.filter(item => `${item.label} ${item.hint}`.toLowerCase().includes(query)).slice(0, 40);
   }, [paletteItems, paletteQuery]);
+  // 全局知识库搜索：只在 Ctrl+K 输入 ≥2 字时按需请求，服务端未开启（LAGENT_GLOBAL_SEARCH）时保持空结果。
+  useEffect(() => {
+    const query = paletteQuery.trim();
+    if (!paletteOpen || query.length < 2) { setSearchGroups([]); setSearchBusy(false); return; }
+    let alive = true;
+    setSearchBusy(true);
+    const timer = setTimeout(() => {
+      void api.workGlobalSearch(query, { limit: 4 })
+        .then(result => {
+          if (!alive) return;
+          setSearchGroups(result.enabled ? result.groups || [] : []);
+          setSearchExternalIndex(result.externalIndex === true);
+        })
+        .catch(() => { if (alive) setSearchGroups([]); })
+        .finally(() => { if (alive) setSearchBusy(false); });
+    }, 220);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [paletteOpen, paletteQuery]);
+  const remoteMatches = useMemo(() => {
+    let cursor = paletteMatches.length;
+    return searchGroups.flatMap(group => group.items.map(item => ({ item, groupLabel: group.label, index: cursor++ })));
+  }, [searchGroups, paletteMatches.length]);
+  const paletteTotal = paletteMatches.length + remoteMatches.length;
+  const closePalette = () => { setPaletteOpen(false); setPaletteQuery(''); setPaletteIndex(0); };
+  const openSearchResult = (item: WorkSearchResultItem) => {
+    closePalette();
+    if (item.source === 'external') {
+      let focus = item.id;
+      try { focus = decodeURIComponent(item.url.replace('/external-sessions/', '') || item.id); } catch { /* 保留原始 id */ }
+      setExternalFocusId(focus);
+      setSideMoreOpen(false);
+      setNavOpen(false);
+      setView('sessions');
+      return;
+    }
+    if (item.source === 'deliverables' && item.url.startsWith('/tickets/')) {
+      viewTicket(decodeURIComponent(item.url.slice('/tickets/'.length)));
+      return;
+    }
+    if (item.source === 'skills' && !item.projectId) { setView('skills'); return; }
+    if (item.projectId) { openFolder(item.projectId); return; }
+    setView(item.source === 'decisions' ? 'runs' : 'reports');
+  };
   useEffect(() => { setPaletteIndex(0); }, [paletteQuery, paletteOpen]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -2140,9 +2280,10 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           const choice = cliChoiceOf(agentId === activeProjectChat.executorId ? activeProjectChat.id : `${activeProjectChat.id}:${agentId}`);
           options = { ...options, model: choice.model, effort: choice.effort };
         }
-        const result = await api.workProjectChatMessage(projectChatId, outgoing, undefined, { ...options, ...(invocation ? { command: invocation } : {}), ...(attachmentIds.length ? { attachments: attachmentIds } : {}) });
+        const result = await api.workProjectChatMessage(projectChatId, outgoing, undefined, { ...options, ...(invocation ? { command: invocation } : {}), ...(attachmentIds.length ? { attachments: attachmentIds } : {}), ...(selectedReferences.length ? { references: selectedReferences } : {}) });
         setCommand('');
         clearAttachmentDraft(attachmentDraftKey);
+        setSelectedReferences([]);
         // 受管入口会把项目对话接进会话：直接落到统一线程，不再维护第二套工单列表。
         if (result.conversationId) {
           setProjectChatId(null);
@@ -2214,11 +2355,13 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           ...(Object.keys(executorInputs).length ? { executorInputs } : {}),
           ...(invocation ? { command: invocation } : {}),
           ...(attachmentIds.length ? { attachments: attachmentIds } : {}),
+          ...(selectedReferences.length ? { references: selectedReferences } : {}),
           clientRequestId: `conv-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           autoRun: true
         });
         setCommand('');
         clearAttachmentDraft(attachmentDraftKey);
+        setSelectedReferences([]);
         await refresh();
         await loadConversation(activeConversationId);
         notify(dispatchNotice({ mode: composeMode === 'multi' ? 'multi' : 'auto', autoTeam, collaborators: execIds.filter(id => id !== 'model') }));
@@ -2286,11 +2429,13 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         ...(Object.keys(executorInputs).length ? { executorInputs } : {}),
         ...(invocation ? { command: invocation } : {}),
         ...(attachmentIds.length ? { attachments: attachmentIds } : {}),
+        ...(selectedReferences.length ? { references: selectedReferences } : {}),
         clientRequestId: `conv-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         autoRun: true
       });
       setCommand('');
       clearAttachmentDraft(attachmentDraftKey);
+      setSelectedReferences([]);
       setActiveGroupId(null);
       setActiveTicketId(null);
       setProjectChatId(null);
@@ -2345,6 +2490,11 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     catch (cause) { notify((cause as Error).message, true); }
   };
   const open = async (id: string) => { setTrace(null); try { setDetail(await api.workTicket(id)); } catch (cause) { notify((cause as Error).message, true); } };
+  // 托盘菜单点击摘要：外部会话跳到「Agent 会话」并选中；Lagent 工单跳到运行详情。
+  useEffect(() => subscribeDesktopTraySession(window.lagentDesktop, id => {
+    if (id.startsWith('external:')) { setExternalFocusId(id.slice('external:'.length)); setSideMoreOpen(false); setNavOpen(false); setView('sessions'); }
+    else if (id.startsWith('task:')) { setView('reports'); void open(id.slice('task:'.length)); }
+  }), []);
 
   useEffect(() => { writeJson(RAIL_COLLAPSED_KEY, railCollapsed); }, [railCollapsed]);
 
@@ -3214,6 +3364,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
               {activeTicket.status === 'awaiting_review' && <button className="sa-button" onClick={() => void act(activeTicket.id, 'reject')}>要求修改</button>}
               {['working', 'queued', 'waiting'].includes(activeTicket.status) && <button className="sa-button" onClick={() => void act(activeTicket.id, 'stop')}><Square size={14} />停止</button>}
               {['failed', 'blocked', 'cancelled'].includes(activeTicket.status) && <button className="sa-button" onClick={() => void act(activeTicket.id, 'retry')}><RefreshCw size={14} />重试</button>}
+              {['failed', 'blocked', 'cancelled'].includes(activeTicket.status) && <TaskReworkFeedback ticketId={activeTicket.id} onDone={() => void refresh()} notify={notify} />}
               {Boolean(activeTicket.planId) && ['failed', 'blocked'].includes(activeTicket.status) && <button className="sa-button" onClick={() => void act(activeTicket.id, 'skip')}>跳过这步</button>}
               <button className="sa-button" onClick={() => void open(activeTicket.id)}><ChevronRight size={14} />完整详情与交接</button>
             </div>
@@ -3341,6 +3492,12 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
               <input ref={attachmentInputRef} type="file" multiple hidden onChange={event => { const files = Array.from(event.target.files || []); event.target.value = ''; addAttachmentFiles(files, 'picker'); }} />
               <button type="button" className="sa-chip sa-attach-button" disabled={sending} title="添加附件（也可拖拽或粘贴）" aria-label="添加附件" onClick={() => attachmentInputRef.current?.click()}><Paperclip size={12} /><span>附件</span></button>
             </>}
+            {referenceOptions.length > 0 && <details className="sa-ref-pick">
+              <summary className="sa-chip" title="勾选参考带入本任务（只带摘要，不重复传原图）">参考{selectedReferences.length ? `（${selectedReferences.length}）` : ''}</summary>
+              <div className="sa-ref-pick-list">
+                {referenceOptions.map(item => <label key={item.id}><input type="checkbox" checked={selectedReferences.includes(item.id)} onChange={() => setSelectedReferences(list => list.includes(item.id) ? list.filter(id => id !== item.id) : [...list, item.id])} /><span>{item.name}<small>{item.purposeLabel}</small></span></label>)}
+              </div>
+            </details>}
             {!projectChatId && composeMode === 'single' && (() => {
               // 主控的模型/强度始终可选；有 CLI 协作者时再并排显示它自己的模型。
               const collaborator = selectedAgents.find(id => id !== 'model' && !id.startsWith('win:') && agents.find(agent => agent.id === id)?.kind === 'cli');
@@ -3411,10 +3568,10 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         <div className="sa-agent-line"><strong>{provider.name}</strong><span className="sa-agent-kind">{providerKind(provider)}</span>{provider.version ? <span className="sa-agent-ver">{provider.version}</span> : null}</div>
         {provider.command ? <p className="sa-agent-path" title={provider.command}>{provider.command}</p> : null}
         {capabilities.length > 0 && <div className="sa-agent-caps">{capabilities.slice(0, 5).map(capability => <span key={capability}>{capabilityLabel[capability] || capability}</span>)}</div>}
-        {(provider.status !== 'ready' || provider.kind === 'desktop') && provider.message ? <p className="sa-agent-note-line">{provider.message.replace(/^未找到命令[^；;]*[；;]\s*/, '')}{!/窗口/.test(provider.message) && windowFallbackFor(provider) ? ` ${windowFallbackFor(provider)}` : ''}</p> : null}
+        {(provider.status !== 'ready' || provider.kind === 'desktop' || provider.discovered || provider.running) && provider.message ? <p className="sa-agent-note-line">{provider.message.replace(/^未找到命令[^；;]*[；;]\s*/, '')}{!/窗口/.test(provider.message) && windowFallbackFor(provider) ? ` ${windowFallbackFor(provider)}` : ''}</p> : null}
       </div>
       <div className="sa-agent-side">
-        <Status status={provider.status} />
+        <Status status={provider.status} />{provider.running ? <span className="sa-agent-tag">运行中</span> : null}
         {executorId ? <button type="button" role="switch" aria-checked={enabled} aria-label={`${provider.name} 开关`} className={`sa-switch${enabled ? ' on' : ''}`} disabled={!switchable || executorBusy === executorId} onClick={() => void setExecutorEnabled(executorId, !enabled)}><span /></button> : <span className="sa-agent-tag">仅识别</span>}
       </div>
     </li>;
@@ -3694,7 +3851,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         {usage.byTicket.length > 0 && <div className="sa-usage-days"><h4>最贵的工单</h4>{usage.byTicket.slice(0, 5).map(row => <p key={row.ticketId}><code>{row.ticketId.slice(0, 8)}</code> · {executorNames[row.executorId] || row.executorId} · {row.totalTokens.toLocaleString()} tokens{row.warning ? ' · 接近预算' : ''}</p>)}</div>}
         {usage.byDay.length > 0 && <div className="sa-usage-days"><h4>按天</h4>{usage.byDay.slice(0, 7).map(row => <p key={row.date}><time>{row.date}</time> · {row.calls} 次 · {row.totalTokens.toLocaleString()} tokens</p>)}</div>}
         {usage.history && usage.history.count > 0 && <p className="sa-inline-note">已合并 {usage.history.count} 条历史会话记录（扫描 {usage.history.scanned.files} 个文件）。{usage.history.note}</p>}
-        <div className="sa-settings-actions"><label className="sa-inline-note"><input type="checkbox" checked={usageHistory} onChange={event => setUsageHistory(event.target.checked)} />包含 ~/.claude 与 ~/.codex 历史会话</label><button type="button" className="sa-button" onClick={() => void loadUsage()}>刷新用量</button><button type="button" className="sa-button" onClick={() => void exportUsageCsv()}>导出 CSV</button></div>
+        <div className="sa-settings-actions"><label className="sa-inline-note"><input type="checkbox" checked={usageHistory} onChange={event => setUsageHistory(event.target.checked)} />包含本机 Claude Code / Codex / OpenCode / Copilot 历史会话</label><button type="button" className="sa-button" onClick={() => void loadUsage()}>刷新用量</button><button type="button" className="sa-button" onClick={() => void exportUsageCsv()}>导出 CSV</button><button type="button" className="sa-button" onClick={() => void exportUsageLedger()}>导出账本 JSONL</button></div>
       </> : <button type="button" className="sa-button" onClick={() => void loadUsage()}>加载用量</button>}</div>
     </>}
   </section>;
@@ -3767,7 +3924,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   </div>;
 
   const routinesPage = <section className="sa-page sa-routines-page"><header className="sa-page-head"><div><p className="sa-eyebrow">自动化</p><h1>定时任务</h1><p>按固定日期（北京时间）或固定间隔触发（也叫例行任务）；默认只生成待确认工单。</p></div></header><article className="sa-card">{withPanel(<RoutinesPanel projectId={(projects || work?.projects || [])[0]?.id || ''} projects={projects || work?.projects || []} executors={projectAllowedExecutors} notify={notify} />)}</article></section>;
-  const page = view === 'routines' ? routinesPage : view === 'reports' || view === 'runs' ? runsPage : view === 'command' ? conversationPage : view === 'project' ? withPanel(<ProjectsPanel mode="project" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} onBackToProjects={() => setView('projects')} allowedExecutors={projectAllowedExecutors} />) : view === 'projects' ? withPanel(<ProjectsPanel mode="manage" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} requestImport={importTick} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} allowedExecutors={projectAllowedExecutors} />) : view === 'agents' ? agentsPage : view === 'tools' ? toolsPage : view === 'skills' ? withPanel(<SkillsPanel projects={projects || work?.projects || []} notify={notify} />) : view === 'memory' ? <section className="sa-page"><header className="sa-page-head"><div><p className="sa-eyebrow">长期上下文</p><h1>记忆</h1><p>你确认过的偏好、术语和决定。</p></div></header>{withPanel(<MemoryPanel />)}</section> : view === 'diagnostics' ? withPanel(<DiagnosticsPage />) : settingsPage;
+  const page = view === 'inbox' ? withPanel(<InboxPanel notify={notify} />) : view === 'model-access' ? withPanel(<ModelAccessPanel notify={notify} />) : view === 'routines' ? routinesPage : view === 'reports' || view === 'runs' ? runsPage : view === 'command' ? conversationPage : view === 'sessions' ? withPanel(<ExternalSessionsPanel notify={notify} focusSessionId={externalFocusId} />) : view === 'project' ? withPanel(<ProjectsPanel mode="project" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} onOpenSessions={() => { setNavOpen(false); setView('sessions'); }} onBackToProjects={() => setView('projects')} allowedExecutors={projectAllowedExecutors} />) : view === 'projects' ? withPanel(<ProjectsPanel mode="manage" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} requestImport={importTick} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} onOpenSessions={() => { setNavOpen(false); setView('sessions'); }} allowedExecutors={projectAllowedExecutors} />) : view === 'agents' ? agentsPage : view === 'tools' ? toolsPage : view === 'skills' ? withPanel(<SkillsPanel projects={projects || work?.projects || []} notify={notify} />) : view === 'memory' ? <section className="sa-page"><header className="sa-page-head"><div><p className="sa-eyebrow">长期上下文</p><h1>记忆</h1><p>你确认过的偏好、术语和决定。</p></div></header>{withPanel(<MemoryPanel />)}</section> : view === 'diagnostics' ? withPanel(<DiagnosticsPage />) : settingsPage;
 
   const renderNavItem = (item: ShellNavItem) => {
     const active = item.id === 'projects' ? ['project', 'projects'].includes(view)
@@ -3867,7 +4024,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
                       onBlur={() => void commitFolderRename()}
                       onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void commitFolderRename(); } if (event.key === 'Escape') setFolderRename(null); }} />
                   : <button type="button" className="sa-folder-name" title={item.path} onClick={() => openFolder(item.id)} onDoubleClick={() => { setFolderRename({ id: item.id, value: item.name }); }}>
-                    {pinnedProjects.includes(item.id) ? <Pin size={12} /> : <FolderGit2 size={13} />}<span>{item.name}</span>{pending > 0 && <em className="sa-folder-pending">{pending}</em>}
+                    <i className={`sa-ws-avatar is-${workspaceTone(item.name)}`} aria-hidden="true">{workspaceInitial(item.name)}</i><span>{item.name}</span>{pending > 0 && <em className="sa-folder-pending">{pending}</em>}
                   </button>}
                 <button type="button" className="sa-folder-add" aria-label={`在 ${item.name} 新建会话`} title="新建会话" onClick={() => void quickNewChat(item)}><Plus size={12} /></button>
                 <button type="button" className="sa-folder-more" aria-label={`${item.name} 更多操作`} aria-expanded={menuOpen} onClick={() => setFolderMenu(menuOpen ? null : item.id)}><MoreHorizontal size={13} /></button>
@@ -4043,6 +4200,8 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         {detail.ticket.status === 'awaiting_review' && <button className="sa-button" onClick={() => void act(detail.ticket.id, 'reject')}>要求修改</button>}
         {['working', 'queued', 'waiting'].includes(detail.ticket.status) && <button className="sa-button" onClick={() => void act(detail.ticket.id, 'stop')}><Square size={14} />停止</button>}
         {['failed', 'blocked', 'cancelled'].includes(detail.ticket.status) && <button className="sa-button" onClick={() => void act(detail.ticket.id, 'retry')}><RefreshCw size={14} />重试</button>}
+        {['failed', 'blocked', 'cancelled'].includes(detail.ticket.status) && handoffTargets.some(agent => agent.id !== detail.ticket.executor) && <label className="sa-field sa-switch-agent"><span>换 Agent 重试</span><select value={switchExecutor} onChange={event => setSwitchExecutor(event.target.value)} aria-label="换 Agent 重试"><option value="">选择执行器</option>{handoffTargets.filter(agent => agent.id !== detail.ticket.executor).map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select><button type="button" className="sa-button" disabled={!switchExecutor} onClick={() => { const target = switchExecutor; setSwitchExecutor(''); void act(detail.ticket.id, 'retry', { executorId: target }); }}>交接重试</button></label>}
+        {['failed', 'blocked', 'cancelled'].includes(detail.ticket.status) && <TaskReworkFeedback ticketId={detail.ticket.id} onDone={() => void refresh()} notify={notify} />}
         {Boolean(detail.ticket.planId) && ['failed', 'blocked'].includes(detail.ticket.status) && <button className="sa-button" onClick={() => void act(detail.ticket.id, 'skip')}>跳过这步，继续后面的</button>}
         {detail.autoDecision && !detail.autoDecision.cancelled && <button type="button" className="sa-button" disabled={autoDecisionStarted(detail)} title={autoDecisionStarted(detail) ? '撤销太晚：工单已经启动' : undefined} onClick={() => void act(detail.ticket.id, 'undo_auto')}><Undo2 size={14} />撤销这次自动选择</button>}
       </div>{detail.ticket.status === 'completed' && <section className="sa-handoff"><h3><GitBranch size={15} />交给另一个 Agent</h3>
@@ -4091,15 +4250,23 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         <div className="sa-palette-input"><Search size={15} /><input autoFocus value={paletteQuery} placeholder="搜索会话、工作文件夹、页面，或直接执行动作" aria-label="命令面板搜索"
           onChange={event => setPaletteQuery(event.target.value)}
           onKeyDown={event => {
-            if (event.key === 'ArrowDown') { event.preventDefault(); setPaletteIndex(index => Math.min(paletteMatches.length - 1, index + 1)); }
+            if (event.key === 'ArrowDown') { event.preventDefault(); setPaletteIndex(index => Math.max(0, Math.min(paletteTotal - 1, index + 1))); }
             else if (event.key === 'ArrowUp') { event.preventDefault(); setPaletteIndex(index => Math.max(0, index - 1)); }
-            else if (event.key === 'Enter') { event.preventDefault(); paletteMatches[paletteIndex]?.run(); }
+            else if (event.key === 'Enter') { event.preventDefault(); if (paletteMatches[paletteIndex]) paletteMatches[paletteIndex].run(); else if (remoteMatches.find(row => row.index === paletteIndex)) openSearchResult(remoteMatches.find(row => row.index === paletteIndex)!.item); }
             else if (event.key === 'Escape') { event.preventDefault(); setPaletteOpen(false); }
           }} /><kbd>Esc</kbd></div>
         <div className="sa-palette-list" role="listbox" aria-label="可跳转的目标">
-          {paletteMatches.length ? paletteMatches.map((item, index) => <button type="button" role="option" aria-selected={index === paletteIndex} key={item.id} className={`sa-palette-row ${index === paletteIndex ? 'on' : ''}`} onMouseEnter={() => setPaletteIndex(index)} onClick={() => item.run()}>
+          {paletteMatches.map((item, index) => <button type="button" role="option" aria-selected={index === paletteIndex} key={item.id} className={`sa-palette-row ${index === paletteIndex ? 'on' : ''}`} onMouseEnter={() => setPaletteIndex(index)} onClick={() => item.run()}>
             <item.icon size={14} /><span className="sa-palette-label">{item.label}</span><small>{item.hint}</small>
-          </button>) : <p className="sa-palette-empty">没有匹配项。</p>}
+          </button>)}
+          {remoteMatches.map(row => <button type="button" role="option" aria-selected={row.index === paletteIndex} key={`search:${row.item.source}:${row.item.id}`} className={`sa-palette-row sa-palette-search ${row.index === paletteIndex ? 'on' : ''}`} onMouseEnter={() => setPaletteIndex(row.index)} onClick={() => openSearchResult(row.item)}>
+            <span className="sa-palette-group">{row.groupLabel}</span>
+            <span className="sa-palette-label">{row.item.title}<small className="sa-palette-snippet">{renderHighlighted(row.item.snippet, row.item.highlights)}</small></span><small>{row.item.meta || row.item.projectName}</small>
+          </button>)}
+          {paletteQuery.trim().length >= 2 && searchBusy && <p className="sa-palette-empty">正在搜索知识库…</p>}
+          {paletteQuery.trim().length >= 2 && !searchBusy && !paletteMatches.length && !remoteMatches.length && <p className="sa-palette-empty">没有匹配项。</p>}
+          {remoteMatches.length > 0 && searchExternalIndex && <p className="sa-palette-foot">已包含外部会话正文索引（仅本机内存）</p>}
+          {!paletteTotal && paletteQuery.trim().length < 2 && <p className="sa-palette-empty">没有匹配项。</p>}
         </div>
         <p className="sa-palette-foot">↑↓ 选择 · Enter 打开 · Esc 关闭</p>
       </div>
@@ -4126,8 +4293,23 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         <div className="sa-confirm-actions"><button type="button" className="sa-button" onClick={() => setBulkConfirm(false)}>取消</button><button type="button" className="sa-button sa-danger" disabled={bulkBusy} onClick={() => void removePicked()}>{bulkBusy ? '正在删除…' : `删除 ${pickedTotal} 条`}</button></div>
       </div>
     </Modal>}
+    <Suspense fallback={null}><OnboardingWizard /></Suspense>
     {toast && <Toast message={toast.text} error={toast.error} close={() => setToast(null)} />}
   </div>;
+}
+
+function renderHighlighted(text: string, ranges: [number, number][]) {
+  if (!ranges?.length) return text;
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  for (const [start, end] of ranges) {
+    if (start < cursor || end <= start || end > text.length) continue;
+    if (start > cursor) parts.push(text.slice(cursor, start));
+    parts.push(<mark key={`${start}-${end}`}>{text.slice(start, end)}</mark>);
+    cursor = end;
+  }
+  if (cursor < text.length) parts.push(text.slice(cursor));
+  return parts;
 }
 
 const executorsNameOf = (agents: { id: string; name: string }[], id: string) => agents.find(agent => agent.id === id)?.name || id;

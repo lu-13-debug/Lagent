@@ -230,6 +230,104 @@ export function sanitizeMobileProject(value) {
   return project;
 }
 
+const mobileStringList = (value, maxItems, maxLength) => Array.isArray(value)
+  ? value.filter(item => typeof item === 'string' && item.trim()).slice(0, maxItems).map(item => item.slice(0, maxLength))
+  : [];
+
+// Project Bible 只读投影：只下发结构化字段，不下发 markdown 或服务端内部版本信息。
+export function sanitizeMobileBible(value) {
+  const source = object(value);
+  if (!source) return null;
+  const base = {
+    enabled: source.enabled === true,
+    projectId: text(source.projectId, 80) || '',
+    projectName: text(source.projectName, 120) || '',
+    version: Math.max(0, integer(source.version) || 0),
+    updatedAt: timestamp(source.updatedAt) || null
+  };
+  if (!base.enabled) return { ...base, doc: null };
+  const raw = object(source.doc) || {};
+  const glossary = Array.isArray(raw.glossary) ? raw.glossary.slice(0, 80).map(item => {
+    const row = object(item);
+    const term = text(row?.term, 80) || '';
+    return term ? { term, meaning: text(row.meaning, 500) || '' } : null;
+  }).filter(Boolean) : [];
+  const references = Array.isArray(raw.references) ? raw.references.slice(0, 60).map(item => {
+    const row = object(item);
+    const title = text(row?.title, 160) || '';
+    return title ? { title, note: text(row.note, 600) || '' } : null;
+  }).filter(Boolean) : [];
+  const decisions = Array.isArray(raw.decisions) ? raw.decisions.slice(0, 80).map(item => {
+    const row = object(item);
+    const decision = text(row?.text, 600) || '';
+    if (!decision) return null;
+    const at = text(row.at, 40) || '';
+    return at ? { text: decision, at } : { text: decision };
+  }).filter(Boolean) : [];
+  const milestones = Array.isArray(raw.milestones) ? raw.milestones.slice(0, 40).map(item => {
+    const row = object(item);
+    const title = text(row?.title, 160) || '';
+    if (!title) return null;
+    const status = ['todo', 'doing', 'done'].includes(row.status) ? row.status : 'todo';
+    const note = text(row.note, 400) || '';
+    return note ? { title, status, note } : { title, status };
+  }).filter(Boolean) : [];
+  return {
+    ...base,
+    doc: {
+      goal: text(raw.goal, 4000) || '',
+      rules: mobileStringList(raw.rules, 60, 500),
+      style: mobileStringList(raw.style, 60, 500),
+      glossary,
+      references,
+      decisions,
+      prohibitions: mobileStringList(raw.prohibitions, 60, 500),
+      verifyCommands: mobileStringList(raw.verifyCommands, 30, 300),
+      milestones,
+      notes: text(raw.notes, 4000) || ''
+    }
+  };
+}
+
+function sanitizeMobileMemoryEntry(value) {
+  const source = object(value);
+  const id = text(source?.id, 80);
+  if (!id) return null;
+  return {
+    id,
+    title: text(source.title, 200) || '',
+    summary: text(source.summary, 800) || '',
+    kind: text(source.kind, 40) || 'change',
+    scope: text(source.scope, 200) || '',
+    executorId: text(source.executorId, 60) || '',
+    status: text(source.status, 40) || '',
+    tags: mobileStringList(source.tags, 10, 40),
+    files: mobileStringList(source.files, 60, 200),
+    improvements: mobileStringList(source.improvements, 3, 240),
+    openQuestions: mobileStringList(source.openQuestions, 3, 240),
+    createdAt: timestamp(source.createdAt) || null,
+    updatedAt: timestamp(source.updatedAt) || null
+  };
+}
+
+export function sanitizeMobileMemory(value) {
+  const source = object(value) || {};
+  return {
+    digest: text(source.digest, 4000) || '',
+    entries: Array.isArray(source.entries) ? source.entries.slice(0, 20).map(sanitizeMobileMemoryEntry).filter(Boolean) : []
+  };
+}
+
+export function sanitizeMobileProjectSettings(value) {
+  const source = object(value) || {};
+  return {
+    enabled: source.enabled === true,
+    defaultExecutorId: text(source.defaultExecutorId, 80) || '',
+    rulesSyncEnabled: source.rulesSyncEnabled !== false,
+    updatedAt: timestamp(source.updatedAt) || null
+  };
+}
+
 export function sanitizeMobileConversationSummary(value) {
   const source = object(value);
   const conversation = pick(source, ['id', 'title', 'goal', 'projectId', 'createdAt', 'updatedAt']);
@@ -1029,7 +1127,7 @@ export function registerMobilePushRoutes(app, gateway, { ownerId, push } = {}) {
   });
 }
 
-export function registerMobileWorkRoutes(app, gateway, { engine, executors, ownerId, onConnect, runEvents = null, approvals = null, decideApproval = null, toolRegistry = null, attachments = null, telemetry = null, routines = null } = {}) {
+export function registerMobileWorkRoutes(app, gateway, { engine, executors, ownerId, onConnect, runEvents = null, approvals = null, decideApproval = null, toolRegistry = null, attachments = null, telemetry = null, routines = null, externalSessions = null, sessionActions = null, projectBible = null, projectSettings = null } = {}) {
   if (!gateway || !engine) throw new TypeError('移动 Work 路由需要 gateway 与 engine');
   const auth = req => {
     if (req.mobileAuthenticated === true && req.mobileDevice) {
@@ -1090,6 +1188,22 @@ export function registerMobileWorkRoutes(app, gateway, { engine, executors, owne
   app.get('/api/mobile/bootstrap', (req, res) => {
     const device = auth(req);
     res.json(sanitizeMobileBootstrap(engine.bootstrap(), { unread: gateway.unreadNotificationCount(device.ownerId) }));
+  });
+  // 项目与工作区只读投影：项目列表、Project Bible、项目记忆与会话设置都只返回展示字段。
+  app.get('/api/mobile/projects', (req, res) => {
+    auth(req);
+    res.setHeader('Cache-Control', 'no-store');
+    const rows = typeof engine.listProjects === 'function' ? engine.listProjects() : [];
+    res.json({ projects: (Array.isArray(rows) ? rows : []).slice(0, 100).map(sanitizeMobileProject).filter(Boolean) });
+  });
+  app.get('/api/mobile/projects/:id', (req, res) => {
+    auth(req);
+    res.setHeader('Cache-Control', 'no-store');
+    const project = engine.getProject(req.params.id);
+    const bible = typeof projectBible?.get === 'function' ? sanitizeMobileBible(projectBible.get(project.id)) : null;
+    const rawMemory = typeof engine.projectMemoryDigest === 'function' ? engine.projectMemoryDigest(project.id, { limit: 20 }) : null;
+    const settings = sanitizeMobileProjectSettings(typeof projectSettings?.read === 'function' ? projectSettings.read(project.id) : null);
+    res.json({ project: sanitizeMobileProject(project), bible, memory: sanitizeMobileMemory(rawMemory), settings });
   });
   // P0.2：手机审批收件箱；与桌面共用同一实体，决议后两端同步收到 approval.resolved。
   app.get('/api/mobile/approvals', (req, res) => {
@@ -1492,6 +1606,67 @@ export function registerMobileWorkRoutes(app, gateway, { engine, executors, owne
     }));
     return { reset: null, frames };
   };
+  // 手机只读查看外部 Agent 会话：沿用设备 token 认证，不返回本机路径，正文不缓存（离线不可读）。
+  const mobileExternalSession = session => ({
+    id: session.id, agentId: session.agentId, agentName: session.agentName, title: session.title,
+    projectName: session.projectName || '', status: session.status, phase: session.phase, model: session.model || '',
+    messageCount: session.messageCount || 0, lastMessagePreview: session.lastMessagePreview || '',
+    createdAt: session.createdAt, updatedAt: session.updatedAt, tokens: session.tokens,
+    capabilities: session.capabilities, progress: session.progress,
+    ...(typeof session.archived === 'boolean' ? { archived: session.archived } : {})
+  });
+  app.get('/api/mobile/agent-sessions', (req, res) => {
+    auth(req);
+    res.setHeader('Cache-Control', 'no-store');
+    if (!externalSessions) return res.json({ enabled: false, sessions: [], total: 0 });
+    const status = req.query?.status === 'running' || req.query?.status === 'idle' || req.query?.status === 'ended' ? req.query.status : '';
+    const params = {
+      agent: typeof req.query?.agent === 'string' ? req.query.agent : '',
+      project: typeof req.query?.project === 'string' ? req.query.project.slice(0, 120) : '',
+      status, q: typeof req.query?.q === 'string' ? req.query.q.slice(0, 80) : '',
+      limit: Number(req.query?.limit) || 50, offset: Number(req.query?.offset) || 0,
+      archived: typeof req.query?.archived === 'string' ? req.query.archived : ''
+    };
+    const result = sessionActions && typeof sessionActions.listSessions === 'function'
+      ? sessionActions.listSessions(params)
+      : externalSessions.list(params);
+    res.json({
+      enabled: result.enabled, sessions: result.sessions.map(mobileExternalSession), total: result.total,
+      generatedAt: result.generatedAt,
+      ...(typeof result.archivedTotal === 'number' ? { archivedTotal: result.archivedTotal } : {}),
+      ...(result.archiveFilter !== undefined ? { archiveFilter: result.archiveFilter } : {})
+    });
+  });
+  app.get('/api/mobile/agent-sessions/:id/messages', (req, res) => {
+    auth(req);
+    res.setHeader('Cache-Control', 'no-store');
+    if (!externalSessions) throw mobileError('外部会话功能未开启', 404);
+    const result = externalSessions.messages(req.params.id, { limit: Math.min(100, Number(req.query?.limit) || 100) });
+    if (!result) throw mobileError('外部会话不存在', 404);
+    const archived = sessionActions && typeof sessionActions.isArchived === 'function' ? sessionActions.isArchived(result.session.id) : undefined;
+    const session = archived === undefined ? result.session : { ...result.session, archived };
+    res.json({ enabled: true, session: mobileExternalSession(session), messages: result.messages.map(item => ({ role: item.role, kind: item.kind, text: item.text, ...(item.toolName ? { toolName: item.toolName } : {}), ...(item.ts ? { ts: item.ts } : {}) })), total: result.total, truncated: result.truncated });
+  });
+  app.post('/api/mobile/agent-sessions/:id/archive', (req, res) => {
+    auth(req);
+    res.setHeader('Cache-Control', 'no-store');
+    if (!sessionActions || typeof sessionActions.archive !== 'function') {
+      res.status(403).json({ error: '会话归档未开启：请在服务端设置 LAGENT_SESSION_ACTIONS=1 后重启', code: 'SESSION_ACTIONS_DISABLED' });
+      return;
+    }
+    try {
+      const result = sessionActions.archive({
+        sessionId: req.params.id,
+        archived: req.body?.archived !== false
+      });
+      res.json({ sessionId: result.sessionId, archived: result.archived, archivedAt: result.archivedAt });
+    } catch (error) {
+      res.status(error?.status || 500).json({
+        error: error?.message || '归档失败，请稍后重试',
+        ...(error?.code ? { code: error.code } : {})
+      });
+    }
+  });
   app.get('/api/mobile/events', (req, res) => {
     const device = auth(req);
     gateway.connect(req, res, { ownerId, device, onConnect, replay: runEvents ? mobileReplay : null });

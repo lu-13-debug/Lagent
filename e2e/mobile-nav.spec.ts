@@ -35,6 +35,8 @@ async function open(page: Page, path: string) {
   await page.route('**/api/runtime', route => route.fulfill({ json: { mode: 'cloud', authRequired: true, capabilities: { superagent: true } } }));
   await page.route('**/api/mobile/events', route => route.abort());
   await page.route('**/api/mobile/notifications**', route => route.fulfill({ json: { notifications: [], unread: 0 } }));
+  await page.route('**/api/mobile/approvals**', route => route.fulfill({ json: { approvals: [] } }));
+  await page.route('**/api/mobile/agent-sessions**', route => route.fulfill({ json: { enabled: false, sessions: [], total: 0 } }));
   await page.route('**/api/mobile/bootstrap', route => route.fulfill({
     json: {
       capabilities: { work: true }, tickets, attention, agents,
@@ -50,52 +52,65 @@ async function open(page: Page, path: string) {
   await page.goto(path);
 }
 
-test('四个一级入口可切换并同步深链', async ({ page }) => {
+test('五个一级入口可切换、同步深链并显示待处理收发角标', async ({ page }) => {
   await open(page, '/m');
+  const nav = page.getByRole('navigation', { name: '主导航' });
   await expect(page.getByRole('heading', { name: '今天要做什么？' })).toBeVisible();
   expect(page.url()).not.toContain('tab=');
+  await expect(nav.getByRole('button')).toHaveCount(5);
+  await expect(nav.getByRole('button', { name: /需要你/ }).locator('em')).toHaveText('3');
 
-  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '运行' }).click();
+  await nav.getByRole('button', { name: /需要你/ }).click();
+  await expect(page.getByRole('heading', { name: '需要你', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '修复 CI' }).first()).toBeVisible();
+  expect(new URL(page.url()).searchParams.get('tab')).toBe('needs');
+
+  await nav.getByRole('button', { name: '运行' }).click();
   await expect(page.getByRole('heading', { name: '运行', level: 1 })).toBeVisible();
   expect(new URL(page.url()).searchParams.get('tab')).toBe('runs');
 
-  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: 'Agents' }).click();
-  await expect(page.getByRole('heading', { name: 'Agents', level: 1 })).toBeVisible();
-  expect(new URL(page.url()).searchParams.get('tab')).toBe('agents');
+  await nav.getByRole('button', { name: '会话' }).click();
+  await expect(page.getByRole('heading', { name: '会话', level: 1 })).toBeVisible();
+  expect(new URL(page.url()).searchParams.get('tab')).toBe('sessions');
 
-  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '我的' }).click();
+  await nav.getByRole('button', { name: '我的' }).click();
   await expect(page.getByRole('heading', { name: '我的', level: 1 })).toBeVisible();
   expect(new URL(page.url()).searchParams.get('tab')).toBe('me');
 
-  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '工作台' }).click();
+  await nav.getByRole('button', { name: '工作台' }).click();
   await expect(page.getByRole('heading', { name: '今天要做什么？' })).toBeVisible();
   expect(new URL(page.url()).searchParams.has('tab')).toBe(false);
 });
 
-test('深链直接落位，旧 tab 值兼容到新入口', async ({ page }) => {
+test('深链直接落位，旧 tab 值兼容到新入口并归一化 URL', async ({ page }) => {
   await open(page, '/m?tab=tickets');
   await expect(page.getByRole('heading', { name: '运行', level: 1 })).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.get('tab')).toBe('runs');
 
   await page.goto('/m?tab=settings');
   await expect(page.getByRole('heading', { name: '我的', level: 1 })).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.get('tab')).toBe('me');
 
   await page.goto('/m?tab=agents');
   await expect(page.getByRole('heading', { name: 'Agents', level: 1 })).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.get('tab')).toBe('me');
+  await expect.poll(() => new URL(page.url()).searchParams.get('page')).toBe('agents');
 });
 
-test('旧 inbox 深链落到工作台并聚焦需要你', async ({ page }) => {
+test('旧 inbox 与 focus 深链落到需要你页', async ({ page }) => {
   await open(page, '/m?tab=inbox');
-  await expect(page.getByRole('heading', { name: '今天要做什么？' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '需要你' })).toBeVisible();
-  await expect(page.getByText('修复 CI', { exact: true }).first()).toBeVisible();
-  // 聚焦一次后清掉旧参数，返回时仍是普通工作台。
-  expect(new URL(page.url()).searchParams.has('focus')).toBe(false);
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  await expect(page.getByRole('heading', { name: '需要你', level: 1 })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: /需要你/ })).toHaveAttribute('aria-current', 'page');
+
+  await page.goto('/m?focus=needs');
+  await expect(page.getByRole('heading', { name: '需要你', level: 1 })).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.has('focus')).toBe(false);
 });
 
-test('ticket 深链直接打开运行详情', async ({ page }) => {
+test('ticket 深链直接打开运行详情，返回回到工作台', async ({ page }) => {
   await open(page, '/m?ticket=t1');
   await expect(page.getByRole('heading', { name: '修复 CI', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '任务详情', level: 1 })).toBeVisible();
   await expect(page.getByText('先看失败用例')).toBeVisible();
   expect(new URL(page.url()).searchParams.get('ticket')).toBe('t1');
   await page.getByRole('button', { name: '返回' }).click();
@@ -103,15 +118,14 @@ test('ticket 深链直接打开运行详情', async ({ page }) => {
   await expect.poll(() => new URL(page.url()).searchParams.has('ticket')).toBe(false);
 });
 
-test('?mobile=0 仍保留 1.x 四 tab 界面', async ({ page }) => {
+test('?mobile=0 归一化到新界并移除旧参数', async ({ page }) => {
   await open(page, '/m?mobile=0');
   const nav = page.getByRole('navigation', { name: '主导航' });
-  await expect(nav.getByRole('button', { name: '对话' })).toBeVisible();
-  await expect(nav.getByRole('button', { name: '收件箱' })).toBeVisible();
-  await expect(nav.getByRole('button', { name: '任务' })).toBeVisible();
-  await nav.getByRole('button', { name: '任务' }).click();
-  await expect(page.getByRole('heading', { name: '任务', level: 1 })).toBeVisible();
-  expect(new URL(page.url()).searchParams.get('tab')).toBe('tickets');
-  await nav.getByRole('button', { name: '收件箱' }).click();
-  await expect(page.getByRole('heading', { name: '收件箱', level: 1 })).toBeVisible();
+  await expect(nav.getByRole('button', { name: '工作台' })).toBeVisible();
+  await expect(nav.getByRole('button', { name: '需要你' }).first()).toBeVisible();
+  await expect(nav.getByRole('button', { name: '运行' })).toBeVisible();
+  await expect(nav.getByRole('button', { name: '会话' })).toBeVisible();
+  await expect(nav.getByRole('button', { name: '我的' })).toBeVisible();
+  await expect(nav.getByRole('button', { name: '任务' })).toHaveCount(0);
+  await expect.poll(() => new URL(page.url()).searchParams.has('mobile')).toBe(false);
 });

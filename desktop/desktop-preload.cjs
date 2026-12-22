@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('lagentDesktop', {
   setTrayState: state => ipcRenderer.invoke('lagent:tray-state', state),
   showWindow: () => ipcRenderer.invoke('lagent:show-window'),
   pickFolder: () => ipcRenderer.invoke('lagent:pick-folder'),
+  openPath: target => ipcRenderer.invoke('lagent:open-path', target),
+  openTerminal: target => ipcRenderer.invoke('lagent:open-terminal', target),
   checkForUpdates: () => ipcRenderer.invoke('lagent:check-updates'),
   setTaskSummaries: summaries => ipcRenderer.invoke('lagent:tray-summary', summaries),
   onNewAnalysis: callback => {
@@ -26,5 +28,11 @@ contextBridge.exposeInMainWorld('lagentDesktop', {
     const listener = (_event, link) => callback(link);
     ipcRenderer.on('lagent:open-thread', listener);
     return () => ipcRenderer.removeListener('lagent:open-thread', listener);
+  },
+  onTrayOpenSession: callback => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, id) => callback(String(id || ''));
+    ipcRenderer.on('lagent:tray-open-session', listener);
+    return () => ipcRenderer.removeListener('lagent:tray-open-session', listener);
   },
 });
