@@ -320,7 +320,7 @@ export interface WorkPlan {
   currentStep: number; totalSteps: number; steps: WorkPlanStep[]; createdAt: string; updatedAt: string;
   projectChatId?: string | null; projectId?: string | null;
 }
-export type WorkPlanSummary = Pick<WorkPlan, 'id' | 'goal' | 'status' | 'autoRun' | 'currentStep' | 'totalSteps' | 'updatedAt'>;
+export type WorkPlanSummary = Pick<WorkPlan, 'id' | 'goal' | 'status' | 'autoRun' | 'currentStep' | 'totalSteps' | 'updatedAt'> & Partial<Pick<WorkPlan, 'summary' | 'replannedTo' | 'replanOf' | 'replanFromStep' | 'replanCount' | 'projectId' | 'projectChatId' | 'steps' | 'createdAt'>>;
 export interface WorkTaskAnalysisStep {
   index: number; title: string; executorId: string; scope: string[]; output: string; readOnly: boolean; dependsOn: number[]; needsApproval: boolean;
 }
@@ -447,6 +447,10 @@ export interface WorkProject {
   nodeId?: string;
   nodePath?: string;
   remote?: boolean;
+  /** 最近活跃执行器、待确认工单数、会话最高授权（空为跟随全局）与只读用量聚合。 */
+  recentAgent?: string; recentAgentAt?: string; pendingApprovals?: number;
+  authorization?: 'read' | 'workspace' | 'full' | '';
+  usage?: { rows: number; totalTokens: number; costEstimate: number; calls: number; durationMs: number };
 }
 /** 已连接的第二台电脑；节点由桌面端 node-host 注册并长轮询领任务。 */
 export interface WorkNode {

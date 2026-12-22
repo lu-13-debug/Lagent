@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react';
 import { api } from '../api';
 import type { WorkToolEntry, WorkToolSmoke, WorkToolSummary } from '../superagent';
 import { AsyncRegion } from './AsyncRegion';
+import { Tabs } from '../ui';
 
 type Notify = (message: string, error?: boolean) => void;
 
@@ -78,13 +79,21 @@ export function ToolRegistryPanel({ notify }: { notify: Notify }) {
   return <article className="sa-card sa-tool-registry">
     <div className="sa-section-head">
       <h2>工具注册表</h2>
-      <span className="sa-tag">{summary ? `${summary.enabled}/${summary.total} 启用` : '载入中'}</span>
+      <span className="sa-detail-actions">
+        <span className="sa-tag">{summary ? `${summary.enabled}/${summary.total} 启用` : '载入中'}</span>
+        <button type="button" className="sa-link" disabled={loading} onClick={() => void load()}><RefreshCw size={13} className={loading ? 'sa-spin' : ''} />刷新</button>
+      </span>
     </div>
-    <div className="sa-ops-tabs" role="tablist">
-      <button type="button" role="tab" aria-selected={!source} className={!source ? 'is-on' : ''} onClick={() => setSource('')}>全部</button>
-      {Object.entries(SOURCE_LABELS).map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={source === id} className={source === id ? 'is-on' : ''} onClick={() => setSource(id)}>{label}</button>)}
-      <button type="button" className="sa-link" disabled={loading} onClick={() => void load()}><RefreshCw size={13} className={loading ? 'sa-spin' : ''} />刷新</button>
-    </div>
+    <Tabs
+      className="sa-ops-tabs"
+      label="工具来源"
+      value={source}
+      onChange={setSource}
+      options={[
+        { value: '', label: '全部' },
+        ...Object.entries(SOURCE_LABELS).map(([id, label]) => ({ value: id, label }))
+      ]}
+    />
     {summary && <p className="sa-inline-note">{`可用 ${summary.byLifecycle?.active ?? 0} · 待处理 ${summary.byLifecycle?.attention ?? 0} · 已停用 ${summary.byLifecycle?.disabled ?? 0} · 第三方 ${summary.byTrust?.['third-party'] || 0}`}</p>}
     <AsyncRegion
       loading={loading}

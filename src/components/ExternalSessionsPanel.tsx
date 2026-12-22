@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, Download, FolderOpen, Plus, RefreshCw, Search } from 'lucide-react';
+import { Archive, ArrowRightLeft, Download, FolderOpen, Plus, RefreshCw, Search } from 'lucide-react';
 import { api } from '../api';
-import type { WorkExternalMessage, WorkExternalSession, WorkSessionActionsStatus } from '../api';
+import type { WorkExternalMessage, WorkExternalSession, WorkSessionActionsStatus, WorkSessionHandoffPreview, WorkSessionHandoffResult } from '../api';
+import { EXECUTOR_LABELS } from '../executor-label';
 import { BrandGlyph } from './AgentThinkingPanel';
 import { ExternalChatPanel } from './ExternalChatPanel';
+import { Modal } from './ui';
+import { PageHeader } from '../ui';
 import '../external-sessions.css';
 
 const AGENTS: { id: string; name: string; text: string; bg: string; icon: string; mono?: boolean }[] = [
@@ -78,6 +81,11 @@ export function ExternalSessionsPanel({ notify, focusSessionId = '' }: { notify:
   const [archiveView, setArchiveView] = useState<'exclude' | 'only'>('exclude');
   const [archivedTotal, setArchivedTotal] = useState(0);
   const [actionBusy, setActionBusy] = useState('');
+  const [handoffOpen, setHandoffOpen] = useState(false);
+  const [handoffTarget, setHandoffTarget] = useState('');
+  const [handoffPreview, setHandoffPreview] = useState<WorkSessionHandoffPreview | null>(null);
+  const [handoffBusy, setHandoffBusy] = useState('');
+  const [handoffError, setHandoffError] = useState('');
   const requestId = useRef(0);
 
   useEffect(() => {
@@ -204,6 +212,48 @@ export function ExternalSessionsPanel({ notify, focusSessionId = '' }: { notify:
     finally { setActionBusy(''); }
   };
 
+  const handoffTargets = actions?.handoffTargets?.length ? actions.handoffTargets : ['claude-code', 'codex', 'model'];
+  const closeHandoff = () => {
+    if (handoffBusy) return;
+    setHandoffOpen(false);
+    setHandoffPreview(null);
+    setHandoffError('');
+  };
+  const openHandoff = async () => {
+    if (!selected) return;
+    const target = handoffTargets.find(id => id !== selected.agentId) || handoffTargets[0] || 'model';
+    setHandoffTarget(target);
+    setHandoffOpen(true);
+    setHandoffPreview(null);
+    setHandoffError('');
+    setHandoffBusy('preview');
+    try {
+      const result = await api.workSessionHandoff({ sessionId: selected.id, targetExecutorId: target, preview: true });
+      setHandoffPreview(result as WorkSessionHandoffPreview);
+    } catch (cause) {
+      setHandoffError((cause as Error).message || '无法生成转交摘要');
+    } finally {
+      setHandoffBusy('');
+    }
+  };
+  const confirmHandoff = async () => {
+    if (!selected || !handoffPreview) return;
+    setHandoffBusy('confirm');
+    setHandoffError('');
+    try {
+      const result = await api.workSessionHandoff({ sessionId: selected.id, targetExecutorId: handoffTarget, title: handoffPreview.title, confirm: true }) as WorkSessionHandoffResult;
+      const label = EXECUTOR_LABELS[handoffTarget] || handoffTarget;
+      notify(result.note || `已转交给 ${label}：新会话「${result.chat?.title || handoffPreview.title}」，原会话保持不变。`);
+      setHandoffOpen(false);
+      setHandoffPreview(null);
+    } catch (cause) {
+      // 失败时不关闭弹窗、不删除原会话；保留错误提示让用户调整后重试。
+      setHandoffError((cause as Error).message || '转交失败，原会话已保留');
+    } finally {
+      setHandoffBusy('');
+    }
+  };
+
   const toggleArchive = async () => {
     if (!selected) return;
     setActionBusy('archive');
@@ -217,17 +267,15 @@ export function ExternalSessionsPanel({ notify, focusSessionId = '' }: { notify:
 
   const visibleMessages = showThinking ? messages : messages.filter(item => item.kind !== 'thinking');
 
-  return <section className="sa-page es-page">
-    <header className="sa-page-head">
-      <div>
-        <p className="sa-eyebrow">外部 Agent · 只读</p>
-        <h1>Agent 会话</h1>
-        <p>本机读取 Claude Code、Codex、OpenCode 与 GitHub Copilot CLI 的会话、进度和用量；摘要同步到当前账号，正文按需从本机读取、不在云端落盘。</p>
-      </div>
-      <button type="button" className="sa-button" onClick={() => void loadList()} disabled={loading}>
+  return <><section className="sa-page es-page">
+    <PageHeader
+      eyebrow="外部 Agent · 只读"
+      title="Agent 会话"
+      description="本机读取 Claude Code、Codex、OpenCode 与 GitHub Copilot CLI 的会话、进度和用量；摘要同步到当前账号，正文按需从本机读取、不在云端落盘。"
+      actions={<button type="button" className="sa-button" onClick={() => void loadList()} disabled={loading}>
         <RefreshCw size={15} /> {loading ? '刷新中…' : '刷新'}
-      </button>
-    </header>
+      </button>}
+    />
 
     {enabled === false ? <article className="sa-card es-disabled">
       <h2>外部会话尚未开启</h2>
@@ -293,6 +341,7 @@ export function ExternalSessionsPanel({ notify, focusSessionId = '' }: { notify:
                 {actions?.enabled ? <>
                   <button type="button" className="sa-button" onClick={() => void openLocation()} disabled={actionBusy === 'location'}><FolderOpen size={14} /> {actionBusy === 'location' ? '打开中…' : '打开所在目录'}</button>
                   <button type="button" className="sa-button" onClick={() => void newTaskFromSession()} disabled={actionBusy === 'task'}><Plus size={14} /> {actionBusy === 'task' ? '创建中…' : '新建任务并引用'}</button>
+                  <button type="button" className="sa-button" onClick={() => void openHandoff()}><ArrowRightLeft size={14} /> 转交给其他 Agent</button>
                   <button type="button" className="sa-button" onClick={() => void toggleArchive()} disabled={actionBusy === 'archive'}><Archive size={14} /> {selected.archived ? '取消归档' : '归档'}</button>
                 </> : null}
                 <button type="button" className="sa-button" onClick={() => void copySummary()}>复制摘要</button>
@@ -351,5 +400,30 @@ export function ExternalSessionsPanel({ notify, focusSessionId = '' }: { notify:
         </section>
       </div>
     </>}
-  </section>;
+  </section>
+  {handoffOpen && selected && <Modal
+    title="转交给其他 Agent"
+    subtitle={`来源：${selected.agentName} · ${selected.title}`}
+    close={closeHandoff}
+  >
+    <div className="es-handoff">
+      <label className="es-handoff-field">目标 Agent
+        <select value={handoffTarget} disabled={handoffBusy !== ''} onChange={event => setHandoffTarget(event.target.value)}>
+          {handoffTargets.map(id => <option key={id} value={id}>{EXECUTOR_LABELS[id] || id}</option>)}
+        </select>
+      </label>
+      <p className="es-handoff-note">确认后会在目标 Agent 下新建项目会话并写入以下上下文摘要；原外部会话不会被删除。</p>
+      {handoffBusy === 'preview' ? <p className="sa-empty" role="status">正在整理上下文摘要…</p> : null}
+      {handoffError ? <p className="es-handoff-error" role="alert">{handoffError}</p> : null}
+      {handoffPreview ? <>
+        <div className="es-handoff-meta"><span>新会话标题：{handoffPreview.title}</span><span>所属项目：{handoffPreview.project.name}</span></div>
+        <pre className="es-handoff-summary" aria-label="将转交的上下文摘要">{handoffPreview.summary}</pre>
+      </> : null}
+      <div className="es-handoff-actions">
+        <button type="button" className="sa-button" disabled={handoffBusy !== ''} onClick={closeHandoff}>取消</button>
+        <button type="button" className="sa-button sa-primary" disabled={!handoffPreview || handoffBusy !== ''} onClick={() => void confirmHandoff()}>{handoffBusy === 'confirm' ? '转交中…' : '确认转交'}</button>
+      </div>
+    </div>
+  </Modal>}
+  </>;
 }

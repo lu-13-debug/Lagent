@@ -2,13 +2,16 @@ import { useEffect, useMemo, useState } from 'react';
 import { Bot, Brain, ChevronLeft, ChevronRight, ClipboardCopy, Download, File as FileIcon, Folder, FolderGit2, FolderOpen, History, Inbox, LayoutDashboard, Package, Plus, RefreshCw, Save, Sparkles, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { Modal } from './ui';
+import { PageHeader, Tabs } from '../ui';
 import { AsyncRegion } from './AsyncRegion';
 import { ProjectFiles } from './ProjectFiles';
 import { ProjectMemoryLayers } from './ProjectMemoryLayers';
 import { ReviewPanel } from './ReviewPanel';
 import { FileKindIcon, FILE_KIND_LABELS, FilePreviewBody, fileKindFromPath, formatFileSize, formatFileTime, useProjectFilePreview } from './ProjectFilePreview';
 import type { WorkProject, WorkProjectBrief, WorkProjectChange, WorkProjectChat, WorkProjectMemory, WorkProjectSession, WorkWorktree } from '../superagent';
+import type { WorkProjectGitStatus } from '../work-platform-types';
 import { ExternalProjectsSection, ProjectExternalUsage } from './ProjectExternalLinks';
+import { ProjectCards } from './ProjectCards';
 import { ProjectBiblePanel } from './ProjectBible';
 import { ProjectReferencesPanel } from './ProjectReferences';
 import { ProjectIdeasPanel } from './ProjectIdeasPanel';
@@ -53,6 +56,7 @@ function workspaceCovers(root: string, target: string) {
 export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'codex'], focusProjectId = null, focusChatId = null, requestImport = 0, onState, onFocusProject, mode = 'manage', onOpenChat, onOpenSessions, onBackToProjects }: Props) {
   const projectMode = mode === 'project';
   const [projects, setProjects] = useState<WorkProject[]>([]);
+  const [gitById, setGitById] = useState<Record<string, WorkProjectGitStatus | null>>({});
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState('');
@@ -77,6 +81,7 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
   const [newTitle, setNewTitle] = useState('');
   const [newTask, setNewTask] = useState('');
   const [tab, setTab] = useState<'overview' | 'chat' | 'files' | 'archive' | 'memory' | 'artifacts'>('chat');
+  const [entryTab, setEntryTab] = useState<'overview' | 'chat'>('chat');
   const [memory, setMemory] = useState<WorkProjectMemory | null>(null);
   const [memoryBusy, setMemoryBusy] = useState('');
   const [memoryRefresh, setMemoryRefresh] = useState(0);
@@ -142,7 +147,8 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
     try {
       const result = await api.workProjects();
       setProjects(result.projects);
-      setActiveProjectId(previous => previous && result.projects.some(item => item.id === previous) ? previous : result.projects[0]?.id || null);
+      // 项目页先展示卡片列表；只有 URL 已指定项目时才直接进入工作台。
+      setActiveProjectId(previous => previous && result.projects.some(item => item.id === previous) ? previous : null);
     } catch (cause) {
       if (!quiet) {
         const message = (cause as Error).message || '读取项目失败';
@@ -152,6 +158,17 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
     } finally { if (!quiet) setLoading(false); }
   };
   useEffect(() => { void loadProjects(); }, []);
+  // 项目卡的 Git 脏状态与详情页只读 Git 统计；旧格式测试夹具缺少指标字段时不额外请求。
+  useEffect(() => {
+    const targets = projects.filter(item => item.usage !== undefined || item.recentAgent !== undefined);
+    if (!targets.length) { setGitById({}); return; }
+    let alive = true;
+    void Promise.all(targets.map(async item => {
+      try { const result = await api.workProjectGit(item.id); return [item.id, result.git] as const; }
+      catch { return [item.id, null] as const; }
+    })).then(entries => { if (alive) setGitById(Object.fromEntries(entries)); });
+    return () => { alive = false; };
+  }, [projects]);
   // 隔离执行的工作树按项目刷新；切页签或换项目时重拉，失败就当没有。
   useEffect(() => {
     if (!activeProjectId) { setWorktrees([]); return; }
@@ -206,6 +223,8 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
 
   const openWorkspace = (item: WorkWorktree) => { setWorkspaceId(item.id); };
   const currentWorkspace = worktrees.find(item => item.id === workspaceId) || null;
+  const activeGit = activeProjectId ? gitById[activeProjectId] : null;
+  const activeGitPending = Boolean(project && activeProjectId && !(activeProjectId in gitById) && (project.usage !== undefined || project.recentAgent !== undefined));
   const refreshWorkspace = async () => {
     if (!activeProjectId) return;
     await reloadWorktrees(activeProjectId);
@@ -263,9 +282,9 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
   useEffect(() => {
     if (!activeProjectId) return;
     setSessionsOpen(false); setSessions(null);
-    setTab('chat'); setBrief(null); setChanges([]); setChangeTitle(''); setChangeSummary(''); setMemory(null); setArtifactPath(null);
+    setTab(entryTab); setBrief(null); setChanges([]); setChangeTitle(''); setChangeSummary(''); setMemory(null); setArtifactPath(null);
     setWorkspaceId(null);
-  }, [activeProjectId]);
+  }, [activeProjectId, entryTab]);
   useEffect(() => {
     if (!activeProjectId) { setActiveChatId(null); return; }
     const item = projects.find(entry => entry.id === activeProjectId);
@@ -521,30 +540,26 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
     finally { setArchiveBusy(''); }
   };
   return <section className={`pj-page${projectMode ? ' pj-projectpage' : ''}`}>
-    {projectMode && <header className="pj-head">
-      <div>
-        <p className="pj-eyebrow"><FolderGit2 size={13} /> 项目</p>
-        <h1>{project?.name || '项目'}</h1>
-        <p className="pj-sub">{project ? `${project.path}${project.gitBranch ? ` · ${project.gitBranch}` : ''} · ${project.chatCount} 个对话` : '这个项目已不在列表里。'}</p>
-      </div>
-      <div className="pj-head-actions">
+    {projectMode && <PageHeader
+      eyebrow={<><FolderGit2 size={13} /> 项目</>}
+      title={project?.name || '项目'}
+      description={project ? `${project.path}${project.gitBranch ? ` · ${project.gitBranch}` : ''} · ${project.chatCount} 个对话` : '这个项目已不在列表里。'}
+      actions={<>
         <button type="button" className="pj-btn" onClick={() => onBackToProjects?.()}><ChevronLeft size={14} />全部项目</button>
         {project && <button type="button" className="pj-btn" onClick={() => void openSessions()} disabled={busy === 'sessions'}><Inbox size={14} />导入已有会话</button>}
         {project && <button type="button" className="pj-btn pj-primary" onClick={() => void openNewChat()}><Plus size={14} />新建对话</button>}
         <button type="button" className="pj-btn" onClick={() => void loadProjects()} disabled={loading}><RefreshCw size={14} className={loading ? 'pj-spin' : ''} />刷新</button>
-      </div>
-    </header>}
-    <header className="pj-head" hidden={projectMode}>
-      <div>
-        <p className="pj-eyebrow"><FolderGit2 size={13} /> 工作文件夹</p>
-        <h1>项目</h1>
-        <p className="pj-sub">导入本地文件夹，接管 Claude Code / Codex 的已有会话。</p>
-      </div>
-      <div className="pj-head-actions">
+      </>}
+    />}
+    {!projectMode && <PageHeader
+      eyebrow={<><FolderGit2 size={13} /> 工作文件夹</>}
+      title="项目"
+      description="导入本地文件夹，接管 Claude Code / Codex 的已有会话。"
+      actions={<>
         <button type="button" className="pj-btn" onClick={() => void loadProjects()} disabled={loading}><RefreshCw size={14} className={loading ? 'pj-spin' : ''} />刷新</button>
         <button type="button" className="pj-btn" onClick={() => void pickFolder()} disabled={busy === 'import'}><Plus size={15} />导入文件夹</button>
-      </div>
-    </header>
+      </>}
+    />}
 
     {editorOpen && <form className="pj-editor" onSubmit={event => { event.preventDefault(); void importProject(pathDraft, nameDraft); }}>
       <label>文件夹绝对路径<input value={pathDraft} onChange={event => setPathDraft(event.target.value)} placeholder="例如 D:\\work\\my-project" autoFocus /></label>
@@ -559,13 +574,16 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
 
     <div className="pj-layout pj-layout-single">
       <div className="pj-main">
-        {!project ? <AsyncRegion loading={loading} error={loadError} empty={!loading && !loadError} loadingText="正在读取项目…" emptyText={projects.length ? '这个项目已不在列表里。' : '导入一个本地文件夹开始。'} onRetry={() => void loadProjects()}><></></AsyncRegion> : <>
+        {!project ? <AsyncRegion loading={loading} error={loadError} empty={!loading && !loadError && (!projects.length || projectMode)} loadingText="正在读取项目…" emptyText={projectMode || projects.length ? '这个项目已不在列表里。' : '导入一个本地文件夹开始。'} onRetry={() => void loadProjects()}>
+          {!projectMode && <ProjectCards projects={projects} gitById={gitById} onOpen={id => { setEntryTab('overview'); setActiveProjectId(id); }} />}
+        </AsyncRegion> : <>
           {!projectMode && <div className="pj-project-head">
             <div>
               <h2>{project.name}</h2>
               <p>{project.path}{project.gitBranch ? ` · ${project.gitBranch}` : ''}</p>
             </div>
             <div className="pj-head-actions">
+              <button type="button" className="pj-btn" onClick={() => setActiveProjectId(null)}><ChevronLeft size={14} />全部项目</button>
               <button type="button" className="pj-btn" onClick={() => void openSessions()} disabled={busy === 'sessions'}><Inbox size={14} />导入已有会话</button>
               <button type="button" className="pj-btn" onClick={() => void openNewChat()}><Plus size={14} />新建对话</button>
             </div>
@@ -573,14 +591,24 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
 
 
 
-          <div className="pj-tabs">
-            <button type="button" className={tab === 'overview' ? 'active' : ''} onClick={() => setTab('overview')}><LayoutDashboard size={13} />概览</button>
-            <button type="button" className={tab === 'chat' ? 'active' : ''} onClick={() => setTab('chat')}><Bot size={13} />对话</button>
-            <button type="button" className={tab === 'files' ? 'active' : ''} onClick={() => setTab('files')}><FolderOpen size={13} />文件</button>
-            <button type="button" className={tab === 'archive' ? 'active' : ''} onClick={openArchive}><History size={13} />变更档案</button>
-            <button type="button" className={tab === 'memory' ? 'active' : ''} onClick={openMemory}><Brain size={13} />项目记忆</button>
-            <button type="button" className={tab === 'artifacts' ? 'active' : ''} onClick={() => setTab('artifacts')}><Package size={13} />产物</button>
-          </div>
+          <Tabs
+            className="pj-tabs"
+            label="项目分区"
+            value={tab}
+            onChange={next => {
+              if (next === 'archive') openArchive();
+              else if (next === 'memory') openMemory();
+              else setTab(next);
+            }}
+            options={[
+              { value: 'overview', label: <><LayoutDashboard size={13} />概览</> },
+              { value: 'chat', label: <><Bot size={13} />对话</> },
+              { value: 'files', label: <><FolderOpen size={13} />文件</> },
+              { value: 'archive', label: <><History size={13} />变更档案</> },
+              { value: 'memory', label: <><Brain size={13} />项目记忆</> },
+              { value: 'artifacts', label: <><Package size={13} />产物</> }
+            ]}
+          />
 
           {tab === 'overview' && <div className="pj-overview">
             <div className="pj-overview-grid">
@@ -589,6 +617,22 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
               <div className="pj-overview-stat"><span>产物文件</span><strong>{artifactRows.length}</strong></div>
               <div className="pj-overview-stat"><span>最近更新</span><strong>{brief ? new Date(brief.updatedAt).toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' }) : '—'}</strong></div>
             </div>
+            <section className="pj-overview-block pj-git-status" aria-label="Git 状态">
+              <h3>Git 状态（只读）</h3>
+              {activeGitPending
+                ? <p className="pj-note">正在读取 Git 状态…</p>
+                : activeGit?.available
+                  ? <>
+                      <div className="pj-git-facts">
+                        <span><small>分支</small><strong>{activeGit.branch || '—'}</strong></span>
+                        <span><small>版本</small><strong>{activeGit.head || '—'}</strong></span>
+                        <span><small>脏状态</small><strong>{activeGit.dirty === true ? `有未提交改动（${activeGit.changedFiles ?? 0} 个文件）` : activeGit.dirty === false ? '工作区干净' : '—'}</strong></span>
+                        <span><small>Diff 统计</small><strong>{activeGit.additions === null || activeGit.deletions === null ? '—' : `+${activeGit.additions} / -${activeGit.deletions}`}</strong></span>
+                      </div>
+                      {activeGit.files?.length ? <p className="pj-git-files" title={activeGit.files.join('\n')}>改动文件：{activeGit.files.slice(0, 6).join('、')}{activeGit.files.length > 6 ? ` 等 ${activeGit.files.length} 个文件` : ''}</p> : null}
+                    </>
+                  : <p className="pj-note">{activeGit?.reason || '暂无 Git 信息。'}</p>}
+            </section>
             <ProjectExternalUsage project={project} notify={notify} onOpenSessions={onOpenSessions} executors={[...allowedExecutors, 'model'].filter((id, index, all) => all.indexOf(id) === index).map(id => ({ id, name: EXECUTOR_LABELS[id] || id }))} />
             <ProjectBiblePanel project={project} notify={notify} />
             <ProjectReferencesPanel project={project} notify={notify} />

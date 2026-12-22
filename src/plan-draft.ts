@@ -150,6 +150,142 @@ export function contractForPayload(draft: PlanStepDraft): WorkTaskContract | nul
   return empty ? null : contract;
 }
 
+export const PLAN_DRAFT_VERSION = 1;
+export const PLAN_DRAFT_KEY_PREFIX = `lagent.plan.draft.v${PLAN_DRAFT_VERSION}.`;
+export const PLAN_STEP_MAX = 8;
+
+export type StoredPlanDraft = {
+  version: number;
+  id: string;
+  projectId: string;
+  goal: string;
+  autoRun: boolean;
+  suggestionId: string;
+  steps: PlanStepDraft[];
+  savedAt: string;
+};
+
+export type PlanDraftInput = {
+  id?: string;
+  projectId?: string;
+  goal: string;
+  autoRun: boolean;
+  suggestionId?: string;
+  steps: PlanStepDraft[];
+  savedAt?: string;
+};
+
+export function planDraftStorageKey(projectId: string | undefined, id: string) {
+  return `${PLAN_DRAFT_KEY_PREFIX}${encodeURIComponent(projectId || 'default')}.${encodeURIComponent(id)}`;
+}
+
+/** 写入 localStorage 的字符串：带版本号，只保留可恢复的字段。 */
+export function draftToStorage(draft: PlanDraftInput): string {
+  const payload: StoredPlanDraft = {
+    version: PLAN_DRAFT_VERSION,
+    id: draft.id || `draft-${Date.now()}`,
+    projectId: draft.projectId || '',
+    goal: draft.goal || '',
+    autoRun: draft.autoRun !== false,
+    suggestionId: draft.suggestionId || '',
+    steps: (Array.isArray(draft.steps) ? draft.steps : []).slice(0, PLAN_STEP_MAX).map(sanitizeStepDraft),
+    savedAt: draft.savedAt || new Date().toISOString()
+  };
+  return JSON.stringify(payload);
+}
+
+function stringList(value: unknown, max = 30): string[] {
+  return Array.isArray(value) ? value.filter(item => typeof item === 'string' && item.trim()).slice(0, max).map(item => item.trim()) : [];
+}
+
+function sanitizeStepDraft(value: unknown): PlanStepDraft {
+  const raw = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Partial<PlanStepDraft>;
+  const base = emptyPlanStep(typeof raw.executorId === 'string' ? raw.executorId : '');
+  const contract = contractOf(raw.contract);
+  const verify = raw.verify && typeof raw.verify === 'object' && typeof (raw.verify as WorkVerifySpec).command === 'string'
+    ? raw.verify as WorkVerifySpec
+    : null;
+  const dropped = Array.isArray(raw.dropped)
+    ? raw.dropped
+      .filter(item => item && typeof item === 'object' && typeof (item as { text?: unknown }).text === 'string')
+      .slice(0, 20)
+      .map(item => ({ text: String((item as { text: string }).text), reason: typeof (item as { reason?: unknown }).reason === 'string' ? String((item as { reason: string }).reason) : '', at: Number.isFinite((item as { at?: unknown }).at) ? Number((item as { at: number }).at) : 0 }))
+    : [];
+  return {
+    ...base,
+    text: typeof raw.text === 'string' ? raw.text : '',
+    dependsOn: Array.isArray(raw.dependsOn) ? [...new Set(raw.dependsOn.filter(item => Number.isInteger(item) && item >= 0))] as number[] : [],
+    windowHandle: typeof raw.windowHandle === 'string' ? raw.windowHandle : '',
+    scope: stringList(raw.scope),
+    verify,
+    verifyOff: raw.verifyOff === true,
+    contract,
+    dropped
+  };
+}
+
+/** 读取并校验草稿；版本不符、JSON 损坏或结构不对返回 null，不让坏数据卡死编辑器。 */
+export function draftFromStorage(raw: string | null | undefined): StoredPlanDraft | null {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<StoredPlanDraft> | null;
+    if (!parsed || typeof parsed !== 'object' || parsed.version !== PLAN_DRAFT_VERSION) return null;
+    if (!Array.isArray(parsed.steps) || !parsed.steps.length) return null;
+    return {
+      version: PLAN_DRAFT_VERSION,
+      id: typeof parsed.id === 'string' && parsed.id ? parsed.id : `draft-${Date.now()}`,
+      projectId: typeof parsed.projectId === 'string' ? parsed.projectId : '',
+      goal: typeof parsed.goal === 'string' ? parsed.goal : '',
+      autoRun: parsed.autoRun !== false,
+      suggestionId: typeof parsed.suggestionId === 'string' ? parsed.suggestionId : '',
+      steps: parsed.steps.slice(0, PLAN_STEP_MAX).map(sanitizeStepDraft),
+      savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : ''
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function readPlanDraft(storage: Pick<Storage, 'getItem'>, projectId: string | undefined, id: string): StoredPlanDraft | null {
+  try { return draftFromStorage(storage.getItem(planDraftStorageKey(projectId, id))); }
+  catch { return null; }
+}
+
+export function writePlanDraft(storage: Pick<Storage, 'setItem'>, draft: PlanDraftInput) {
+  try {
+    const id = draft.id || `draft-${Date.now()}`;
+    storage.setItem(planDraftStorageKey(draft.projectId, id), draftToStorage({ ...draft, id }));
+    return id;
+  } catch {
+    return draft.id || '';
+  }
+}
+
+export function clearPlanDraft(storage: Pick<Storage, 'removeItem'>, projectId: string | undefined, id: string) {
+  try { storage.removeItem(planDraftStorageKey(projectId, id)); } catch { /* 隐私模式忽略。 */ }
+}
+
+export function planDraftLatestKey(projectId: string | undefined) {
+  return `${PLAN_DRAFT_KEY_PREFIX}${encodeURIComponent(projectId || 'default')}.latest`;
+}
+
+/** 记住这个项目最近一次编辑的草稿 id，刷新或重新进入编辑器时可以恢复。 */
+export function rememberLatestPlanDraft(storage: Pick<Storage, 'setItem'>, projectId: string | undefined, id: string) {
+  try { storage.setItem(planDraftLatestKey(projectId), id); } catch { /* 隐私模式忽略。 */ }
+}
+
+export function readLatestPlanDraft(storage: Pick<Storage, 'getItem'>, projectId: string | undefined): StoredPlanDraft | null {
+  try {
+    const id = storage.getItem(planDraftLatestKey(projectId));
+    if (!id) return null;
+    return readPlanDraft(storage, projectId, id);
+  } catch { return null; }
+}
+
+export function clearLatestPlanDraft(storage: Pick<Storage, 'removeItem'>, projectId: string | undefined) {
+  try { storage.removeItem(planDraftLatestKey(projectId)); } catch { /* 隐私模式忽略。 */ }
+}
+
 export function buildPlanPayload(steps: PlanStepDraft[], options: BuildOptions): {
   executorId: string;
   text: string;

@@ -17,7 +17,7 @@
     "start": "node server/index.js",
     "cloud": "node server/cloud-index.js",
     "cloud:dev": "node --watch server/cloud-index.js",
-    "test": "node --test server/*.test.js server/eval/*.test.js desktop/*.test.cjs src/*.test.mjs src/mobile/*.test.mjs cli/*.test.mjs",
+    "test": "node --test server/*.test.js server/eval/*.test.js desktop/*.test.cjs src/*.test.mjs src/mobile/*.test.mjs src/components/plan/*.test.mjs cli/*.test.mjs",
     "lint:arch": "node scripts/check-architecture.mjs",
     "gate:arch": "node scripts/check-architecture.mjs && node scripts/check-ratchets.mjs",
     "check:changed": "tsc --noEmit && npm run gate:arch && npm test",

@@ -1,0 +1,278 @@
+/* 工作台（落地页）布局与导航角标：只用全局令牌，不新增色值。 */
+.sa-shell-v2 .sa-landing-v2.wb-landing {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+}
+
+.wb-landing .ui-page-header {
+  margin-bottom: 0;
+}
+
+.wb-date-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: var(--space-2);
+  border-radius: var(--r-full);
+  background: var(--success);
+  vertical-align: middle;
+}
+
+.wb-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.wb-main,
+.wb-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.wb-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  background: var(--surface-1);
+}
+
+.wb-section-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.wb-section-head h2 {
+  margin: 0;
+  color: var(--text-1);
+  font-size: var(--fs-16);
+  font-weight: 600;
+}
+
+.wb-section-head > span {
+  color: var(--text-3);
+  font-size: var(--fs-13);
+}
+
+.wb-section-head .sa-link {
+  margin-left: auto;
+}
+
+.wb-section.sa-landing-templates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.sa-landing-templates .sa-starter {
+  width: auto;
+  flex: 0 1 auto;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-full);
+  background: var(--surface-1);
+}
+
+.sa-landing-templates .sa-starter:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+}
+
+.wb-plan-list,
+.wb-conv-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.wb-plan-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface-1);
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.wb-plan-row:hover,
+.wb-conv-item:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+}
+
+.wb-plan-row-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 0;
+}
+
+.wb-plan-row-goal {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-1);
+  font-size: var(--fs-14);
+  font-weight: 500;
+}
+
+.wb-plan-row-meta {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.wb-conv-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface-1);
+  color: var(--text-1);
+  text-align: left;
+  font: inherit;
+  font-size: var(--fs-13);
+  cursor: pointer;
+}
+
+.wb-conv-item span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-mini-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+
+.wb-mini-stats span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+}
+
+.wb-mini-stats strong {
+  color: var(--text-1);
+  font-size: var(--fs-16);
+}
+
+.wb-section .sa-recent-list {
+  width: 100%;
+}
+
+.wb-section .sa-bcard {
+  border-color: var(--line);
+  background: var(--surface-1);
+}
+
+.wb-side .sa-inspector-empty {
+  margin: 0;
+}
+
+/* 导航角标：只给「需要你」待处理（警示色）与「运行中」（中性色）。 */
+.sa-nav-count.is-alert,
+.sa-shell-v2 .sa-side-nav .sa-nav-count.is-alert {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.sa-nav-count.is-neutral,
+.sa-shell-v2 .sa-side-nav .sa-nav-count.is-neutral {
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+
+@media (max-width: 1000px) {
+  .wb-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .wb-section {
+    padding: var(--space-3);
+  }
+}
+
+/* Agents 主从工作区：左侧 Agent 列表，右侧会话/能力/授权。 */
+.sa-agents-workspace { display: flex; flex-direction: column; gap: var(--space-4); }
+.sa-agents-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.sa-agents-search { display: flex; align-items: center; gap: var(--space-2); flex: 1 1 240px; min-width: 0; padding: var(--space-1) var(--space-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); color: var(--text-3); }
+.sa-agents-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text-1); font-size: var(--fs-14); outline: none; }
+.sa-agents-layout { display: grid; grid-template-columns: minmax(240px, 300px) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+.sa-agents-master { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-1); overflow: hidden; }
+.sa-agents-list { list-style: none; margin: 0; padding: var(--space-1); display: flex; flex-direction: column; gap: 0; }
+.sa-agent-list-item { width: 100%; display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--r-md); background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.sa-agent-list-item:hover { background: var(--surface-2); }
+.sa-agent-list-item.is-selected { background: var(--accent-soft); }
+.sa-agent-list-copy { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; flex: 1; }
+.sa-agent-list-copy strong { font-size: var(--fs-14); color: var(--text-1); }
+.sa-agent-list-meta { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; color: var(--text-3); font-size: var(--fs-12); }
+.sa-agents-detail { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-1); }
+.sa-agents-detail-head { display: flex; align-items: center; gap: var(--space-3); }
+.sa-agents-detail-head > div { flex: 1; min-width: 0; }
+.sa-agents-detail-head h2 { margin: 0; font-size: var(--fs-20); }
+.sa-agents-detail-head p { margin: var(--space-1) 0 0; color: var(--text-2); font-size: var(--fs-13); }
+.sa-agents-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--space-3); margin: 0; }
+.sa-agents-facts div { display: flex; flex-direction: column; gap: var(--space-1); }
+.sa-agents-facts dt { color: var(--text-3); font-size: var(--fs-12); }
+.sa-agents-facts dd { margin: 0; color: var(--text-1); font-size: var(--fs-13); }
+.sa-agents-block { display: flex; flex-direction: column; gap: var(--space-2); }
+.sa-agents-block h3 { margin: 0; font-size: var(--fs-14); }
+.sa-agents-block-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.sa-agents-auth { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.sa-agents-sessions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.sa-agents-session { width: 100%; display: flex; flex-direction: column; gap: 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-1); text-align: left; cursor: pointer; color: inherit; }
+.sa-agents-session:hover { border-color: var(--accent); }
+.sa-agents-session strong { font-size: var(--fs-13); color: var(--text-1); }
+.sa-agents-session span { font-size: var(--fs-12); color: var(--text-3); }
+@media (max-width: 900px) { .sa-agents-layout { grid-template-columns: minmax(0, 1fr); } }
+
+/* 落地页输入条：实底停靠 + 卡片区底部安全间距，滚动到末卡时不被遮挡。 */
+.sa-shell-v2 .sa-workspace-landing .sa-landing.sa-board {
+  padding-bottom: var(--space-6);
+  scroll-padding-bottom: var(--space-5);
+}
+
+.sa-shell.sa-v3.sa-shell-v2 .sa-workspace-landing .sa-composer-dock {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+  background: var(--surface-0);
+}
+
+/* 报告页：结论 / 执行工单页签行与其右侧刷新入口。 */
+.sa-report-tabs-row { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-4); }
+.sa-report-tabs-row .ui-tabs { flex-wrap: wrap; }
+
+/* 需要你：类型筛选按钮组在窄屏换行，操作区保持可读。 */
+.sa-inbox-toolbar .sa-inbox-filterbar { flex: 1 1 320px; min-width: 0; }
+.sa-inbox-toolbar .sa-inbox-filterbar .ui-filter-options { flex-wrap: wrap; }

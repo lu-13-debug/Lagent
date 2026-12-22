@@ -1,0 +1,106 @@
+{
+  "files": {
+    "src/accounts.css": {
+      "color": 2,
+      "spacing": 72,
+      "radius": 8,
+      "fontSize": 45
+    },
+    "src/appearance-overrides.css": {
+      "color": 0,
+      "spacing": 17,
+      "radius": 1,
+      "fontSize": 1
+    },
+    "src/appearance.css": {
+      "color": 0,
+      "spacing": 3,
+      "radius": 0,
+      "fontSize": 1
+    },
+    "src/async-region.css": {
+      "color": 0,
+      "spacing": 2,
+      "radius": 2,
+      "fontSize": 1
+    },
+    "src/chat-refresh.css": {
+      "color": 0,
+      "spacing": 60,
+      "radius": 18,
+      "fontSize": 28
+    },
+    "src/components/model-settings.css": {
+      "color": 0,
+      "spacing": 30,
+      "radius": 5,
+      "fontSize": 20
+    },
+    "src/concise-theme.css": {
+      "color": 1,
+      "spacing": 0,
+      "radius": 0,
+      "fontSize": 0
+    },
+    "src/external-sessions.css": {
+      "color": 6,
+      "spacing": 54,
+      "radius": 14,
+      "fontSize": 18
+    },
+    "src/ia-theme.css": {
+      "color": 6,
+      "spacing": 88,
+      "radius": 30,
+      "fontSize": 61
+    },
+    "src/memory.css": {
+      "color": 0,
+      "spacing": 23,
+      "radius": 0,
+      "fontSize": 0
+    },
+    "src/projects.css": {
+      "color": 314,
+      "spacing": 381,
+      "radius": 80,
+      "fontSize": 156
+    },
+    "src/readability.css": {
+      "color": 0,
+      "spacing": 3,
+      "radius": 0,
+      "fontSize": 32
+    },
+    "src/sharing.css": {
+      "color": 0,
+      "spacing": 9,
+      "radius": 2,
+      "fontSize": 3
+    },
+    "src/styles.css": {
+      "color": 7,
+      "spacing": 73,
+      "radius": 18,
+      "fontSize": 42
+    },
+    "src/superagent.css": {
+      "color": 31,
+      "spacing": 956,
+      "radius": 63,
+      "fontSize": 222
+    },
+    "src/v3.css": {
+      "color": 6,
+      "spacing": 142,
+      "radius": 46,
+      "fontSize": 82
+    },
+    "src/workflow-settings.css": {
+      "color": 4,
+      "spacing": 71,
+      "radius": 18,
+      "fontSize": 25
+    }
+  }
+}

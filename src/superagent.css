@@ -11,23 +11,23 @@
 /* 1. Tokens ---------------------------------------------------------------- */
 .sa-shell {
   /* type */
-  --sa-font: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
-  --sa-font-mono: "IBM Plex Mono", "Cascadia Code", "SF Mono", Consolas, "Liberation Mono", monospace;
+  --sa-font: var(--font-sans);
+  --sa-font-mono: var(--font-mono);
   /* 极简黑白：标题与正文同一套无衬线，层级只靠字号、字重和留白。 */
   --sa-font-serif: var(--sa-font);
 
   /* 12 只给角标；13 元信息；14 辅助；15 正文；16 小标题；20 页面；26 hero。 */
-  --sa-fs-badge: 12px;
-  --sa-fs-2xs: 13px;
-  --sa-fs-xs: 13px;
-  --sa-fs-sm: 14px;
-  --sa-fs-base: 15px;
-  --sa-fs-md: 15px;
-  --sa-fs-lg: 16px;
-  --sa-fs-xl: 18px;
-  --sa-fs-2xl: 20px;
-  --sa-fs-3xl: 26px;
-  --sa-fs-display: clamp(28px, 3vw, 38px);
+  --sa-fs-badge: var(--fs-12);
+  --sa-fs-2xs: var(--fs-13);
+  --sa-fs-xs: var(--fs-13);
+  --sa-fs-sm: var(--fs-14);
+  --sa-fs-base: var(--fs-15);
+  --sa-fs-md: var(--fs-15);
+  --sa-fs-lg: var(--fs-16);
+  --sa-fs-xl: var(--fs-20);
+  --sa-fs-2xl: var(--fs-24);
+  --sa-fs-3xl: var(--fs-24);
+  --sa-fs-display: var(--fs-display);
 
   /* space 鈥?4px rhythm */
   --sa-1: 4px;
@@ -4998,7 +4998,6 @@ html[data-theme="dark"] .sa-newchat kbd {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
 .sa-live-body {
   margin: 0;
   max-height: 210px;
@@ -5013,12 +5012,10 @@ html[data-theme="dark"] .sa-newchat kbd {
   white-space: pre-wrap;
   word-break: break-word;
 }
-
 .sa-live-card.is-live .sa-live-body {
   border: 1px solid var(--sa-line);
   background: var(--sa-surface);
 }
-
 .sa-live-foot {
   display: flex;
   align-items: center;
@@ -5027,26 +5024,21 @@ html[data-theme="dark"] .sa-newchat kbd {
   font-size: var(--sa-fs-2xs);
   color: var(--sa-text-3);
 }
-
 .sa-live-foot > div {
   display: flex;
   gap: 10px;
 }
-
 @media (max-width: 760px) {
   .sa-live-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-
   .sa-live-body {
     max-height: 150px;
   }
-
   .sa-compose-modes .sa-inline-note {
     display: none;
   }
 }
-
 /* 17. 本机 Agent：探测列表 + 开关 */
 .sa-agent-list {
   display: flex;
@@ -5056,7 +5048,6 @@ html[data-theme="dark"] .sa-newchat kbd {
   padding: 0;
   list-style: none;
 }
-
 .sa-agent-row {
   display: grid;
   grid-template-columns: 34px minmax(0, 1fr) auto;
@@ -5068,19 +5059,13 @@ html[data-theme="dark"] .sa-newchat kbd {
   background: var(--sa-surface);
   transition: border-color var(--sa-fast) var(--sa-ease), background var(--sa-fast) var(--sa-ease);
 }
-
-.sa-agent-row:hover {
-  border-color: var(--sa-line-strong);
-}
-
+.sa-agent-row:hover,
 .sa-agent-row.is-on {
   border-color: var(--sa-line-strong);
 }
-
 .sa-agent-row.is-off {
   background: var(--sa-surface-2);
 }
-
 .sa-agent-glyph {
   position: relative;
   width: 34px;
@@ -5091,30 +5076,11 @@ html[data-theme="dark"] .sa-newchat kbd {
   background: var(--sa-surface-2);
   color: var(--sa-text-2);
 }
-
 /* 品牌图形放在图标框里，替换掉通用的终端 glyph。 */
 .sa-brand-img {
   width: 20px;
   height: 20px;
   object-fit: contain;
-}
-
-.sa-brand-text {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  color: white;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  user-select: none;
-}
-
-/* 单色标的图形在深色下反相，否则会和深色底糊在一起。 */
-html[data-theme="dark"] .sa-brand-mono {
-  filter: invert(1);
 }
 
 .sa-agent-row.is-off .sa-agent-glyph {

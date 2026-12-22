@@ -28,7 +28,8 @@ export function RailWorkbench({ taskKey, open, onOpen, onClose, counts = {}, slo
   const [state, setState] = useState<RailState>(() => readRailState(window.localStorage, taskKey));
   const [overlay, setOverlay] = useState(false);
   const asideRef = useRef<HTMLElement>(null);
-  const previewOpen = state.tab === 'files' && Boolean(state.previewPath);
+  // 产物 tab 里打开文件预览时宽到 480；不再有「需要你」tab 自动抢占。
+  const previewOpen = state.tab === 'artifacts' && Boolean(state.previewPath);
   const width = previewOpen ? RAIL_WIDTH_WIDE : state.width;
 
   const patch = useCallback((next: Partial<RailState>) => {
@@ -40,16 +41,6 @@ export function RailWorkbench({ taskKey, open, onOpen, onClose, counts = {}, slo
   }, [taskKey]);
 
   const switchTab = useCallback((tab: RailTab) => patch({ tab }), [patch]);
-
-  // 只有「需要你」允许自动抢占：新事项出现时把注意力拉回审批。
-  // 首帧数据（含刷新后载入的既有待确认）只建立基线，不覆盖按任务记住的 tab。
-  const inboxCount = counts.inbox;
-  const previousInbox = useRef<number | null>(null);
-  useEffect(() => {
-    if (inboxCount === undefined) return;
-    if (previousInbox.current !== null && inboxCount > previousInbox.current) patch({ tab: 'inbox' });
-    previousInbox.current = inboxCount;
-  }, [inboxCount, patch]);
 
   // 宽度写到 shell 的 CSS 变量；浮层时列宽归零，由浮层自己占 480，主区不被挤压。
   useEffect(() => {
@@ -120,7 +111,7 @@ export function RailWorkbench({ taskKey, open, onOpen, onClose, counts = {}, slo
         </div>
         {state.previewPath && <RailPreview key={state.previewPath} projectId={projectId} path={state.previewPath} onBack={() => patch({ previewPath: null })} />}
       </div>
-    : slots.files ?? <p className="sa-inspector-empty">这个会话没有绑定项目文件夹，暂不能浏览文件。</p>;
+    : slots.artifacts ?? <p className="sa-inspector-empty">这个会话没有绑定项目文件夹，暂不能浏览文件。</p>;
 
   return <aside ref={asideRef} className={`sa-workbench${overlay ? ' is-overlay' : ''}`} aria-label="工作台">
     <div
@@ -145,10 +136,10 @@ export function RailWorkbench({ taskKey, open, onOpen, onClose, counts = {}, slo
       <button type="button" className="sa-icon" aria-label="收起工作台" title="收起工作台" onClick={onClose}><ChevronRight size={15} /></button>
     </header>
     <RailTabs active={state.tab} counts={counts} onChange={switchTab} />
-    <div className="sa-inspector-list sa-rail-pane sa-rail-pane-files" role="tabpanel" aria-label="文件" style={state.tab === 'files' ? undefined : { display: 'none' }}>
+    <div className="sa-inspector-list sa-rail-pane sa-rail-pane-files" role="tabpanel" aria-label="产物" style={state.tab === 'artifacts' ? undefined : { display: 'none' }}>
       {filesPane}
     </div>
-    {state.tab !== 'files' && <div className="sa-inspector-list sa-rail-pane" role="tabpanel" aria-label={activeLabel}>
+    {state.tab !== 'artifacts' && <div className="sa-inspector-list sa-rail-pane" role="tabpanel" aria-label={activeLabel}>
       {slots[state.tab] ?? <p className="sa-inspector-empty">这里还没有内容。</p>}
     </div>}
     {footer ? <div className="sa-dock-foot">{footer}</div> : null}

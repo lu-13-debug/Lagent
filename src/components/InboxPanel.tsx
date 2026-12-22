@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import type { WorkInboxDecisionCard, WorkInboxFailure, WorkInboxItem, WorkInboxList, WorkInboxPreset, WorkInboxRecoverResult, WorkInboxStatus } from '../api';
+import { FilterBar, PageHeader } from '../ui';
 
 const TYPE_LABELS: Record<string, string> = {
   approval: '待审批',
@@ -151,16 +152,20 @@ export function InboxPanel({ notify }: { notify: (text: string, error?: boolean)
     }
   };
 
+  const totalCount = Object.values(status?.counts || {}).reduce((sum, count) => sum + count, 0);
+  const typeOptions = [
+    { value: '', label: '全部', count: status ? totalCount : undefined },
+    ...Object.entries(TYPE_LABELS).map(([id, label]) => ({ value: id, label, count: status?.counts?.[id] }))
+  ];
+
   return (
     <section className="sa-page sa-inbox-page">
-      <header className="sa-page-head">
-        <div>
-          <p className="sa-eyebrow">跨项目注意力</p>
-          <h1>需要你</h1>
-          <p>审批、Agent 提问、失败与预算告警集中在这里；只对需要你决策的事排序，不重复推送。</p>
-        </div>
-        <button type="button" className="sa-button" onClick={() => void load()}>刷新</button>
-      </header>
+      <PageHeader
+        eyebrow="跨项目注意力"
+        title="需要你"
+        description="审批、Agent 提问、失败与预算告警集中在这里；只对需要你决策的事排序，不重复推送。"
+        actions={<button type="button" className="sa-button" onClick={() => void load()}>刷新</button>}
+      />
       {error && <p className="sa-error-text" role="alert">{error}</p>}
       {status && !status.enabled && <div className="sa-inbox-off">
         <strong>注意力收件箱未开启</strong>
@@ -168,13 +173,13 @@ export function InboxPanel({ notify }: { notify: (text: string, error?: boolean)
       </div>}
       {status?.enabled && <>
         <div className="sa-inbox-toolbar">
-          <label className="sa-field sa-inbox-filter"><span>类型</span>
-            <select value={type} onChange={event => { setType(event.target.value); setSelected([]); }} aria-label="筛选收件箱类型">
-              <option value="">全部</option>
-              {Object.entries(TYPE_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-            </select>
-          </label>
-          {(list?.counts ? Object.entries(list.counts) : []).map(([kind, count]) => <span className="sa-inbox-chip" key={kind}>{TYPE_LABELS[kind] || kind} {count}</span>)}
+          <FilterBar
+            className="sa-inbox-filterbar"
+            label="筛选收件箱类型"
+            value={type}
+            onChange={next => { setType(next); setSelected([]); }}
+            options={typeOptions}
+          />
           {Boolean(list?.slaBreached) && <span className="sa-inbox-chip sa-inbox-chip-warn">超时升级 {list?.slaBreached}</span>}
           {approvedItems.length > 0 && <button type="button" className="sa-button sa-primary" disabled={busy === 'batch'} onClick={() => void batchApprove()}>{busy === 'batch' ? '批准中…' : `批量批准低风险（${approvedItems.length}）`}</button>}
         </div>

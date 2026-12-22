@@ -105,7 +105,8 @@ test('项目记忆页展示候选来源，可确认并回滚注入快照', async
   const calls = await mockShell(page, { enabled: true });
   await page.goto('/');
   await page.getByRole('button', { name: '项目', exact: true }).click();
-  await page.getByRole('button', { name: /项目记忆/ }).click();
+  await page.locator('.pj-card').filter({ hasText: 'lagent' }).getByRole('button', { name: '进入项目' }).click();
+  await page.getByRole('tab', { name: /项目记忆/ }).click();
 
   await expect(page.getByText('经验记忆')).toBeVisible();
   const note = page.locator('.pj-layer-note').filter({ hasText: '先构建再跑测试' });
@@ -145,7 +146,8 @@ test('项目记忆默认关闭，开关打开后才请求候选笔记', async ({
   page.on('request', request => { if (request.url().includes('/memory-notes')) notesRequested += 1; });
   await page.goto('/');
   await page.getByRole('button', { name: '项目', exact: true }).click();
-  await page.getByRole('button', { name: /项目记忆/ }).click();
+  await page.locator('.pj-card').filter({ hasText: 'lagent' }).getByRole('button', { name: '进入项目' }).click();
+  await page.getByRole('tab', { name: /项目记忆/ }).click();
 
   await expect(page.getByText('开启后，新会话开始时只读注入已确认的规则')).toBeVisible();
   expect(notesRequested).toBe(0);

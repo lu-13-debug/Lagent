@@ -4,6 +4,7 @@ import { api } from '../api';
 import type { WorkCommand, WorkInstalledPlugin, WorkMarketCatalog, WorkMarketPlugin, WorkPluginMarketplace, WorkPlugins, WorkProject, WorkSkill, WorkSkillCatalogEntry, WorkSkillPreview, WorkSkillScope } from '../superagent';
 import { AsyncRegion } from './AsyncRegion';
 import { Spinner } from './ui';
+import { PageHeader, Tabs } from '../ui';
 
 type Notify = (message: string, error?: boolean) => void;
 type Tab = 'installed' | 'discover' | 'market' | 'commands' | 'plugins' | 'sources';
@@ -107,8 +108,8 @@ export function SkillsPanel({ projects, notify, embedded = false }: { projects: 
   useEffect(() => { if (tab === 'market' || tab === 'commands') void loadMarket(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [tab, commandProjectId]);
 
   return <section className={embedded ? 'sa-ops-embedded' : 'sa-page'}>
-    {!embedded && <header className="sa-page-head"><div><p className="sa-eyebrow">能力扩展</p><h1>技能与插件</h1><p>技能装进工作区，插件来自 Lagent 市场；装好后供内置 Agent 与 CLI 使用。</p></div></header>}
-    <div className="sa-ops-tabs" role="tablist">{TABS.map(item => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={tab === item.id ? 'is-on' : ''} onClick={() => setTab(item.id)}><item.icon size={14} />{item.label}</button>)}</div>
+    {!embedded && <PageHeader eyebrow="能力扩展" title="技能与插件" description="技能装进工作区，插件来自 Lagent 市场；装好后供内置 Agent 与 CLI 使用。" />}
+    <Tabs className="sa-ops-tabs" label="技能与插件" value={tab} onChange={setTab} options={TABS.map(item => ({ value: item.id, label: <><item.icon size={14} />{item.label}</> }))} />
     {tab === 'installed' && <AsyncRegion loading={skillsLoading} error={skillsError} empty={!skills.length} loadingText="正在读取已安装技能…" emptyText="还没有安装技能。去「发现」里选一个，或贴一个 GitHub 仓库地址。" onRetry={() => void loadSkills()}>
       <InstalledSkills skills={skills} notify={notify} busy={busy} setBusy={setBusy} reload={loadSkills} />
     </AsyncRegion>}

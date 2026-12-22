@@ -3,6 +3,7 @@ import { Download, FileText, FolderGit2, RefreshCw, Search } from 'lucide-react'
 import { api } from '../api';
 import type { WorkProject, WorkReportDetail, WorkReportItem, WorkTicket } from '../superagent';
 import { STATUS_LABELS } from '../status';
+import { FilterBar, PageHeader, Tabs } from '../ui';
 
 interface ReportCenterProps {
   projects: WorkProject[];
@@ -140,25 +141,28 @@ export function ReportCenter({ projects, tickets, notify, onOpenConversation, on
   };
 
   return <section className={`sa-page sa-report-page${embedded ? ' sa-report-embedded' : ''}`}>
-    {!embedded && <header className="sa-page-head">
-      <div><p className="sa-eyebrow">结果与记录</p><h1>报告</h1><p>结论、产物与待审批工单。</p></div>
-      <button type="button" className="sa-button" onClick={() => tab === 'tickets' ? onRefresh() : void load()}><RefreshCw size={14} />刷新</button>
-    </header>}
-    <div className="sa-report-tabs" role="tablist" aria-label="报告与执行记录">
-      <button type="button" role="tab" aria-selected={tab === 'reports'} className={tab === 'reports' ? 'on' : ''} onClick={() => onTabChange?.('reports')}>结论</button>
-      <button type="button" role="tab" aria-selected={tab === 'tickets'} className={tab === 'tickets' ? 'on' : ''} onClick={() => onTabChange?.('tickets')}>执行工单{attentionCount > 0 ? <em>{attentionCount}</em> : null}</button>
+    {!embedded && <PageHeader
+      eyebrow="结果与记录"
+      title="报告"
+      description="结论、产物与待审批工单。"
+      actions={<button type="button" className="sa-button" onClick={() => tab === 'tickets' ? onRefresh() : void load()}><RefreshCw size={14} />刷新</button>}
+    />}
+    <div className="sa-report-tabs-row">
+      <Tabs
+        label="报告与执行记录"
+        value={tab}
+        onChange={value => onTabChange?.(value)}
+        options={[{ value: 'reports', label: '结论' }, { value: 'tickets', label: '执行工单', count: attentionCount > 0 ? attentionCount : undefined }]}
+      />
       {embedded && <button type="button" className="sa-link sa-report-refresh" onClick={() => tab === 'tickets' ? onRefresh() : void load()}><RefreshCw size={13} />刷新</button>}
     </div>
     {tab === 'tickets' ? <div className="sa-report-exec">
-      <div className="sa-report-toolbar">
-        <div className="sa-report-group" role="group" aria-label="按工单状态筛选">
-          {TICKET_FILTERS.map(option => <button key={option.value} type="button" className={ticketFilter === option.value ? 'on' : ''} aria-pressed={ticketFilter === option.value} onClick={() => setTicketFilter(option.value)}>{option.label}</button>)}
-        </div>
+      <FilterBar label="按工单状态筛选" value={ticketFilter} onChange={setTicketFilter} options={TICKET_FILTERS}>
         <label className="sa-report-search">
           <Search size={14} />
           <input value={ticketQuery} onChange={event => setTicketQuery(event.target.value)} placeholder="搜索工单标题或执行者" aria-label="搜索工单" />
         </label>
-      </div>
+      </FilterBar>
       <div className="sa-recent-list" aria-label="工单列表">
         {visibleTickets.map(ticket => <button type="button" key={ticket.id} className="sa-recent-item" onClick={() => onOpenTicket(ticket.id)}>
           <span className="sa-recent-dot" aria-hidden="true" data-status={ticket.status} />
@@ -171,11 +175,7 @@ export function ReportCenter({ projects, tickets, notify, onOpenConversation, on
       </div>
       {tickets.length > 0 && <p className="sa-inline-note">共 {tickets.length} 条工单{visibleTickets.length !== tickets.length ? `，当前显示 ${visibleTickets.length} 条` : ''}。</p>}
     </div> : <>
-    <div className="sa-report-toolbar">
-      <div className="sa-report-group" role="group" aria-label="报告分组">
-        <button type="button" className={group === 'conversation' ? 'on' : ''} aria-pressed={group === 'conversation'} onClick={() => setGroup('conversation')}>按会话</button>
-        <button type="button" className={group === 'ticket' ? 'on' : ''} aria-pressed={group === 'ticket'} onClick={() => setGroup('ticket')}>按工单</button>
-      </div>
+    <FilterBar label="报告分组" value={group} onChange={setGroup} options={[{ value: 'conversation', label: '按会话' }, { value: 'ticket', label: '按工单' }]}>
       <label className="sa-report-search">
         <Search size={14} />
         <input value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索结论、工单或项目" aria-label="搜索报告" />
@@ -191,7 +191,7 @@ export function ReportCenter({ projects, tickets, notify, onOpenConversation, on
           {KIND_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
       </label>
-    </div>
+    </FilterBar>
     {error && <p className="sa-inline-note sa-stalled-note" role="alert">{error}</p>}
     <div className="sa-report-layout">
       <div className="sa-report-list" aria-label="报告列表">

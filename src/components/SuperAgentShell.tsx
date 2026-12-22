@@ -1,13 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { Activity, AlertTriangle, AppWindow, ArrowLeft, Bell, Bot, Brain, Bug, Check, ChevronRight, ChevronUp, Clock, Compass, Database, FileText, FlaskConical, FolderGit2, GitBranch, GitPullRequest, Globe, Info, ListChecks, Menu, MessageSquare, MoreHorizontal, MessagesSquare, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Presentation, Puzzle, RefreshCw, Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, Square, SunMoon, Terminal, Trash2, Undo2, Users, Wrench, X } from 'lucide-react';
+import { Activity, AlertTriangle, AppWindow, ArrowLeft, Bell, Bot, Brain, Bug, Check, ChevronRight, ChevronUp, Clock, Compass, Database, FileText, FlaskConical, FolderGit2, GitBranch, GitPullRequest, Globe, Info, ListChecks, Menu, MessageSquare, MoreHorizontal, MessagesSquare, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Paperclip, Plus, Presentation, Puzzle, RefreshCw, Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, Square, SunMoon, Terminal, Trash2, Undo2, Users, Wrench, X } from 'lucide-react';
 import { api } from '../api';
 import type { WorkSearchGroup, WorkSearchResultItem } from '../api';
 import { useAppearance } from '../appearance-context';
 import type { Settings, User } from '../types';
-import { decisionRuleDraft } from '../superagent';
-import type { WorkAction, WorkApproval, WorkAttentionEventPayload, WorkAttentionRecord, WorkAttentionSettings, WorkAttentionState, WorkBootstrap, WorkCheckpoint, WorkCheckpointPreview, WorkCommandInvocation, WorkCommandPaletteItem, WorkConversation, WorkConversationRun, WorkConversationSummary, WorkConversationTurn, WorkConversationUsage, WorkInboxItem, WorkMcpToken, WorkPlan, WorkPolicy, WorkProject, WorkProjectChange, WorkProjectChat, WorkReport, WorkRosterEntry, WorkRun, WorkOrchestrationAttempt, WorkWorkersView, WorkTeam, WorkTeamTemplate, WorkThread, WorkThreadTimelineRow, WorkTicket, WorkTicketDetail, WorkTrace, WorkUsageReport, WorkRouting, WorkTaskAnalysis } from '../superagent';
+import type { WorkAction, WorkApproval, WorkAttentionEventPayload, WorkAttentionRecord, WorkAttentionSettings, WorkAttentionState, WorkBootstrap, WorkCheckpoint, WorkCheckpointPreview, WorkCommandInvocation, WorkCommandPaletteItem, WorkConversation, WorkConversationRun, WorkConversationSummary, WorkConversationTurn, WorkConversationUsage, WorkInboxItem, WorkMcpToken, WorkPolicy, WorkProject, WorkProjectChange, WorkProjectChat, WorkReport, WorkRosterEntry, WorkRun, WorkOrchestrationAttempt, WorkWorkersView, WorkTeam, WorkTeamTemplate, WorkThread, WorkThreadTimelineRow, WorkTicket, WorkTicketDetail, WorkTrace, WorkUsageReport, WorkRouting, WorkTaskAnalysis } from '../superagent';
 import { buildTraySummaries, notifyDesktop, setDesktopAttention, setDesktopSummaries, subscribeDesktopOpenThread, subscribeDesktopTraySession } from '../desktop-tray';
 import { checkMobileUpdate } from '../mobile/mobile-update';
 import { AgentThinkingPanel } from './AgentThinkingPanel';
@@ -16,6 +15,7 @@ import { ResultMarkdown } from './ResultMarkdown';
 import { ChatModelPicker, CliModelPicker, readChatModel, writeChatModel, type ChatModelChoice } from './ChatModelPicker';
 import { FileKindIcon, FilePreviewBody, fileKindFromPath, formatFileTime, useProjectFilePreview } from './ProjectFilePreview';
 import { RailWorkbench } from './rail/RailWorkbench';
+import { RailResults, RailChanges, RailContext } from './rail/RailPanes';
 import { useUiFlag } from '../ui-flags';
 import { reportTextOf as reportText } from '../report-text';
 import { lagentOnlySuggestion } from '../agent-choice';
@@ -23,7 +23,12 @@ import { dispatchNotice } from '../dispatch-notice';
 import { RoutingCard } from '../RoutingCard';
 import { teamBudget } from '../budget';
 import { buildRunTopology } from '../run-topology';
-import { buildPlanPayload, checklistOf, draftFromSuggestion, dropChecklistItem, emptyPlanStep, restoreChecklistItem, setDropReason, validatePlanDrafts, type PlanStepDraft } from '../plan-draft';
+import { derivePlanPhase, planPhaseTone, PLAN_PHASE_LABELS } from './plan/plan-model';
+import { WorkbenchLanding } from './WorkbenchLanding';
+import { AgentsWorkspace } from './agents/AgentsWorkspace';
+import { ToolsTab } from './agents/ToolsTab';
+import { buildSettingsSections } from './settings/settings-sections';
+import { PageHeader, Tabs } from '../ui';
 import { PluginCommandPicker } from './PluginCommandPicker';
 import { SlashMenu } from './composer/SlashMenu';
 import { useCommandPalette } from './composer/useCommandPalette';
@@ -39,6 +44,7 @@ import '../superagent.css';
 import '../ia-theme.css';
 import '../v3.css';
 import '../chat-refresh.css';
+import '../workbench.css';
 
 // 非首屏面板按需加载，缩小指挥台首屏脚本；加载失败时由 ErrorBoundary 接住。
 const ProjectsPanel = lazy(() => import('./ProjectsPanel').then(module => ({ default: module.ProjectsPanel })));
@@ -62,10 +68,13 @@ const InboxPanel = lazy(() => import('./InboxPanel').then(module => ({ default: 
 const ModelAccessPanel = lazy(() => import('./ModelAccessPanel').then(module => ({ default: module.ModelAccessPanel })));
 const OnboardingWizard = lazy(() => import('./OnboardingWizard').then(module => ({ default: module.OnboardingWizard })));
 const SettingsModal = lazy(() => import('./ModelSettings').then(module => ({ default: module.SettingsModal })));
+const PlanListPage = lazy(() => import('./plan/PlanListPage').then(module => ({ default: module.PlanListPage })));
+const PlanDetailPage = lazy(() => import('./plan/PlanDetailPage').then(module => ({ default: module.PlanDetailPage })));
+const PlanEditor = lazy(() => import('./plan/PlanEditor').then(module => ({ default: module.PlanEditor })));
 function PanelFallback() { return <p className="sa-empty" role="status">正在加载…</p>; }
 const withPanel = (node: ReactNode) => <Suspense fallback={<PanelFallback />}>{node}</Suspense>;
 
-type ShellView = 'command' | 'project' | 'projects' | 'sessions' | 'agents' | 'runs' | 'routines' | 'reports' | 'tools' | 'skills' | 'memory' | 'diagnostics' | 'inbox' | 'model-access' | 'settings';
+type ShellView = 'command' | 'project' | 'projects' | 'sessions' | 'agents' | 'runs' | 'routines' | 'reports' | 'tools' | 'skills' | 'memory' | 'diagnostics' | 'inbox' | 'model-access' | 'settings' | 'plans' | 'plan' | 'plan-new';
 type ShellNavItem = { id: ShellView; label: string; icon: typeof Terminal };
 // 1.4.9 导航：指挥台 / 项目 / 运行 / 设置，其余收进「更多」。ui.shellV2=0 时回退到这一组。
 const legacyPrimaryNav: ShellNavItem[] = [
@@ -85,20 +94,21 @@ const legacyMoreNav: (ShellNavItem & { group: string })[] = [
   { id: 'memory', label: '记忆', icon: Brain, group: '能力' },
   { id: 'model-access', label: '模型接入', icon: Globe, group: '能力' },
 ];
-// 2.0 导航：侧栏保留工作台、项目、合并后的运行与产物、定时任务；Agents 与设置收进左下角折叠菜单。
+// 2.0 导航：工作台 / 需要你 / 计划 / 运行（含定时任务与产物）/ 项目 / Agent 会话 / Agents；其余收进「更多」。
 const reportsNavItem: ShellNavItem = { id: 'reports', label: '产物', icon: FileText };
 const v2PrimaryNav: ShellNavItem[] = [
   { id: 'command', label: '工作台', icon: MessageSquare },
   { id: 'inbox', label: '需要你', icon: Bell },
+  { id: 'plans', label: '计划', icon: ListChecks },
+  { id: 'runs', label: '运行', icon: Activity },
   { id: 'projects', label: '项目', icon: FolderGit2 },
   { id: 'sessions', label: 'Agent 会话', icon: MessagesSquare },
-  { id: 'runs', label: '运行与产物', icon: Activity },
-  { id: 'routines', label: '定时任务', icon: Clock },
+  { id: 'agents', label: 'Agents', icon: Users },
 ];
 const settingsNavItem: ShellNavItem = { id: 'settings', label: '设置', icon: Settings2 };
 const sideMoreNav: ShellNavItem[] = [
-  { id: 'agents', label: 'Agents', icon: Users },
   { id: 'model-access', label: '模型接入', icon: Globe },
+  { id: 'diagnostics', label: '运行诊断', icon: Activity },
   settingsNavItem,
 ];
 // 不占一级、但仍要能被 Ctrl+K 搜到并直达 Agents 二级 tab 的页面。
@@ -284,7 +294,6 @@ const shortTime = (value?: string) => {
 };
 const CROSS_CHECK_KEY = 'lagent.crosschecks.v1';
 const windowKey = (handle: number) => `win:${handle}`;
-const toolIcon = (id: string, size = 20) => id === 'terminal' ? <Terminal size={size} /> : id === 'browser' ? <Globe size={size} /> : id === 'github' ? <GitBranch size={size} /> : id === 'window' ? <AppWindow size={size} /> : <Wrench size={size} />;
 
 function Status({ status }: { status: string }) {
   return <span className={`sa-status sa-status-${status}`}>{statusNames[status] || status}</span>;
@@ -459,9 +468,11 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     if (raw === 'chat') return 'command';
     // 旧的「工单」页已并入报告页的执行标签，老链接继续可用。
     if (raw === 'tickets') return 'reports';
-    // shellV2 不再给工具/技能/记忆一级入口，旧链接落到 Agents 的对应 tab。
+    // shellV2 下旧链接归一化：routines 并入运行页的定时 tab；工具/技能/记忆落到 Agents 的对应 tab。
+    if (shellV2 && raw === 'routines') return 'runs';
     if (shellV2 && ['tools', 'skills', 'memory'].includes(raw || '')) return 'agents';
-    const known: ShellView[] = ['command', 'project', 'projects', 'sessions', 'agents', 'runs', 'routines', 'reports', 'tools', 'skills', 'memory', 'diagnostics', 'inbox', 'model-access', 'settings'];
+    if (raw === 'plan' && !params.get('plan')) return 'plans';
+    const known: ShellView[] = ['command', 'project', 'projects', 'sessions', 'agents', 'runs', 'routines', 'reports', 'tools', 'skills', 'memory', 'diagnostics', 'inbox', 'model-access', 'settings', 'plans', 'plan', 'plan-new'];
     if (known.includes(raw as ShellView)) return raw as ShellView;
     return params.get('project') ? 'projects' : 'command';
   });
@@ -470,12 +481,28 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     return raw === 'tools' || raw === 'skills' || raw === 'memory' ? raw : 'agents';
   });
   const [reportTab, setReportTab] = useState<'reports' | 'tickets'>(() => new URLSearchParams(window.location.search).get('view') === 'tickets' ? 'tickets' : 'reports');
+  const [runsTab, setRunsTab] = useState<'runs' | 'routines'>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return shellV2 && (params.get('view') === 'routines' || (params.get('view') === 'runs' && params.get('tab') === 'routines')) ? 'routines' : 'runs';
+  });
+  const [planId, setPlanId] = useState(() => new URLSearchParams(window.location.search).get('plan') || '');
+  const [planSeedGoal, setPlanSeedGoal] = useState('');
+  const [planSeedProject, setPlanSeedProject] = useState('');
+  const [planNewDraft, setPlanNewDraft] = useState(() => new URLSearchParams(window.location.search).get('draft') || '');
+  const [plansTick, setPlansTick] = useState(0);
   useEffect(() => {
     const url = new URL(window.location.href);
-    if (view === 'command') url.searchParams.delete('view');
-    else url.searchParams.set('view', view);
+    const normalized: ShellView = shellV2 && view === 'routines' ? 'runs' : view;
+    if (normalized === 'command') url.searchParams.delete('view');
+    else url.searchParams.set('view', normalized);
+    if (view === 'plan' && planId) url.searchParams.set('plan', planId);
+    else url.searchParams.delete('plan');
+    if (view === 'plan-new' && planNewDraft) url.searchParams.set('draft', planNewDraft);
+    else url.searchParams.delete('draft');
+    if (view === 'runs' && runsTab === 'routines') url.searchParams.set('tab', 'routines');
+    else url.searchParams.delete('tab');
     window.history.replaceState(null, '', url);
-  }, [view]);
+  }, [view, planId, planNewDraft, runsTab, shellV2]);
   const [navOpen, setNavOpen] = useState(false);
   const [work, setWork] = useState<WorkBootstrap | null>(null);
   // P0-4 统一注意力：状态随 bootstrap 与 SSE 更新，未读数同步到托盘；通知按 updatedAt 去重。
@@ -487,7 +514,6 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
-  const [planOpen, setPlanOpen] = useState(false);
   const [detail, setDetail] = useState<WorkTicketDetail | null>(null);
   const [verifyBusy, setVerifyBusy] = useState(false);
   // 模型 Agent 的实时过程：SSE 推一步就更新一次，按工单 id 存。
@@ -508,7 +534,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const [activeConversationId, setActiveConversationId] = useState<string | null>(() => new URLSearchParams(window.location.search).get('conv'));
   const [activeConversation, setActiveConversation] = useState<WorkConversation | null>(null);
   const [conversationUsage, setConversationUsage] = useState<WorkConversationUsage | null>(null);
-  // 右栏只保留「需要你 / 产物」；运行、时间线、本轮改动放回中间区，作为可切换页面。
+  // 旧右栏（?ui.railWorkbench=0）保留「需要你 / 产物」；新版工作台 tab 由 rail.ts 管理。
   const [inspectorTab, setInspectorTab] = useState<'inbox' | 'artifacts'>('inbox');
   const [chatPage, setChatPage] = useState<'chat' | 'run' | 'timeline' | 'changes'>('chat');
   const [artifactPath, setArtifactPath] = useState<string | null>(null);
@@ -615,10 +641,6 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, [railWorkbench]);
-  const [planDetail, setPlanDetail] = useState<WorkPlan | null>(null);
-  const [replanOpen, setReplanOpen] = useState(false);
-  const [replanReason, setReplanReason] = useState('');
-  const [replanBusy, setReplanBusy] = useState(false);
   // 越权访问的确认用弹窗打断：用户没回答之前，Agent 是停在那里等的。
   // 普通「执行前确认」也走弹窗：点过「稍后」的记在这里，下次刷新会再问一次。
   const [handoffExecutor, setHandoffExecutor] = useState('');
@@ -958,7 +980,14 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const [projectChatAgents, setProjectChatAgents] = useState<Record<string, string[]>>({});
   const [dropActive, setDropActive] = useState(false);
   // 侧栏折叠、右侧检查器、底部用户菜单：让主区尽量宽，工作与过程都放在主区
-  const [railCollapsed, setRailCollapsed] = useState<boolean>(() => readJson<boolean>(RAIL_COLLAPSED_KEY, false));
+  // 布局偏好使用版本化 key；读不到或损坏时回退到旧 key / 视口默认值。
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
+    try {
+      const raw = localStorage.getItem('lagent.ui.sidebar-collapsed.v2');
+      if (raw !== null) { const parsed = JSON.parse(raw); if (typeof parsed === 'boolean') return parsed; }
+    } catch { /* 存储不可读时回退旧 key。 */ }
+    return readJson<boolean>(RAIL_COLLAPSED_KEY, false);
+  });
   const [sideMoreOpen, setSideMoreOpen] = useState(false);
   // 展开态把导航放进 224px 左栏（图标 + 文字）；折叠态才回到 56px 图标轨。
   const [wideNav, setWideNav] = useState<boolean>(() => typeof window === 'undefined' || window.matchMedia('(min-width: 1024px)').matches);
@@ -970,7 +999,13 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     return () => query.removeEventListener('change', onChange);
   }, []);
   const [moreOpen, setMoreOpen] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState<boolean>(() => typeof window === 'undefined' || window.innerWidth >= 1280);
+  const [inspectorOpen, setInspectorOpen] = useState<boolean>(() => {
+    try {
+      const raw = localStorage.getItem('lagent.ui.dock.v2');
+      if (raw !== null) { const parsed = JSON.parse(raw); if (typeof parsed === 'boolean') return parsed; }
+    } catch { /* 存储不可读时按视口宽度决定。 */ }
+    return typeof window === 'undefined' || window.innerWidth >= 1280;
+  });
   const [cardOpen, setCardOpen] = useState<Record<string, boolean>>({});
   const [cardDetails, setCardDetails] = useState<Record<string, WorkTicketDetail>>({});
   const autoOpened = useRef(false);
@@ -1257,7 +1292,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     return () => { live = false; };
   }, [view === 'projects' || view === 'project']);
   useEffect(() => { void loadWindows(true); }, []);
-  useEffect(() => { if (planOpen) void loadWindows(); }, [planOpen]);
+  useEffect(() => { if (view === 'plan-new') void loadWindows(); }, [view]);
   const sendToWindow = async (window: { id: string; process: string }) => {
     const text = windowDrafts[window.id]?.trim();
     if (!text) return;
@@ -1540,6 +1575,9 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const navLabel = (id: ShellView) => navAll.find(item => item.id === id)?.label || (id === 'project' ? '工作文件夹' : '新对话');
   const current = useMemo(() => {
     if (view === 'projects' || view === 'project') return folderState.projects.find(item => item.id === folderState.projectId)?.name || '工作文件夹';
+    if (view === 'plans') return '计划';
+    if (view === 'plan') return '计划详情';
+    if (view === 'plan-new') return '新建计划';
     return navLabel(view);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, folderState, shellV2]);
@@ -1771,9 +1809,9 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     return [...groups, ...singles].sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt)).slice(0, 60);
   }, [tickets, crossChecks]);
   const activeTicket = activeDetail?.ticket?.id === activeTicketId ? activeDetail.ticket : tickets.find(ticket => ticket.id === activeTicketId) || null;
-  // 首页不挂右坞（IA 原型如此）；关掉 iaVisual 时保留 M7 行为，回退不丢东西。
+  // 落地页不挂右坞；只有工作台里存在当前会话或工单时才显示 结果/变更/产物/上下文。
   const isLanding = !activeTicket && !activeGroup && !projectChatId && !activeConversationId;
-  const showRail = view === 'command' && !(isLanding && iaVisual);
+  const showRail = view === 'command' && !isLanding;
 
   // 并行面板：把每个在跑的工单的最新输出都拉回来，同屏刷新，不必逐个点开。
   useEffect(() => {
@@ -1896,9 +1934,9 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   // 系统通知或 lagent:// 深链：能落到会话就开会话，否则按工单打开，最后退回会话 id。
   useEffect(() => subscribeDesktopOpenThread(window.lagentDesktop, link => {
     if (link.type === 'inbox') {
-      setView('command');
-      setInspectorTab('inbox');
-      setInspectorOpen(true);
+      setView('inbox');
+      setSideMoreOpen(false);
+      setNavOpen(false);
       return;
     }
     if (!link.id) return;
@@ -1952,6 +1990,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       setNavOpen(false); close();
     } });
     rows.push({ id: 'action:new', label: '新对话', hint: '动作', icon: Plus, run: () => { newChat(); close(); } });
+    rows.push({ id: 'action:new-plan', label: '新建计划', hint: '动作', icon: ListChecks, run: () => { startPlanNew('', folderState.projectId || ''); close(); } });
     rows.push({ id: 'action:import', label: '添加本地文件夹', hint: '动作', icon: FolderGit2, run: () => { setView('projects'); setProjectFocus(null); setChatFocus(null); setImportTick(tick => tick + 1); setNavOpen(false); close(); } });
     for (const project of folderState.projects) {
       rows.push({ id: `folder:${project.id}`, label: project.name, hint: `文件夹 · ${project.chatCount} 个会话`, icon: FolderGit2, run: () => { openFolder(project.id); close(); } });
@@ -2496,7 +2535,8 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     else if (id.startsWith('task:')) { setView('reports'); void open(id.slice('task:'.length)); }
   }), []);
 
-  useEffect(() => { writeJson(RAIL_COLLAPSED_KEY, railCollapsed); }, [railCollapsed]);
+  useEffect(() => { writeJson('lagent.ui.sidebar-collapsed.v2', railCollapsed); }, [railCollapsed]);
+  useEffect(() => { writeJson('lagent.ui.dock.v2', inspectorOpen); }, [inspectorOpen]);
 
   // 右侧卡片：展开时按需取详情，拿不到就只显示列表里已有的摘要
   const toggleCard = async (ticketId: string) => {
@@ -2565,40 +2605,20 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       await refresh(); setDetail(await api.workTicket(result.ticket.id)); setHandoffText(''); notify('已交给下一棒 Agent。');
     } catch (cause) { notify((cause as Error).message, true); }
   };
-  const [sheetBusy, setSheetBusy] = useState(false);
-  // 交接单：一次编排的「谁做了什么 / 验收过没过 / 下一步」压成一页 Markdown，直接下载。
-  const exportPlanSheet = async (id: string) => {
-    setSheetBusy(true);
-    try {
-      const sheet = await api.workPlanSheet(id);
-      downloadBlob(new Blob([sheet.markdown], { type: 'text/markdown;charset=utf-8' }), `lagent-handoff-${id.slice(0, 8)}.md`);
-      notify('交接单已导出');
-    } catch (error) {
-      notify(error instanceof Error ? error.message : '导出交接单失败', true);
-    } finally {
-      setSheetBusy(false);
-    }
+  // 计划改为独立页面：列表 / 详情 / 整页编辑器都走 ?view=plans|plan|plan-new。
+  const openPlan = (id: string) => {
+    if (!id) return;
+    setPlanId(id);
+    setView('plan');
+    setDetail(null);
+    setNavOpen(false);
   };
-  const openPlan = async (id: string) => {
-    try { setPlanDetail((await api.workPlan(id)).plan); setReplanOpen(false); setReplanReason(''); }
-    catch (cause) { notify((cause as Error).message, true); }
-  };
-  // 失败/取消的计划可以基于剩余步骤重新规划；成功后直接展示后继计划。
-  const replanCurrentPlan = async () => {
-    if (!planDetail || replanBusy) return;
-    setReplanBusy(true);
-    try {
-      const result = await api.replanWorkPlan(planDetail.id, replanReason.trim());
-      setPlanDetail(result.plan);
-      setReplanOpen(false);
-      setReplanReason('');
-      await refresh();
-      notify('已生成新的计划，旧计划保留为已重规划');
-    } catch (cause) {
-      notify(cause instanceof Error ? cause.message : '重新规划失败', true);
-    } finally {
-      setReplanBusy(false);
-    }
+  const startPlanNew = (goal = '', projectId = '') => {
+    setPlanSeedGoal(goal);
+    setPlanSeedProject(projectId);
+    setPlanNewDraft('');
+    setView('plan-new');
+    setNavOpen(false);
   };
 
   // Lagent 是固定主控：外部 Agent 只能作为协作 Agent 增删，不能被它替换掉。
@@ -3072,42 +3092,38 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     : runningTickets
       ? 'Agent 正在推进，新的步骤与结论会实时出现在会话里。'
       : '描述目标，Lagent 会拆解、分派并验收；需要你确认的步骤会停在这里。';
-  const landingBoardV2 = <div className="sa-board-main sa-landing-v2">
-    <header className="sa-deck-head">
-      <div className="sa-deck-copy">
-        <p className="sa-deck-date"><i aria-hidden="true" />{boardDate}</p>
-        <h1>{landingHeadline}</h1>
-        <p className="sa-deck-sub">{landingSub}</p>
-      </div>
-      <div className="sa-deck-stats" role="status" aria-label="指挥台状态">
-        <span><i className="is-live" aria-hidden="true" /><strong>{availableAgentCount}</strong> Agent 可用</span>
-        <span><i aria-hidden="true" /><strong>{runningTickets}</strong> 运行中</span>
-        <span><i className={attentionRows.length ? 'is-warn' : ''} aria-hidden="true" /><strong>{attentionRows.length}</strong> 待确认</span>
-      </div>
-    </header>
-    <section className="sa-landing-templates" aria-label="快捷任务">
-      {landingTemplates.map(item => <button type="button" key={item.label} className="sa-starter" onClick={() => setCommand(item.prompt)}>
-        <span className="sa-starter-icon"><item.icon size={14} /></span>
-        <span className="sa-starter-text"><strong>{item.label}</strong></span>
-      </button>)}
-    </section>
-    {attentionRows.length > 0 && <section className="sa-landing-needs" aria-label="需要你">
-      <div className="sa-deck-section-head"><strong>需要你</strong><span>批准后才会执行</span></div>
-      {attentionRows.slice(0, 2).map(boardAttentionCard)}
-    </section>}
-    {recentTickets.length > 0 && <section className="sa-landing-recent" aria-label="最近任务">
-      <div className="sa-deck-section-head"><strong>最近任务</strong><span>{recentTickets.length} 条</span><button type="button" className="sa-link" onClick={() => setView('runs')}>全部运行</button></div>
-      <div className="sa-recent-list">
-        {recentTickets.map(ticket => <button type="button" key={ticket.id} className="sa-recent-item" onClick={() => void open(ticket.id)}>
-          <span className="sa-recent-dot" data-status={ticket.status} />
-          <span className="sa-recent-title">{ticket.title}</span>
-          <Status status={ticket.status} />
-          <span className="sa-recent-time">{shortTime(ticket.updatedAt)}</span>
-        </button>)}
-      </div>
-    </section>}
-  </div>;
-
+  const activePlans = (work?.plans || []).filter(plan => plan.status === 'active').slice(0, 3);
+  const todayKey = new Date().toDateString();
+  const completedToday = tickets.filter(ticket => ticket.status === 'completed' && new Date(ticket.updatedAt).toDateString() === todayKey).length;
+  const landingBoardV2 = <WorkbenchLanding
+    boardDate={boardDate}
+    headline={landingHeadline}
+    subtitle={landingSub}
+    attentionCount={attentionRows.length}
+    runningTickets={runningTickets}
+    completedToday={completedToday}
+    attentionCards={attentionRows.slice(0, 2).map(boardAttentionCard)}
+    recentTickets={recentTickets}
+    conversations={conversations}
+    templates={landingTemplates}
+    availableAgents={availableAgentCount}
+    ticketCount={tickets.length}
+    projectCount={folderState.projects.length}
+    activePlans={activePlans.map(plan => {
+      const phase = derivePlanPhase({ status: plan.status, steps: plan.steps || [], replannedTo: plan.replannedTo });
+      const total = plan.totalSteps || (plan.steps || []).length;
+      const done = (plan.steps || []).filter(step => step.status === 'completed').length;
+      return { id: plan.id, goal: plan.goal, meta: `第 ${Math.min(plan.currentStep + 1, Math.max(total, 1))}/${total} 步 · 已完成 ${done} 步`, phaseLabel: PLAN_PHASE_LABELS[phase], tone: planPhaseTone(phase) };
+    })}
+    onNewPlan={() => startPlanNew('', newFolder || folderState.projectId || '')}
+    onOpenInbox={() => setView('inbox')}
+    onOpenPlans={() => setView('plans')}
+    onOpenPlan={openPlan}
+    onOpenRuns={() => { setRunsTab('runs'); setView('runs'); }}
+    onOpenTicket={ticket => void open(ticket.id)}
+    onOpenConversation={openConversation}
+    onPickTemplate={prompt => setCommand(prompt)}
+  />;
   const conversationPage = <div className={`sa-workspace ${isLanding ? 'sa-workspace-landing' : ''}`} data-chat-page={chatPage}>
     {!isLanding && <div className="sa-chat-pages" role="tablist" aria-label="会话页面">
       {([
@@ -3477,7 +3493,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
               </label>)}
             </div>
           </details>}
-          <button type="button" className="sa-link" onClick={() => setPlanOpen(true)}>手动编排多步计划</button>
+          <button type="button" className="sa-link" onClick={() => startPlanNew(command, activeProjectChat?.projectId || folderState.projectId || '')}>手动编排多步计划</button>
         </div>}
         {slashOpen && <SlashMenu groups={slashGroups} activeIndex={slashActive} onPick={pickSlashItem} onHover={setSlashIndex} />}
         {attachmentsEnabled && <ComposerAttachments items={draftFiles} disabled={sending} onRemove={removeComposerFile} onRetry={retryComposerFile} onConfirm={retryComposerFile} onCancel={removeComposerFile} />}
@@ -3536,151 +3552,46 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     </div>}
   </div>;
 
-  const dshWindow = windows.find(window => /deepseek/i.test(`${window.process} ${window.title}`));
-  const windowFallbackFor = (provider: { id: string; name: string }) => /deepseek/i.test(`${provider.id} ${provider.name}`) && dshWindow
-    ? `已检出运行中的「${dshWindow.process}」窗口，无需额外适配器：在左下角选择「窗口 · ${dshWindow.process}」即可直接发送指令。`
-    : '';
-  const providerIcon = (id: string) => /desktop|dsh/.test(id) ? <AppWindow size={18} /> : <Terminal size={18} />;
-  const providerKind = (provider: { id: string; kind?: string }) => provider.kind === 'desktop' ? '桌面版' : 'CLI';
   const enabledExecutors = policy?.allowedExecutors || work?.policy?.allowedExecutors || [];
-  const sortedProviders = [...providers].sort((left, right) => Number(right.installed) - Number(left.installed));
-  const installedProviders = sortedProviders.filter(provider => provider.installed);
-  const missingProviders = sortedProviders.filter(provider => !provider.installed);
-  // 内置的模型 Agent 不是本机 CLI，探测列表里永远没有它，单独渲染一行
-  const modelAgentStatus = agents.find(agent => agent.id === 'model')?.status || 'needs_setup';
-  const capabilityLabel: Record<string, string> = { reads: '读', writes: '写', commands: '命令', browser: '浏览器', github: 'GitHub', summarize: '总结', parallelSafe: '可并行' };
-  const providerRow = (provider: typeof providers[number]) => {
-    const executorId = provider.executorId || '';
-    const switchable = Boolean(executorId) && provider.installed;
-    const enabled = switchable && enabledExecutors.includes(executorId);
-    const brand = brandOf(provider.id);
-    const capabilities = agents.find(agent => agent.id === executorId)?.capabilities || [];
-    return <li className={`sa-agent-row${enabled ? ' is-on' : ''}${provider.installed ? '' : ' is-off'}`} key={provider.id}>
-      <span className="sa-agent-glyph">
-        {brand?.icon
-          ? <img className={`sa-brand-img${brand.mono ? ' sa-brand-mono' : ''}`} src={`/brands/${brand.icon}`} alt="" aria-hidden="true" />
-          : brand
-            ? <span className="sa-brand-text" style={{ background: brand.bg }}>{brand.text}</span>
-            : providerIcon(provider.id)}
-        <i className="sa-agent-term" aria-hidden="true">&gt;_</i>
-      </span>
-      <div className="sa-agent-main">
-        <div className="sa-agent-line"><strong>{provider.name}</strong><span className="sa-agent-kind">{providerKind(provider)}</span>{provider.version ? <span className="sa-agent-ver">{provider.version}</span> : null}</div>
-        {provider.command ? <p className="sa-agent-path" title={provider.command}>{provider.command}</p> : null}
-        {capabilities.length > 0 && <div className="sa-agent-caps">{capabilities.slice(0, 5).map(capability => <span key={capability}>{capabilityLabel[capability] || capability}</span>)}</div>}
-        {(provider.status !== 'ready' || provider.kind === 'desktop' || provider.discovered || provider.running) && provider.message ? <p className="sa-agent-note-line">{provider.message.replace(/^未找到命令[^；;]*[；;]\s*/, '')}{!/窗口/.test(provider.message) && windowFallbackFor(provider) ? ` ${windowFallbackFor(provider)}` : ''}</p> : null}
-      </div>
-      <div className="sa-agent-side">
-        <Status status={provider.status} />{provider.running ? <span className="sa-agent-tag">运行中</span> : null}
-        {executorId ? <button type="button" role="switch" aria-checked={enabled} aria-label={`${provider.name} 开关`} className={`sa-switch${enabled ? ' on' : ''}`} disabled={!switchable || executorBusy === executorId} onClick={() => void setExecutorEnabled(executorId, !enabled)}><span /></button> : <span className="sa-agent-tag">仅识别</span>}
-      </div>
-    </li>;
-  };
-  // 档案里 Agent 和工具分开列：终端、浏览器、GitHub 是被 Agent 调用的能力，
-  // 既不能当协作方派出去，也不该按「成功率 / tokens」这套同事指标去衡量。
-  const agentRoster = roster.filter(entry => entry.category !== 'tool');
-  const rosterCard = (entry: typeof roster[number]) => <article className="sa-roster-card" key={entry.id}>
-    <header><strong>{entry.name}</strong><Status status={entry.health === 'available' ? 'available' : entry.health} /></header>
-    <p>{entry.bestFor}{entry.permissions.allowed ? '' : ' · 未启用'}</p>
-    <div className="sa-roster-stats">
-      {entry.category === 'tool'
-        ? <>
-          <span>调用 {entry.reliability.finished}</span>
-          <span>{entry.permissions.allowed ? '已启用' : '未启用'}</span>
-          <span>最近 {entry.lastUsedAt ? shortTime(entry.lastUsedAt) : '未使用'}</span>
-        </>
-        : <>
-          <span>成功率 {entry.reliability.successRate === null ? '—' : `${Math.round(entry.reliability.successRate * 100)}%`}</span>
-          <span>完成 {entry.reliability.finished}</span>
-          <span>平均 {entry.costProfile.avgTokens.toLocaleString()} tokens</span>
-          <span>最近 {entry.lastUsedAt ? shortTime(entry.lastUsedAt) : '未使用'}</span>
-        </>}
-    </div>
-  </article>;
-  const agentsHeader = <header className="sa-page-head"><div><p className="sa-eyebrow">执行者</p><h1>{navLabel('agents')}</h1><p>{shellV2 ? '本机 Agent、工具、技能与记忆。' : '本机 Agent 与开关。'}</p></div>
-    <button type="button" className="sa-button" disabled={providersLoading} onClick={() => void loadProviders(true)}>{providersLoading ? '探测中…' : '重新探测'}</button></header>;
-  const agentsRoster = <>
-    {agentRoster.length > 0 && <section className="sa-roster">
-      <div className="sa-agent-group"><h2>Agent 档案</h2><span>能被派进对话、自己完成目标的同事；成功率、用量与擅长任务来自历史工单</span></div>
-      <div className="sa-roster-grid">{agentRoster.map(rosterCard)}</div>
-    </section>}
-    <section className="sa-roster">
-      <div className="sa-agent-group"><h2>团队模板</h2><span>角色与权限预设，派活时一键套用</span></div>
-      {teamTemplates.length > 0 && <div className="sa-roster-grid">{teamTemplates.map(template => <article className="sa-roster-card" key={template.id}>
-        <header><strong>{template.name}</strong><button type="button" className="sa-link" onClick={() => void deleteTeamTemplate(template.id)}>删除</button></header>
-        <p>{template.roles.map(role => `${role.role}：${executorNames[role.executorId] || role.executorId}（${role.permissions}）`).join(' · ')}</p>
-        <div className="sa-roster-stats"><span>默认模式 {template.defaultMode}</span><span>{template.roles.length} 个角色</span></div>
-      </article>)}</div>}
-      <div className="sa-plan-actions-inline"><button type="button" className="sa-button" onClick={() => void createTeamTemplate()}>用当前 Agent 生成模板</button></div>
-    </section>
-    <section className="sa-providers">
-      <p className="sa-inline-note"><ShieldCheck size={13} />按 PATH 探测版本，不保存输出原文；停用的 Agent 不会出现在新对话里。</p>
-      {work?.externalExecutors === false && <p className="sa-policy-alert"><AlertTriangle size={14} />服务未开启外部执行器总开关，这里的 CLI 开关虽然能打开，派任务时仍会被拒绝。请设置 <code>LAGENT_ALLOW_EXTERNAL_EXECUTORS=1</code> 后重启服务；用「启动 Lagent.cmd」或 <code>npm run dev</code> 启动会自动开启。</p>}
-      <div className="sa-agent-group"><h2>内置</h2><span>不用安装，用「规划设置」里的默认模型运行</span></div>
-      <ul className="sa-agent-list">
-        <li className={`sa-agent-row${enabledExecutors.includes('model') ? ' is-on' : ''}${modelAgentStatus === 'available' ? '' : ' is-off'}`}>
-          <span className="sa-agent-glyph"><img className="sa-brand-img" src="/favicon.svg" alt="" aria-hidden="true" /></span>
-          <div className="sa-agent-main">
-            <div className="sa-agent-title"><strong>Lagent</strong>{' '}<Status status={modelAgentStatus} /></div>
-            <span className="sa-agent-path">Lagent 本体：模型 + 工具循环，读文件、搜代码、跑命令</span>
-            {modelAgentStatus !== 'available' && <span className="sa-agent-note-line">还没配置可用的模型：先去「设置 → 规划设置」选一个默认模型。</span>}
-          </div>
-          <div className="sa-agent-side">
-            <span className="sa-agent-kind">内置</span>
-            {modelAgentStatus === 'available'
-              ? <label className="sa-switch"><input type="checkbox" checked={enabledExecutors.includes('model')} disabled={executorBusy === 'model'} onChange={() => void setExecutorEnabled('model', !enabledExecutors.includes('model'))} /><span /></label>
-              : <button type="button" className="sa-link" onClick={() => setSettingsOpen(true)}>去配置</button>}
-          </div>
-        </li>
-      </ul>
-      {installedProviders.length > 0 && <ul className="sa-agent-list">{installedProviders.map(providerRow)}</ul>}
-      {!installedProviders.length && !providersLoading && <p className="sa-empty">还没有探测到已安装的 Agent。</p>}
-      {missingProviders.length > 0 && <>
-        <div className="sa-agent-group"><h2>未安装（{missingProviders.length}）</h2><span>装好后点「重新探测」即可打开开关</span></div>
-        <ul className="sa-agent-list">{missingProviders.map(providerRow)}</ul>
-      </>}
-      {!providers.length && !providersLoading && <p className="sa-empty">尚未探测到本机 Agent。</p>}
-    </section>
-    <section className="sa-windows"><div className="sa-section-head"><h2>已打开的 Agent 窗口</h2><button type="button" className="sa-link" disabled={windowsLoading} onClick={() => void loadWindows()}>{windowsLoading ? '刷新中…' : '刷新窗口'}</button></div>
-      <p className="sa-inline-note"><ShieldCheck size={13} />只向白名单窗口发送；发送会直接键入并回车，请先确认标题。</p>
-      {windows.length ? <ul className="sa-window-list">{windows.map(window => <li className="sa-window" key={window.id}>
-        <div className="sa-window-head"><div><strong>{window.title || window.process}</strong><span>{window.process} · PID {window.pid} · 句柄 {window.handle}</span></div><span className="sa-tag-ok">可操作</span></div>
-        <div className="sa-window-actions"><input value={windowDrafts[window.id] || ''} onChange={event => setWindowDrafts(previous => ({ ...previous, [window.id]: event.target.value }))} placeholder="输入要发送给该窗口的指令" aria-label={`向${window.process} 发送指令`} /><button type="button" className="sa-button sa-primary" disabled={!(windowDrafts[window.id] || '').trim()} onClick={() => void sendToWindow(window)}>发送</button><button type="button" className="sa-button" onClick={() => void readFromWindow(window)}>读取</button><button type="button" className="sa-button" title={`与「${window.title || window.process}」开始一段新对话`} onClick={() => startWindowChat(window)}>新对话</button></div>
-        {windowOutputs[window.id] && <pre className="sa-window-output">{windowOutputs[window.id].slice(-2000)}</pre>}
-      </li>)}</ul> : <div className="sa-empty-card"><h2>没有检测到可操作的 Agent 窗口</h2><p>请先打开 Codex、Claude Code、DeepSeek Harness 或终端窗口，然后刷新。</p></div>}
-    </section>
-  </>;
+  const agentsHeader = <PageHeader eyebrow="执行者" title={navLabel('agents')} description={shellV2 ? '本机 Agent、工具、技能与记忆。' : '本机 Agent 与开关。'} />;
+  const agentsWorkspace = <AgentsWorkspace
+    agents={agents}
+    providers={providers}
+    roster={roster}
+    teamTemplates={teamTemplates}
+    windows={windows}
+    windowDrafts={windowDrafts}
+    windowOutputs={windowOutputs}
+    providersLoading={providersLoading}
+    windowsLoading={windowsLoading}
+    enabledExecutors={enabledExecutors}
+    executorBusy={executorBusy}
+    externalExecutorsEnabled={work?.externalExecutors !== false}
+    onRescan={() => { void loadProviders(true); void loadWindows(true); api.workAgentRoster().then(result => setRoster(result.agents)).catch(() => {}); api.workTeamTemplates().then(result => setTeamTemplates(result.templates)).catch(() => {}); }}
+    onSetExecutorEnabled={(id, enabled) => void setExecutorEnabled(id, enabled)}
+    onOpenSettings={() => { setSettingsSection('executors'); setView('settings'); }}
+    onOpenSessions={sessionId => { if (sessionId) setExternalFocusId(sessionId); setNavOpen(false); setView('sessions'); }}
+    onCreateTeamTemplate={() => void createTeamTemplate()}
+    onDeleteTeamTemplate={id => void deleteTeamTemplate(id)}
+    onRefreshWindows={() => void loadWindows()}
+    onWindowDraft={(id, value) => setWindowDrafts(previous => ({ ...previous, [id]: value }))}
+    onSendWindow={window => void sendToWindow(window)}
+    onReadWindow={window => void readFromWindow(window)}
+    onStartWindowChat={window => startWindowChat(window)}
+  />;
 
-  const toolsGrid = <><div className="sa-card-grid">{tools.map(tool => {
-    const enabled = (policy?.allowedExecutors || []).includes(tool.id);
-    return <article className="sa-card" key={tool.id}><div className="sa-card-icon">{toolIcon(tool.id)}</div><div className="sa-card-title"><h2>{tool.name}</h2><Status status={tool.status} /></div><p className="sa-mono">{tool.id === 'terminal' ? '命令执行' : tool.id === 'browser' ? '网页读取' : tool.id === 'github' ? '仓库检索' : '受控工具'}</p><div className="sa-tags">{tool.permissions.map(item => <span key={item}>{item}</span>)}</div>
-      {tool.id === 'github' && tool.status === 'needs_setup' && <p className="sa-inline-note">需要配置 GITHUB_TOKEN 并允许外部执行器。</p>}
-      {tool.id === 'browser' && tool.status === 'needs_setup' && <p className="sa-inline-note">正在安装或缺少 Chromium。</p>}
-      {tool.id === 'terminal' ? <span className="sa-tag-ok"><Check size={13} />内置可用</span> : <div className="sa-plan-actions-inline"><span className={`sa-tag ${enabled ? 'sa-tag-ok' : ''}`}>{enabled ? '已启用' : tool.status === 'needs_setup' ? '待配置' : '未启用'}</span><button className="sa-link" onClick={() => { setSettingsSection('executors'); setView('settings'); }}>在策略中调整</button></div>}
-    </article>;
-  })}{!tools.length && <p className="sa-empty">工具状态载入中。</p>}</div>{withPanel(<ToolRegistryPanel notify={notify} />)}</>;
-  const toolsPage = <section className="sa-page"><header className="sa-page-head"><div><p className="sa-eyebrow">本机能力</p><h1>{navLabel('tools')}</h1><p>工具由 Agent 调用；在「设置 → 执行器策略」里启停。</p></div></header>{toolsGrid}</section>;
-  const agentTabs = <div className="sa-ops-tabs" role="tablist" aria-label="Agents 页面">
-    {([{ id: 'agents', label: '执行者' }, { id: 'tools', label: '工具' }, { id: 'skills', label: '技能' }, { id: 'memory', label: '记忆' }] as const).map(tab => <button key={tab.id} type="button" role="tab" aria-selected={agentTab === tab.id} className={agentTab === tab.id ? 'is-on' : ''} onClick={() => setAgentTab(tab.id)}>{tab.label}</button>)}
-  </div>;
-  const agentsBody = agentTab === 'tools' ? toolsGrid
+  const toolsTab = <ToolsTab tools={tools} enabledExecutors={policy?.allowedExecutors || []} onAdjust={() => { setSettingsSection('executors'); setView('settings'); }} registry={withPanel(<ToolRegistryPanel notify={notify} />)} />;
+  const toolsPage = <section className="sa-page"><PageHeader eyebrow="本机能力" title={navLabel('tools')} description="工具由 Agent 调用；在「设置 → 执行器策略」里启停。" />{toolsTab}</section>;
+  const agentTabs = <Tabs className="sa-ops-tabs" label="Agents 页面" value={agentTab} onChange={setAgentTab} options={[{ value: 'agents', label: '执行者' }, { value: 'tools', label: '工具' }, { value: 'skills', label: '技能' }, { value: 'memory', label: '记忆' }]} />;
+  const agentsBody = agentTab === 'tools' ? toolsTab
     : agentTab === 'skills' ? withPanel(<SkillsPanel projects={projects || work?.projects || []} notify={notify} embedded />)
-    : agentTab === 'memory' ? <section className="sa-memory-embedded"><header className="sa-page-head"><div><p className="sa-eyebrow">长期上下文</p><h2>{navLabel('memory')}</h2><p>你确认过的偏好、术语和决定。</p></div></header>{withPanel(<MemoryPanel />)}</section>
-    : agentsRoster;
+    : agentTab === 'memory' ? <section className="sa-memory-embedded"><PageHeader eyebrow="长期上下文" title={navLabel('memory')} description="你确认过的偏好、术语和决定。" />{withPanel(<MemoryPanel />)}</section>
+    : agentsWorkspace;
   const agentsPage = shellV2
     ? <section className="sa-page">{agentsHeader}{agentTabs}{agentsBody}</section>
-    : <section className="sa-page">{agentsHeader}{agentsRoster}</section>;
+    : <section className="sa-page">{agentsHeader}{agentsWorkspace}</section>;
 
-  const settingsSections = [
-    { id: 'general', label: '常规', icon: Settings2, description: '外观、默认模型与工作区配置。' },
-    { id: 'executors', label: '执行器与权限', icon: ShieldCheck, description: '允许哪些 Agent 执行，以及权限、预算与可访问目录。', advanced: true },
-    { id: 'mobile', label: '通知与移动', icon: Smartphone, description: '手机指挥、配对设备与系统通知。' },
-    { id: 'connections', label: '连接与远程', icon: Globe, description: '外部 Agent、GitHub 与第二台电脑。', advanced: true },
-    { id: 'data', label: '数据与备份', icon: Database, description: '导出、恢复与诊断。', advanced: true },
-    { id: 'automation', label: '协作与自动化', icon: Users, description: 'Library、例行任务、市场、IM 与团队房间。', advanced: true },
-    ...(runtime.mode === 'cloud' ? [{ id: 'account', label: '账号与安全', icon: ShieldCheck, description: '密码、手机号与登录状态。', advanced: true }] : []),
-    { id: 'about', label: '关于', icon: Info, description: '版本与更新。' },
-  ];
+  const settingsSections = buildSettingsSections(runtime.mode);
   const visibleSettingsSections = settingsAdvanced ? settingsSections : settingsSections.filter(item => !item.advanced);
   const activeSettingsSection = visibleSettingsSections.find(item => item.id === settingsSection) || visibleSettingsSections[0];
   const checkAppUpdate = async () => {
@@ -3699,7 +3610,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     } catch { setUpdateHint('检查更新失败，请检查网络后重试。'); }
     finally { setUpdateBusy(false); }
   };
-  const settingsPage = <section className="sa-page sa-settings-page"><div className="sa-settings-layout"><nav className="sa-settings-nav" aria-label="设置分类">{visibleSettingsSections.map(item => <button type="button" key={item.id} className={settingsSection === item.id ? 'active' : ''} aria-current={settingsSection === item.id ? 'page' : undefined} onClick={() => setSettingsSection(item.id)}><item.icon size={15} /><span>{item.label}</span></button>)}<button type="button" className="sa-settings-advanced-toggle" aria-pressed={settingsAdvanced} onClick={toggleSettingsAdvanced}>{settingsAdvanced ? '收起高级设置' : '显示高级设置'}</button></nav><div className="sa-settings-panel"><header className="sa-settings-head"><h1>{activeSettingsSection.label}</h1><p>{activeSettingsSection.description}</p></header>
+  const settingsPage = <section className="sa-page sa-settings-page"><div className="sa-settings-layout"><nav className="sa-settings-nav" aria-label="设置分类">{visibleSettingsSections.map(item => <button type="button" key={item.id} className={settingsSection === item.id ? 'active' : ''} aria-current={settingsSection === item.id ? 'page' : undefined} onClick={() => setSettingsSection(item.id)}><item.icon size={15} /><span>{item.label}</span></button>)}<button type="button" className="sa-settings-advanced-toggle" aria-pressed={settingsAdvanced} onClick={toggleSettingsAdvanced}>{settingsAdvanced ? '收起高级设置' : '显示高级设置'}</button></nav><div className="sa-settings-panel"><PageHeader title={activeSettingsSection.label} description={activeSettingsSection.description} />
   {settingsSection === 'general' && <article className="sa-card"><h2>外观与模型</h2><p>主题与显示密度，以及 Agent 使用的默认模型和凭据。</p><div className="sa-settings-actions"><button className="sa-button" onClick={() => setAppearanceOpen(true)}><SunMoon size={15} />显示设置</button><button className="sa-button" onClick={() => setSettingsOpen(true)}><Settings2 size={15} />模型与 API</button></div></article>}{runtime.mode === 'cloud' && settingsSection === 'account' && <article className="sa-card"><h2><ShieldCheck size={16} />账号与安全</h2><p>修改密码、绑定手机号，或退出当前账号。</p><div className="sa-settings-actions"><button className="sa-button" onClick={() => setAccountOpen(true)}><ShieldCheck size={15} />账号与安全</button></div></article>}{settingsSection === 'executors' && <article className="sa-card sa-policy-card"><h2>执行器与权限</h2><p>与「Agent」页的开关同步，勾选即时生效；这里还可设置权限模式、预算与额外目录。外部执行器还需 <code>LAGENT_ALLOW_EXTERNAL_EXECUTORS=1</code>。</p>
     {work?.externalExecutors === false && <p className="sa-policy-alert"><AlertTriangle size={14} />服务未开启外部执行器总开关，下面勾选的 CLI Agent 不会生效。请设置 <code>LAGENT_ALLOW_EXTERNAL_EXECUTORS=1</code> 后重启服务；用「启动 Lagent.cmd」或 <code>npm run dev</code> 启动会自动开启。</p>}
     {policy ? <><div className="sa-policy-executors">{executorIds.map(id => <label key={id}><input type="checkbox" checked={(policy.allowedExecutors || []).includes(id)} disabled={executorBusy === id} onChange={() => void setExecutorEnabled(id, !(policy.allowedExecutors || []).includes(id))} />{executorNames[id]}</label>)}</div>
@@ -3762,12 +3673,16 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     <p className="sa-inline-note"><ShieldCheck size={13} />桌面版每 2 小时静默复查；浏览器版随页面更新。</p>
   </article>}</div></div></section>;
 
-  const activityTabs = <div className="sa-ops-tabs" role="tablist" aria-label={shellV2 ? '运行与产物' : '运行与报告'}>
-    <button type="button" role="tab" aria-selected={view !== 'reports'} className={view !== 'reports' ? 'is-on' : ''} onClick={() => setView('runs')}><Activity size={14} />运行</button>
-    <button type="button" role="tab" aria-selected={view === 'reports'} className={view === 'reports' ? 'is-on' : ''} onClick={() => setView('reports')}><FileText size={14} />{navLabel('reports')}</button>
-  </div>;
-  const activityHead = <header className="sa-page-head"><div><p className="sa-eyebrow">{shellV2 ? '结果与记录' : '执行与结论'}</p><h1>{shellV2 ? (view === 'reports' ? navLabel('reports') : navLabel('runs')) : '运行与报告'}</h1><p>{shellV2 ? (view === 'reports' ? '任务产出的文件与报告。' : '实时状态、步骤与需要你处理的事。') : '实时状态、步骤、产物与会话结论。'}</p></div></header>;
-  const runsPage = view === 'reports'
+  const runsRoutines = shellV2 && view === 'runs' && runsTab === 'routines';
+  const activityTabValue = view === 'reports' ? 'reports' : runsRoutines ? 'routines' : 'runs';
+  const activityTabs = shellV2
+    ? <Tabs className="sa-ops-tabs" label="运行" value={activityTabValue} onChange={value => { if (value === 'reports') setView('reports'); else { setRunsTab(value === 'routines' ? 'routines' : 'runs'); setView('runs'); } }} options={[{ value: 'runs', label: <><Activity size={14} />运行</> }, { value: 'routines', label: <><Clock size={14} />定时任务</> }, { value: 'reports', label: <><FileText size={14} />{navLabel('reports')}</> }]} />
+    : <Tabs className="sa-ops-tabs" label="运行与报告" value={view === 'reports' ? 'reports' : 'runs'} onChange={value => setView(value === 'reports' ? 'reports' : 'runs')} options={[{ value: 'runs', label: <><Activity size={14} />运行</> }, { value: 'reports', label: <><FileText size={14} />{navLabel('reports')}</> }]} />;
+  const activityHead = <PageHeader eyebrow={shellV2 ? '结果与记录' : '执行与结论'} title={shellV2 ? (view === 'reports' ? navLabel('reports') : runsRoutines ? '定时任务' : navLabel('runs')) : '运行与报告'} description={shellV2 ? (view === 'reports' ? '任务产出的文件与报告。' : runsRoutines ? '按固定日期（北京时间）或固定间隔触发（也叫例行任务）；默认只生成待确认工单。' : '实时状态、步骤与需要你处理的事。') : '实时状态、步骤、产物与会话结论。'} />;
+  const routinesBody = <article className="sa-card">{withPanel(<RoutinesPanel projectId={(projects || work?.projects || [])[0]?.id || ''} projects={projects || work?.projects || []} executors={projectAllowedExecutors} notify={notify} />)}</article>;
+  const runsPage = runsRoutines
+    ? <section className="sa-page sa-routines-page">{activityHead}{activityTabs}{routinesBody}</section>
+    : view === 'reports'
     ? <section className="sa-page">{activityHead}{activityTabs}{withPanel(<ReportCenter projects={projects || work?.projects || []} tickets={tickets} notify={notify} onOpenConversation={openConversation} onOpenTicket={viewTicket} onRefresh={() => void load()} tab={reportTab} onTabChange={setReportTab} embedded />)}</section>
     : <section className="sa-page">{activityHead}{activityTabs}
     {!selectedRunId && withPanel(<EvalReportsPanel />)}
@@ -3856,7 +3771,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     </>}
   </section>;
 
-  // 右坞工作台：复用原有「需要你 / 产物」内容，tab 切换与宽度状态留在 RailWorkbench 内部。
+  // 右坞工作台：只保留 结果 / 变更 / 产物 / 上下文；旧右栏（?ui.railWorkbench=0）仍复用「需要你 / 产物」。
   const railTaskKey = activeGroupId ? `group:${activeGroupId}` : activeConversationId ? `conv:${activeConversationId}` : activeTicketId ? `ticket:${activeTicketId}` : projectChatId ? `chat:${projectChatId}` : 'default';
   const railTaskCount = (activeTicketId && !terminalStatuses.includes(activeDetail?.ticket.status || 'waiting') ? 1 : 0)
     + (activeGroup ? groupTicketIds.filter(id => !terminalStatuses.includes(groupDetails[id]?.ticket.status || 'waiting')).length : 0)
@@ -3899,40 +3814,35 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       </button>)}
     </div>
   ) : <p className="sa-inspector-empty">{artifactProjectId ? '这次运行还没有留下文件。执行器改动文件后会出现在这里。' : '这个会话没有绑定项目文件夹，暂不能预览文件。'}</p>;
-  const railTasks = <div className="sa-rail-list">
-    {inspectorRows.length
-      ? inspectorRows.map(row => <div className="sa-rail-row" key={row.id}>
-          <span className="sa-card2-dot" data-status={railRowStatus(row.id)} aria-hidden="true" />
-          <span className="sa-rail-row-name">{agentLabel(row.executorId)}</span>
-          <Status status={railRowStatus(row.id)} />
-        </div>)
-      : <p className="sa-inspector-empty">还没有工作。在对话里描述一个目标开始。</p>}
-    <button type="button" className="sa-rail-jump" onClick={() => setChatPage('run')}>在主区查看运行<ChevronRight size={12} /></button>
-  </div>;
-  const railChanges = <div className="sa-rail-list">
-    {roundFiles.length
-      ? roundFiles.slice(0, 60).map(file => <div className="sa-rail-row" key={file.path}>
-          <span className="sa-rail-row-name" title={file.path}>{file.path}</span>
-        </div>)
-      : <p className="sa-inspector-empty">本轮还没有改动文件。执行器写入或修改文件后会出现在这里。</p>}
-    <button type="button" className="sa-rail-jump" onClick={() => setChatPage('changes')}>在主区查看本轮改动<ChevronRight size={12} /></button>
-  </div>;
-  const railFollowup = <div className="sa-rail-list">
-    <p className="sa-inspector-empty">追问会追加到当前会话，不会另开对话。</p>
-    <textarea className="sa-rail-followup-input" rows={5} maxLength={3000} value={railFollowupDraft} placeholder="例如：把刚才的结论整理成三条，并列出需要我确认的风险。" onChange={event => setRailFollowupDraft(event.target.value)} />
-    <button type="button" className="sa-button sa-primary" disabled={!railFollowupDraft.trim() || sending} onClick={() => { const text = railFollowupDraft.trim(); setRailFollowupDraft(''); void send(text); }}>{sending ? '发送中…' : '发送追问'}</button>
-  </div>;
+  const railResultSummary = reportText(activeDetail) || activeTicket?.summary || '';
+  const railResults = <RailResults summary={railResultSummary} count={inspectorRows.length} rows={inspectorRows.map(row => <div className="sa-rail-row" key={row.id}><span className="sa-card2-dot" data-status={railRowStatus(row.id)} aria-hidden="true" /><span className="sa-rail-row-name">{agentLabel(row.executorId)}</span><Status status={railRowStatus(row.id)} /></div>)} onJump={() => setChatPage('run')} />;
+  const railChanges = <RailChanges files={roundFiles.slice(0, 60).map(file => file.path)} onJump={() => setChatPage('changes')} />;
+  const railContextTitle = activeConversation?.title || activeProjectChat?.title || activeTicket?.title || activeGroup?.prompt || '未选择';
+  const railContextProject = activeConversation?.projectId || activeDetail?.project?.id || folderState.projectId || '';
+  const railContextProjectName = railContextProject ? (folderState.projects.find(item => item.id === railContextProject)?.name || activeDetail?.project?.name || '工作文件夹') : '默认工作区';
+  const railContextAgents = activeConversation ? activeConversation.participants.map(id => agentLabel(id)).join(' / ')
+    : activeGroup ? activeGroup.agentIds.map(id => agentLabel(id)).join(' / ')
+    : activeTicket ? agentLabel(activeTicket.executor) : 'Lagent';
+  const railContext = <RailContext title={railContextTitle} projectName={railContextProjectName} agents={railContextAgents} draft={railFollowupDraft} sending={sending} onDraftChange={setRailFollowupDraft} onSend={text => { setRailFollowupDraft(''); void send(text); }} />;
 
-  const routinesPage = <section className="sa-page sa-routines-page"><header className="sa-page-head"><div><p className="sa-eyebrow">自动化</p><h1>定时任务</h1><p>按固定日期（北京时间）或固定间隔触发（也叫例行任务）；默认只生成待确认工单。</p></div></header><article className="sa-card">{withPanel(<RoutinesPanel projectId={(projects || work?.projects || [])[0]?.id || ''} projects={projects || work?.projects || []} executors={projectAllowedExecutors} notify={notify} />)}</article></section>;
-  const page = view === 'inbox' ? withPanel(<InboxPanel notify={notify} />) : view === 'model-access' ? withPanel(<ModelAccessPanel notify={notify} />) : view === 'routines' ? routinesPage : view === 'reports' || view === 'runs' ? runsPage : view === 'command' ? conversationPage : view === 'sessions' ? withPanel(<ExternalSessionsPanel notify={notify} focusSessionId={externalFocusId} />) : view === 'project' ? withPanel(<ProjectsPanel mode="project" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} onOpenSessions={() => { setNavOpen(false); setView('sessions'); }} onBackToProjects={() => setView('projects')} allowedExecutors={projectAllowedExecutors} />) : view === 'projects' ? withPanel(<ProjectsPanel mode="manage" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} requestImport={importTick} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} onOpenSessions={() => { setNavOpen(false); setView('sessions'); }} allowedExecutors={projectAllowedExecutors} />) : view === 'agents' ? agentsPage : view === 'tools' ? toolsPage : view === 'skills' ? withPanel(<SkillsPanel projects={projects || work?.projects || []} notify={notify} />) : view === 'memory' ? <section className="sa-page"><header className="sa-page-head"><div><p className="sa-eyebrow">长期上下文</p><h1>记忆</h1><p>你确认过的偏好、术语和决定。</p></div></header>{withPanel(<MemoryPanel />)}</section> : view === 'diagnostics' ? withPanel(<DiagnosticsPage />) : settingsPage;
+  const routinesPage = <section className="sa-page sa-routines-page"><PageHeader eyebrow="自动化" title="定时任务" description="按固定日期（北京时间）或固定间隔触发（也叫例行任务）；默认只生成待确认工单。" />{routinesBody}</section>;
+  const planProjects = projects || work?.projects || [];
+  const plansPage = <PlanListPage projects={planProjects} initialProjectId={planSeedProject || folderState.projectId || ''} reloadKey={plansTick} notify={notify} onOpen={openPlan} onNew={projectId => startPlanNew('', projectId || folderState.projectId || '')} onOpenTicket={ticketId => viewTicket(ticketId)} />;
+  const planDetailView = planId ? <PlanDetailPage planId={planId} projects={planProjects} capabilities={work?.capabilities} notify={notify} onBack={() => setView('plans')} onOpenPlan={openPlan} onOpenTicket={ticketId => viewTicket(ticketId)} onChanged={() => { void refresh(); setPlansTick(tick => tick + 1); }} /> : plansPage;
+  const planEditorView = <PlanEditor agents={agents} allowedExecutors={allowedExecutors} windows={windows} projects={planProjects} initialGoal={planSeedGoal} initialProjectId={planSeedProject || activeProjectChat?.projectId || folderState.projectId || newFolder || ''} initialDraftId={planNewDraft} notify={notify} onCancel={() => setView('plans')} onCreated={plan => { setCommand(''); setPlanNewDraft(''); setPlansTick(tick => tick + 1); void refresh(); openPlan(plan.id); }} />;
+  const page = view === 'inbox' ? withPanel(<InboxPanel notify={notify} />) : view === 'model-access' ? withPanel(<ModelAccessPanel notify={notify} />) : view === 'routines' ? routinesPage : view === 'plans' ? withPanel(plansPage) : view === 'plan' ? withPanel(planDetailView) : view === 'plan-new' ? withPanel(planEditorView) : view === 'reports' || view === 'runs' ? runsPage : view === 'command' ? conversationPage : view === 'sessions' ? withPanel(<ExternalSessionsPanel notify={notify} focusSessionId={externalFocusId} />) : view === 'project' ? withPanel(<ProjectsPanel mode="project" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} onOpenSessions={() => { setNavOpen(false); setView('sessions'); }} onBackToProjects={() => setView('projects')} allowedExecutors={projectAllowedExecutors} />) : view === 'projects' ? withPanel(<ProjectsPanel mode="manage" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} requestImport={importTick} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} onOpenSessions={() => { setNavOpen(false); setView('sessions'); }} allowedExecutors={projectAllowedExecutors} />) : view === 'agents' ? agentsPage : view === 'tools' ? toolsPage : view === 'skills' ? withPanel(<SkillsPanel projects={projects || work?.projects || []} notify={notify} />) : view === 'memory' ? <section className="sa-page"><PageHeader eyebrow="长期上下文" title="记忆" description="你确认过的偏好、术语和决定。" />{withPanel(<MemoryPanel />)}</section> : view === 'diagnostics' ? withPanel(<DiagnosticsPage />) : settingsPage;
 
   const renderNavItem = (item: ShellNavItem) => {
     const active = item.id === 'projects' ? ['project', 'projects'].includes(view)
-      : item.id === 'runs' ? ['runs', 'reports'].includes(view)
+      : item.id === 'runs' ? ['runs', 'reports', 'routines'].includes(view)
+      : item.id === 'plans' ? ['plans', 'plan', 'plan-new'].includes(view)
+      : item.id === 'agents' ? ['agents', 'tools', 'skills', 'memory'].includes(view)
       : view === item.id;
-    const count = item.id === (shellV2 ? 'runs' : 'command') ? attentionRows.length : 0;
-    return <button type="button" key={item.id} className={`sa-nav-item ${active ? 'active' : ''}`} aria-label={item.label} title={item.label} aria-current={active ? 'page' : undefined} onClick={() => { setView(item.id); if (item.id === 'reports') setReportTab('reports'); if (item.id === 'agents') setAgentTab('agents'); setNavOpen(false); setMoreOpen(false); }}>
-      <item.icon size={16} /><span>{item.label}</span>{count ? <span className="sa-nav-count">{count}</span> : null}
+    // 角标只给「需要你」待处理数与「运行中」中性数字。
+    const count = item.id === 'inbox' ? attentionRows.length : item.id === 'runs' ? runningTickets : 0;
+    const countTone = item.id === 'inbox' ? 'is-alert' : 'is-neutral';
+    return <button type="button" key={item.id} className={`sa-nav-item ${active ? 'active' : ''}`} aria-label={item.label} title={item.label} aria-current={active ? 'page' : undefined} onClick={() => { setView(item.id); if (item.id === 'runs') setRunsTab('runs'); if (item.id === 'agents') setAgentTab('agents'); setNavOpen(false); setMoreOpen(false); }}>
+      <item.icon size={16} /><span>{item.label}</span>{count ? <span className={`sa-nav-count ${countTone}`}>{count}</span> : null}
     </button>;
   };
   const renderSettingsItem = (className: string) => (
@@ -3940,7 +3850,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       <Settings2 size={16} /><span>设置</span>
     </button>
   );
-  const sideMoreActive = (id: ShellView) => id === 'projects' ? ['project', 'projects'].includes(view) : view === id;
+  const sideMoreActive = (id: ShellView) => id === 'projects' ? ['project', 'projects'].includes(view) : id === 'runs' ? ['runs', 'reports', 'routines'].includes(view) : id === 'agents' ? ['agents', 'tools', 'skills', 'memory'].includes(view) : view === id;
   const sideMoreMenu = shellV2 && sideMoreOpen ? <>
     <button type="button" className="sa-side-more-shade" aria-label="关闭更多入口" tabIndex={-1} onClick={() => setSideMoreOpen(false)} />
     <div className={`sa-side-more ${navInPanel ? 'sa-side-more-panel' : 'sa-side-more-rail'}`} role="menu" aria-label="更多入口">
@@ -3976,7 +3886,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           <button type="button" className="sa-icon sa-rail-toggle" aria-label={railCollapsed ? '展开侧栏' : '收起侧栏'} title={railCollapsed ? '展开侧栏' : '收起侧栏'} aria-expanded={!railCollapsed} onClick={() => setRailCollapsed(value => !value)}>
             {railCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
           </button>
-          {shellV2 && <button type="button" className={`sa-icon sa-edge-more-toggle ${sideMoreOpen ? 'is-open' : ''}`} aria-label="更多入口（Agents、设置等）" title="更多入口（Agents、设置等）" aria-haspopup="menu" aria-expanded={sideMoreOpen} onClick={() => setSideMoreOpen(value => !value)}>
+          {shellV2 && <button type="button" className={`sa-icon sa-edge-more-toggle ${sideMoreOpen ? 'is-open' : ''}`} aria-label="更多入口（模型接入、运行诊断、设置）" title="更多入口（模型接入、运行诊断、设置）" aria-haspopup="menu" aria-expanded={sideMoreOpen} onClick={() => setSideMoreOpen(value => !value)}>
             <MoreHorizontal size={16} />
           </button>}
           <span className="sa-avatar sa-edge-avatar" title={user?.displayName || '个人工作区'}>{user?.displayName?.slice(0, 1).toUpperCase() || 'D'}</span>
@@ -4080,7 +3990,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         <div className="sa-user">
           <span className="sa-avatar">{user?.displayName?.slice(0, 1).toUpperCase() || 'D'}</span>
           <span><strong>{user?.displayName || '个人工作区'}</strong><small>{runtime.mode === 'cloud' ? '云端账号' : '本地运行'}</small></span>
-          {shellV2 && <button type="button" className="sa-side-fold-toggle" aria-label={sideMoreOpen ? '收起更多入口' : '展开更多入口（Agents、设置等）'} title="更多入口（Agents、设置等）" aria-haspopup="menu" aria-expanded={sideMoreOpen} onClick={() => setSideMoreOpen(value => !value)}>
+          {shellV2 && <button type="button" className="sa-side-fold-toggle" aria-label={sideMoreOpen ? '收起更多入口' : '展开更多入口（模型接入、运行诊断、设置）'} title="更多入口（模型接入、运行诊断、设置）" aria-haspopup="menu" aria-expanded={sideMoreOpen} onClick={() => setSideMoreOpen(value => !value)}>
             <ChevronUp size={15} className={sideMoreOpen ? 'open' : ''} />
           </button>}
         </div>
@@ -4105,7 +4015,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
             ] as const).map(tab => <button key={tab.id} type="button" role="menuitem" className={chatPage === tab.id ? 'active' : ''} onClick={event => { setChatPage(tab.id); const details = event.currentTarget.closest('details'); if (details) details.open = false; }}>{tab.label}{tab.count ? <span className="sa-tab-count">{tab.count}</span> : null}</button>)}
             {showRail && <button type="button" role="menuitem" onClick={event => { const details = event.currentTarget.closest('details'); if (details) details.open = false; setInspectorOpen(true); }}>工作台</button>}
           </div>
-        </details>}<button type="button" className="sa-search-trigger" aria-label="搜索与命令" title="搜索与命令（Ctrl K）" onClick={() => setPaletteOpen(true)}><Search size={15} /><span>搜索</span><kbd>Ctrl K</kbd></button>{runningTickets > 0 && <button type="button" className="sa-topbar-run" title="查看正在运行的任务" onClick={() => { setView('runs'); setChatPage('run'); }}><i aria-hidden="true" />{runningTickets} 运行中</button>}<span className="sa-connection" role="status"><span className="online-dot" />{error ? '指挥服务未连接' : runtime.mode === 'cloud' ? '云端已连接' : '本地已连接'}</span><button className="sa-icon" aria-label={appearance.resolvedTheme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} title={appearance.resolvedTheme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} onClick={() => appearance.setTheme(appearance.resolvedTheme === 'dark' ? 'light' : 'dark')}><SunMoon size={17} /></button></div></header>
+        </details>}<button type="button" className="sa-search-trigger" aria-label="搜索与命令" title="搜索与命令（Ctrl K）" onClick={() => setPaletteOpen(true)}><Search size={15} /><span>搜索</span><kbd>Ctrl K</kbd></button>{runningTickets > 0 && <button type="button" className="sa-topbar-run" title="查看正在运行的任务" onClick={() => { setRunsTab('runs'); setView('runs'); setChatPage('run'); }}><i aria-hidden="true" />{runningTickets} 运行中</button>}{showRail && <button type="button" className="sa-icon sa-dock-toggle" aria-label={inspectorOpen ? '隐藏右侧工作台' : '显示右侧工作台'} title={inspectorOpen ? '隐藏右侧工作台' : '显示右侧工作台'} aria-pressed={inspectorOpen} onClick={() => setInspectorOpen(value => !value)}>{inspectorOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>}<span className="sa-connection" role="status"><span className="online-dot" />{error ? '指挥服务未连接' : runtime.mode === 'cloud' ? '云端已连接' : '本地已连接'}</span><button className="sa-icon" aria-label={appearance.resolvedTheme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} title={appearance.resolvedTheme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} onClick={() => appearance.setTheme(appearance.resolvedTheme === 'dark' ? 'light' : 'dark')}><SunMoon size={17} /></button></div></header>
       <main id="sa-main" className={`sa-content ${view === 'command' ? 'sa-content-chat' : ''}`}>{error && !loading ? <div className="sa-error"><AlertTriangle size={20} /><div><h2>指挥服务尚未连接</h2><p>{error}</p><button className="sa-button" onClick={() => void load()}><RefreshCw size={15} />重试</button></div></div> : loading && !work ? <div className="sa-loading"><RefreshCw size={20} className="sa-spin" /><span>正在载入指挥台…</span></div> : page}</main>
     </div>
     {showRail && (railWorkbench
@@ -4115,8 +4025,8 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           open={inspectorOpen}
           onOpen={() => setInspectorOpen(true)}
           onClose={() => setInspectorOpen(false)}
-          counts={{ ...(work ? { inbox: attentionRows.length } : {}), files: artifactFiles.length, tasks: railTaskCount, changes: roundFiles.length }}
-          slots={{ inbox: railInbox, files: railArtifacts, tasks: railTasks, changes: railChanges, followup: railFollowup }}
+          counts={{ results: railTaskCount, changes: roundFiles.length, artifacts: artifactFiles.length, context: 0 }}
+          slots={{ results: railResults, changes: railChanges, artifacts: railArtifacts, context: railContext }}
           projectId={artifactProjectId}
           artifacts={artifactFiles}
           footer={<><span>{runtime.mode === 'cloud' ? '云端运行时' : '本地运行时'}</span><span>{tickets.length} 个工单</span></>}
@@ -4150,28 +4060,6 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       <span>{tickets.length} 工单</span>
       <span>Ctrl K</span>
     </div>
-    {planDetail && <Modal title={planDetail.goal} subtitle={`多步计划${planDetail.autoRun ? ' · 自动执行' : ''} · ${planDetail.status === 'active' ? '进行中' : planDetail.status === 'completed' ? '已完成' : planDetail.status === 'cancelled' ? '已取消' : '已失败'} · ${planDetail.totalSteps} 步`} close={() => setPlanDetail(null)}>
-      <div className="sa-plan-graph">{planDetail.steps.map(step => <div className="sa-plan-graph-step" key={step.index}>
-        <span className="sa-plan-index">{step.index + 1}</span>
-        <div><strong>{step.title}</strong><span>{step.executorId}{step.dependsOn?.length ? ` · 依赖 ${step.dependsOn.map(item => item + 1).join('、')}` : ' · 可并行'}</span>{step.verify && <span>验收：<code>{step.verify.command}</code></span>}{step.contract?.acceptance?.length ? <span>清单：{step.contract.acceptance.slice(0, 3).join('；')}{step.contract.acceptance.length > 3 ? ` 等 ${step.contract.acceptance.length} 项` : ''}</span> : null}{step.contract?.deliverables?.length ? <span>必须落盘：{step.contract.deliverables.slice(0, 3).join('、')}{step.contract.deliverables.length > 3 ? ` 等 ${step.contract.deliverables.length} 个` : ''}</span> : null}</div>
-        <Status status={step.status || 'pending'} />
-      </div>)}</div>
-      <div className="sa-detail-actions">
-        <button type="button" className="sa-button" disabled={sheetBusy} onClick={() => void exportPlanSheet(planDetail.id)}><FileText size={14} />{sheetBusy ? '生成中…' : '导出交接单'}</button>
-        {(planDetail.status === 'failed' || planDetail.status === 'partial' || planDetail.status === 'cancelled') && work?.capabilities?.planReplan && <button type="button" className="sa-button" onClick={() => setReplanOpen(open => !open)}>重新规划剩余步骤</button>}
-      </div>
-      {(planDetail.status === 'failed' || planDetail.status === 'partial' || planDetail.status === 'cancelled') && work?.capabilities?.planReplan && planDetail.replanCount !== undefined && <p className="sa-inline-note">这是第 {planDetail.replanCount} 次重规划，最多 2 次。</p>}
-      {planDetail.replannedTo && <p className="sa-inline-note">这条计划已被重新规划。<button type="button" className="sa-link" onClick={() => void openPlan(planDetail.replannedTo!)}>查看后继计划<ChevronRight size={13} /></button></p>}
-      {replanOpen && <div className="sa-contract">
-        <h3>重新规划剩余步骤</h3>
-        <p className="sa-inline-note">新计划只包含剩余步骤；旧计划会标记为已重规划，已完成的工作保留在旧计划里。</p>
-        <label className="sa-field"><span>失败或要调整的原因（可选）</span><textarea value={replanReason} maxLength={500} rows={3} onChange={event => setReplanReason(event.target.value)} placeholder="例如：接口地址变了，先核对配置再重试" /></label>
-        <div className="sa-detail-actions">
-          <button type="button" className="sa-button sa-primary" disabled={replanBusy} onClick={() => void replanCurrentPlan()}>{replanBusy ? '规划中…' : '生成新计划'}</button>
-          <button type="button" className="sa-button" disabled={replanBusy} onClick={() => setReplanOpen(false)}>取消</button>
-        </div>
-      </div>}
-    </Modal>}
     {detail && <Modal title={detail.ticket.title} subtitle={`${statusNames[detail.ticket.status] || detail.ticket.status} · ${detail.ticket.executor}`} close={() => setDetail(null)}>
       <div className="sa-detail"><p className="sa-detail-summary">{detail.ticket.summary || '暂无摘要。'}</p>
         {detail.ticket.diagnosis && <div className="sa-diagnosis" role="note" data-code={detail.ticket.diagnosis.code}>
@@ -4179,7 +4067,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           <p>{detail.ticket.diagnosis.message}</p>
           {detail.ticket.diagnosis.hint && <p className="sa-diagnosis-hint">建议：{detail.ticket.diagnosis.hint}</p>}
         </div>}
-        {detail.autoDecision && <p className="sa-decision-basis" aria-label="自动选择"><span>自动选择</span><strong>{executorNames[detail.autoDecision.original || ''] || detail.autoDecision.original || '未记录'} → {executorNames[detail.autoDecision.action] || detail.autoDecision.action}</strong><span>规则 {detail.autoDecision.ruleId.slice(0, 8)}</span><span>{detail.autoDecision.cancelled ? '已撤销' : '已应用'}</span>{detail.autoDecision.cancelled && detail.autoDecision.cancelledAt ? <span>{time(detail.autoDecision.cancelledAt)}</span> : null}{detail.autoDecision.cancelled && detail.autoDecision.cancelReason ? <span>{detail.autoDecision.cancelReason}</span> : null}</p>}{detail.autoDecision && !detail.autoDecision.cancelled && autoDecisionStarted(detail) && <p className="sa-inline-note">撤销太晚：工单已经启动，不能撤销这次自动选择。</p>}{detail.ticket.status === 'queued' && work?.queue && <p className="sa-inline-note">排队中：当前并发 {work.queue.running}/{work.queue.maxConcurrent}，前面的任务结束后会自动开始。</p>}{detail.ticket.stalled && <p className="sa-inline-note sa-stalled-note"><Clock size={13} />执行器长时间没有心跳，可能已经卡死；可以停止后重试。</p>}{detail.project && <p className="sa-detail-project"><FolderGit2 size={14} /><strong>{detail.project.name}</strong>{detail.projectChat && <span>{executorNames[detail.projectChat.executorId] || detail.projectChat.executorId}{detail.projectChat.title && detail.projectChat.title !== detail.project.name ? ` · ${detail.projectChat.title}` : ''}</span>}<button type="button" className="sa-link" onClick={() => { setDetail(null); openFolder(detail.project!.id); }}>打开项目<ChevronRight size={13} /></button></p>}{detail.ticket.planId && <p className="sa-inline-note">多步计划第 {(detail.ticket.planStep ?? 0) + 1}/{detail.ticket.planTotal ?? 0} 步</p>}{detail.ticket.preview?.action && <div className="sa-preview">
+        {detail.autoDecision && <p className="sa-decision-basis" aria-label="自动选择"><span>自动选择</span><strong>{executorNames[detail.autoDecision.original || ''] || detail.autoDecision.original || '未记录'} → {executorNames[detail.autoDecision.action] || detail.autoDecision.action}</strong><span>规则 {detail.autoDecision.ruleId.slice(0, 8)}</span><span>{detail.autoDecision.cancelled ? '已撤销' : '已应用'}</span>{detail.autoDecision.cancelled && detail.autoDecision.cancelledAt ? <span>{time(detail.autoDecision.cancelledAt)}</span> : null}{detail.autoDecision.cancelled && detail.autoDecision.cancelReason ? <span>{detail.autoDecision.cancelReason}</span> : null}</p>}{detail.autoDecision && !detail.autoDecision.cancelled && autoDecisionStarted(detail) && <p className="sa-inline-note">撤销太晚：工单已经启动，不能撤销这次自动选择。</p>}{detail.ticket.status === 'queued' && work?.queue && <p className="sa-inline-note">排队中：当前并发 {work.queue.running}/{work.queue.maxConcurrent}，前面的任务结束后会自动开始。</p>}{detail.ticket.stalled && <p className="sa-inline-note sa-stalled-note"><Clock size={13} />执行器长时间没有心跳，可能已经卡死；可以停止后重试。</p>}{detail.project && <p className="sa-detail-project"><FolderGit2 size={14} /><strong>{detail.project.name}</strong>{detail.projectChat && <span>{executorNames[detail.projectChat.executorId] || detail.projectChat.executorId}{detail.projectChat.title && detail.projectChat.title !== detail.project.name ? ` · ${detail.projectChat.title}` : ''}</span>}<button type="button" className="sa-link" onClick={() => { setDetail(null); openFolder(detail.project!.id); }}>打开项目<ChevronRight size={13} /></button></p>}{detail.ticket.planId && <p className="sa-inline-note">多步计划第 {(detail.ticket.planStep ?? 0) + 1}/{detail.ticket.planTotal ?? 0} 步 <button type="button" className="sa-link" onClick={() => { const id = detail.ticket.planId!; setDetail(null); openPlan(id); }}>查看计划</button></p>}{detail.ticket.preview?.action && <div className="sa-preview">
           <span className={`sa-risk sa-risk-${detail.ticket.preview.risk || 'medium'}`}>{detail.ticket.preview.risk === 'high' ? '高风险' : detail.ticket.preview.risk === 'low' ? '低风险' : '需留意'}</span>
           <code>{detail.ticket.preview.action}</code>
           {detail.ticket.preview.cwd && <span className="sa-preview-path">{detail.ticket.preview.cwd}</span>}
@@ -4241,7 +4129,6 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         </> : <p className="sa-empty">本任务未启用团队模式。</p>}
       </section></div>
     </Modal>}
-    {planOpen && <PlanBuilder agents={agents} allowedExecutors={allowedExecutors} windows={windows} initialGoal={command} projectId={activeProjectChat?.projectId || folderState.projectId || undefined} close={() => setPlanOpen(false)} onCreated={plan => { setPlanOpen(false); setCommand(''); notify('多步计划已创建。'); void refresh().then(() => { const first = plan.steps[0]?.ticketId; if (first) viewTicket(first); }); }} />}
     {appearanceOpen && withPanel(<AppearanceSettings close={() => setAppearanceOpen(false)} />)}
     {settingsOpen && withPanel(<SettingsModal settings={localSettings} close={() => setSettingsOpen(false)} onSaved={next => { setLocalSettings(next); onSettingsSaved(next); }} notify={notify} />)}
     {accountOpen && withPanel(<AccountModal close={() => setAccountOpen(false)} />)}
@@ -4310,152 +4197,4 @@ function renderHighlighted(text: string, ranges: [number, number][]) {
   }
   if (cursor < text.length) parts.push(text.slice(cursor));
   return parts;
-}
-
-const executorsNameOf = (agents: { id: string; name: string }[], id: string) => agents.find(agent => agent.id === id)?.name || id;
-function PlanBuilder({ agents, allowedExecutors, windows, initialGoal, projectId, close, onCreated }: {
-  agents: { id: string; name: string; status: string; capabilities?: string[] }[];
-  allowedExecutors: string[];
-  projectId?: string;
-  windows: { id: string; handle: number; pid: number; process: string; title: string }[];
-  initialGoal: string;
-  close: () => void;
-  onCreated: (plan: WorkPlan) => void;
-}) {
-  // 能力声明取代执行器 id 判断：新执行器只要声明能力就能进计划，不用再改这里。
-  const can = (id: string, capability: string) => Boolean(agents.find(agent => agent.id === id)?.capabilities?.includes(capability));
-  const isWindowAgent = (id: string) => can(id, 'window');
-  const wantsPrompt = (id: string) => can(id, 'stream-json') || can(id, 'jsonl');
-  const targets = agents.filter(agent => allowedExecutors.includes(agent.id) && agent.status === 'available'
-    && (can(agent.id, 'project-write') || can(agent.id, 'window'))
-    && (!isWindowAgent(agent.id) || windows.length > 0));
-  const defaultExecutor = targets.find(agent => can(agent.id, 'project-write'))?.id || targets[0]?.id || '';
-  const [goal, setGoal] = useState(initialGoal);
-  const [steps, setSteps] = useState<PlanStepDraft[]>(() => [
-    { ...emptyPlanStep(defaultExecutor), text: initialGoal },
-    { ...emptyPlanStep(defaultExecutor), dependsOn: [0] }
-  ]);
-  const [busy, setBusy] = useState(false);
-  const [suggesting, setSuggesting] = useState(false);
-  const [autoRun, setAutoRun] = useState(true);
-  const [error, setError] = useState('');
-  const [routing, setRouting] = useState<WorkRouting | null>(null);
-  const [analysis, setAnalysis] = useState<WorkTaskAnalysis | null>(null);
-  const [suggestionId, setSuggestionId] = useState('');
-  const [autoDecision, setAutoDecision] = useState<{ mode?: string; decision?: string; applied?: boolean; ruleId?: string; action?: string; from?: string | null; confidence?: number; reason?: string } | null>(null);
-  const [suggestedSteps, setSuggestedSteps] = useState<PlanStepDraft[]>([]);
-  const [rulesEnabled, setRulesEnabled] = useState(false);
-  const [rememberState, setRememberState] = useState<'idle' | 'saved' | 'dismissed'>('idle');
-  useEffect(() => {
-    let alive = true;
-    void api.workDecisionRules(projectId || undefined).then(result => { if (alive) setRulesEnabled(result.enabled === true); }).catch(() => {});
-    return () => { alive = false; };
-  }, [projectId]);
-  const changedExecutor = suggestedSteps.length ? steps.find((step, index) => suggestedSteps[index] && step.executorId !== suggestedSteps[index].executorId)?.executorId || '' : '';
-  const changedFromSuggestion = suggestedSteps.length > 0 && (steps.length !== suggestedSteps.length || steps.some((step, index) => !suggestedSteps[index] || step.executorId !== suggestedSteps[index].executorId || step.text !== suggestedSteps[index].text || step.dependsOn.join(',') !== suggestedSteps[index].dependsOn.join(',')));
-  const rememberAction = changedExecutor || steps[0]?.executorId || '';
-  const rememberChoice = async (scope: 'project' | 'all' | 'none') => {
-    const draft = decisionRuleDraft({ goal, action: rememberAction, scope, projectId });
-    if (scope === 'none' || !draft) { setRememberState('dismissed'); return; }
-    try {
-      await api.workCreateDecisionRule(draft);
-      setRememberState('saved');
-    } catch (cause) { setError((cause as Error).message); }
-  };
-  const update = (index: number, patch: Partial<PlanStepDraft>) => setSteps(previous => previous.map((step, current) => current === index ? { ...step, ...patch } : step));
-  const apply = (index: number, change: (step: PlanStepDraft) => PlanStepDraft) => setSteps(previous => previous.map((step, current) => current === index ? change(step) : step));
-  const suggest = async () => {
-    const value = goal.trim();
-    if (!value || suggesting) return;
-    setSuggesting(true); setError('');
-    try {
-      const result = await api.suggestWorkPlan(value, targets.map(target => target.id), undefined, projectId);
-      const drafts = result.steps.map(step => draftFromSuggestion(step, { defaultExecutor, isWindowAgent, windows }));
-      setSteps(drafts);
-      setSuggestedSteps(drafts.map(step => ({ ...step, dependsOn: [...step.dependsOn] })));
-      setRememberState('idle');
-      setRouting(result.routing || null);
-      setAnalysis(result.analysis || null);
-      setSuggestionId(result.suggestionId || '');
-      setAutoDecision(result.autoDecision || null);
-    } catch (cause) { setError((cause as Error).message); }
-    finally { setSuggesting(false); }
-  };
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    const value = goal.trim();
-    if (!value) { setError('请填写计划目标。'); return; }
-    if (steps.length < 2) { setError('至少需要两步。'); return; }
-    // 空步骤会回落到计划总目标（见 payload），这里不再做恒假的「每一步都需要说明」校验。
-    if (steps.some(step => isWindowAgent(step.executorId) && !step.windowHandle)) { setError('请为窗口 Agent 步骤选择目标窗口。'); return; }
-    const problem = validatePlanDrafts(steps);
-    if (problem) { setError(problem); return; }
-    setBusy(true); setError('');
-    try {
-      const payload = buildPlanPayload(steps, { goal: value, wantsPrompt, isWindowAgent, windows });
-      const result = await api.createWorkPlan(value, payload, `plan-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, autoRun, undefined, suggestionId || undefined, projectId);
-      onCreated(result.plan);
-    } catch (cause) { setError((cause as Error).message); }
-    finally { setBusy(false); }
-  };
-  const parseDependencies = (raw: string, index: number) => [...new Set(raw.split(/[,，\s]+/).map(Number).filter(item => Number.isInteger(item) && item >= 1 && item <= index))].slice(0, 3).map(item => item - 1);
-  const removeStep = (index: number) => setSteps(previous => previous.filter((_, current) => current !== index).map(step => ({ ...step, dependsOn: step.dependsOn.filter(item => item !== index).map(item => item > index ? item - 1 : item) })));
-  return <Modal title="多步计划" subtitle="按依赖推进，默认一路跑完；需要逐步确认时关掉下面的自动执行" close={close}>
-    <form className="sa-plan-form" onSubmit={submit}>
-      <div className="sa-plan-goal"><label className="sa-field"><span>计划目标</span><input value={goal} onChange={event => setGoal(event.target.value)} placeholder="例如：检查 CI、修复失败项并验证" autoFocus /></label><button type="button" className="sa-button" disabled={!goal.trim() || suggesting || !targets.length} onClick={() => void suggest()}>{suggesting ? '规划中…' : 'AI 帮我规划'}</button></div>
-      <RoutingCard routing={routing} analysis={analysis} agents={agents} onOverride={async (executorId, reason) => {
-        if (!routing?.id) return;
-        try {
-          await api.workDecisionOverride(routing.id, { executorId, reason });
-          setRouting({ ...routing, chosenExecutor: executorId });
-        } catch (cause) { setError((cause as Error).message); }
-      }} onRemember={async executorId => {
-        if (!projectId) { setError('先打开一个工作文件夹，才能记住这次选择。'); return; }
-        try {
-          await api.workRememberRouting(projectId, { domain: analysis?.domain || 'general', deliverable: analysis?.deliverable, executorId });
-        } catch (cause) { setError((cause as Error).message); }
-      }} />
-      {autoDecision?.decision === 'apply' && autoDecision.action && <p className="sa-inline-note" aria-label="自动选择">已按已确认规则自动选择 {executorsNameOf(agents, autoDecision.action)}{typeof autoDecision.confidence === 'number' ? `（置信度 ${Math.round(autoDecision.confidence * 100)}%）` : ''}，可继续修改步骤或创建后在运行详情撤销。</p>}
-      {autoDecision?.decision === 'suggest' && autoDecision.action && <p className="sa-inline-note" aria-label="决策建议">规则建议优先 {executorsNameOf(agents, autoDecision.action)}（仅建议，未改动步骤）。</p>}
-      <div className="sa-plan-steps">{steps.map((step, index) => {
-        const checklist = checklistOf(step);
-        const deliverables = step.contract?.deliverables || [];
-        return <div className="sa-plan-step" key={index}>
-          <span className="sa-plan-index">{index + 1}</span>
-          <select value={step.executorId} onChange={event => update(index, { executorId: event.target.value })} aria-label={`第${index + 1} 步执行器`}>{targets.length ? targets.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>) : <option value="">没有可用执行器</option>}</select>
-          <input value={step.text} onChange={event => update(index, { text: event.target.value })} placeholder={index === 0 ? '第一步做什么' : '下一步做什么'} aria-label={`第${index + 1} 步说明`} />
-          {isWindowAgent(step.executorId) && <select value={step.windowHandle} onChange={event => update(index, { windowHandle: event.target.value })} aria-label={`第${index + 1} 步窗口`}><option value="">选择窗口</option>{windows.map(item => <option key={item.id} value={item.id}>{item.process} · {item.title}</option>)}</select>}
-          {index > 0 && <input className="sa-plan-deps" value={step.dependsOn.map(item => item + 1).join(',')} onChange={event => update(index, { dependsOn: parseDependencies(event.target.value, index) })} placeholder="依赖 1,2" aria-label={`第${index + 1} 步依赖`} />}
-          {steps.length > 2 && <button type="button" className="sa-icon" aria-label={`删除第${index + 1} 步`} onClick={() => removeStep(index)}><X size={15} /></button>}
-          {(step.verify || checklist.length > 0 || deliverables.length > 0 || step.dropped.length > 0) && <div className="sa-plan-step-extra">
-            {step.verify && <div className="sa-plan-verify">
-              <label className="sa-field"><span>验收命令</span><input value={step.verify.command} disabled={step.verifyOff} onChange={event => update(index, { verify: { ...step.verify!, command: event.target.value } })} aria-label={`第${index + 1} 步验收命令`} /></label>
-              <label className="sa-plan-auto"><input type="checkbox" checked={step.verifyOff} onChange={event => update(index, { verifyOff: event.target.checked })} /><span>不跑命令，只查产物</span></label>
-            </div>}
-            {checklist.length > 0 && <div><span className="sa-plan-extra-title">完成清单</span><ul className="sa-plan-checklist">{checklist.map((item, itemIndex) => <li key={item}><label><input type="checkbox" checked onChange={() => apply(index, draft => dropChecklistItem(draft, itemIndex))} /><span>{item}</span></label></li>)}</ul></div>}
-            {step.dropped.map(item => <div className="sa-plan-drop-reason" key={item.text}>
-              <span>「{item.text}」不适用</span>
-              <input value={item.reason} onChange={event => apply(index, draft => setDropReason(draft, item.text, event.target.value))} placeholder="必填原因，会写进约束" aria-label={`${item.text} 不适用的原因`} />
-              <button type="button" className="sa-link" onClick={() => apply(index, draft => restoreChecklistItem(draft, item.text))}>恢复</button>
-            </div>)}
-            {deliverables.length > 0 && <p className="sa-inline-note">必须落盘：{deliverables.join('、')}</p>}
-          </div>}
-        </div>;
-      })}</div>
-      <div className="sa-plan-form-foot">
-        <button type="button" className="sa-button" disabled={steps.length >= 5} onClick={() => setSteps(previous => [...previous, { ...emptyPlanStep(defaultExecutor), dependsOn: previous.length ? [previous.length - 1] : [] }])}>添加一步</button>
-        <span className="sa-inline-note">最多 5 步；无依赖步骤可并行，依赖满足后自动开始。</span>
-      </div>
-      {rulesEnabled && changedFromSuggestion && rememberAction && rememberState === 'idle' && <div className="sa-inline-note sa-plan-remember" aria-label="记住这个选择">
-        <span>已调整计划的执行器或步骤，要记住这个选择吗？</span>
-        {projectId && <button type="button" className="sa-link" onClick={() => void rememberChoice('project')}>仅这个项目</button>}
-        <button type="button" className="sa-link" onClick={() => void rememberChoice('all')}>所有项目</button>
-        <button type="button" className="sa-link" onClick={() => void rememberChoice('none')}>仅这次</button>
-      </div>}
-      {rememberState === 'saved' && <p className="sa-inline-note">已记住这个选择，下次规划会优先参考 {rememberAction}。</p>}
-      {error && <p className="sa-error-text" role="alert">{error}</p>}
-      <label className="sa-plan-auto"><input type="checkbox" checked={autoRun} onChange={event => setAutoRun(event.target.checked)} /><span>创建后自动执行（关掉就每一步都等你确认；权限与预算限制不变）</span></label>
-      <div className="sa-plan-actions"><button type="button" className="sa-button" onClick={close}>取消</button><button type="submit" className="sa-button sa-primary" disabled={busy || !targets.length}>{busy ? '创建中…' : autoRun ? '创建并执行' : '创建计划'}</button></div>
-    </form>
-  </Modal>;
 }

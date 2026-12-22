@@ -91,7 +91,7 @@ test('文件树与坞内预览：类型矩阵、宽度联动、远程离线与�
 
   const rail = page.locator('.sa-workbench');
   await expect(rail).toBeVisible();
-  await rail.getByRole('tab', { name: /^文件/ }).click();
+  await rail.getByRole('tab', { name: /^产物/ }).click();
   await expect(rail.getByText('本轮产物')).toBeVisible();
   await expect(rail.getByText('项目文件')).toBeVisible();
   await expect(rail.getByRole('treeitem', { name: /README\.md/ })).toBeVisible();
@@ -114,9 +114,9 @@ test('文件树与坞内预览：类型矩阵、宽度联动、远程离线与�
   await expect.poll(() => widthOf(page)).toBe(300);
   await expect(rail.getByRole('treeitem', { name: /guide\.md/ })).toBeVisible();
 
-  // 切走再切回文件 tab，目录展开状态不丢。
-  await rail.getByRole('tab', { name: /^任务/ }).click();
-  await rail.getByRole('tab', { name: /^文件/ }).click();
+  // 切走再切回产物 tab，目录展开状态不丢。
+  await rail.getByRole('tab', { name: '上下文' }).click();
+  await rail.getByRole('tab', { name: /^产物/ }).click();
   await expect(rail.getByRole('treeitem', { name: /guide\.md/ })).toBeVisible();
 
   // 图片、PDF、不支持类型。

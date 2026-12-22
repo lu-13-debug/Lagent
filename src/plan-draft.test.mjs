@@ -83,3 +83,22 @@ test('空步骤说明回落到计划目标，旧行为不变', () => {
   const [step] = buildPlanPayload([{ ...emptyPlanStep('model'), text: '' }], options);
   assert.equal(step.text, '修登录页');
 });
+
+test('草稿带版本写入与恢复；损坏、版本不符或空步骤回退 null', async () => {
+  const { PLAN_DRAFT_VERSION, draftFromStorage, draftToStorage, planDraftStorageKey } = await import('./plan-draft.ts');
+  const step = { ...emptyPlanStep('codex'), text: '修复 CI', dependsOn: [0], contract: { objective: '通过测试', acceptance: ['测试通过'], deliverables: ['src/a.ts'] } };
+  const raw = draftToStorage({ id: 'd1', projectId: 'proj-a', goal: '修 CI', autoRun: false, suggestionId: 's1', steps: [step] });
+  const parsed = JSON.parse(raw);
+  assert.equal(parsed.version, PLAN_DRAFT_VERSION);
+  const restored = draftFromStorage(raw);
+  assert.equal(restored.goal, '修 CI');
+  assert.equal(restored.autoRun, false);
+  assert.equal(restored.projectId, 'proj-a');
+  assert.equal(restored.suggestionId, 's1');
+  assert.equal(restored.steps[0].text, '修复 CI');
+  assert.deepEqual(restored.steps[0].contract.acceptance, ['测试通过']);
+  assert.equal(draftFromStorage('{bad json'), null);
+  assert.equal(draftFromStorage(JSON.stringify({ ...parsed, version: 999 })), null);
+  assert.equal(draftFromStorage(JSON.stringify({ ...parsed, steps: [] })), null);
+  assert.match(planDraftStorageKey('proj-a', 'd1'), /^lagent\.plan\.draft\.v1\.proj-a\.d1$/);
+});

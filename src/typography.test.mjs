@@ -31,13 +31,13 @@ test('shell typography keeps 12px for badges and 13/14 for meta/body', () => {
   const shell = postcss.parse(fs.readFileSync('src/superagent.css', 'utf8'));
   const values = {};
   shell.walkRules('.sa-shell', rule => rule.walkDecls(decl => { values[decl.prop] = decl.value; }));
-  assert.equal(values['--sa-fs-badge'], '12px');
-  assert.equal(values['--sa-fs-2xs'], '13px');
-  assert.equal(values['--sa-fs-xs'], '13px');
-  assert.equal(values['--sa-fs-sm'], '14px');
-  assert.equal(values['--sa-fs-base'], '15px');
-  assert.equal(values['--sa-fs-md'], '15px');
-  assert.equal(values['--sa-fs-lg'], '16px');
+  assert.equal(values['--sa-fs-badge'], 'var(--fs-12)');
+  assert.equal(values['--sa-fs-2xs'], 'var(--fs-13)');
+  assert.equal(values['--sa-fs-xs'], 'var(--fs-13)');
+  assert.equal(values['--sa-fs-sm'], 'var(--fs-14)');
+  assert.equal(values['--sa-fs-base'], 'var(--fs-15)');
+  assert.equal(values['--sa-fs-md'], 'var(--fs-15)');
+  assert.equal(values['--sa-fs-lg'], 'var(--fs-16)');
   shell.walkDecls('font-size', decl => {
     if (isPrint(decl)) return;
     assert.doesNotMatch(decl.value, /^1[01]px$/, `${decl.parent.selector} 不应使用小字号`);

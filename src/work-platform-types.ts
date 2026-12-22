@@ -91,6 +91,7 @@ export type WorkWidgetPlacement = { id: string; size: string; order: number };
 export type WorkSessionActionsStatus = {
   enabled: boolean; flag: string; schema: string; archiveCount: number; taskRefCount: number;
   localOpenAvailable: boolean; projectSettingsEnabled: boolean;
+  handoffCount?: number; handoffTargets?: string[];
   defaults: { rulesSyncEnabled: boolean; defaultExecutorId: string; archivedFilter: string };
 };
 export type WorkProjectSessionSettings = {
@@ -110,4 +111,30 @@ export type WorkExternalSessionTaskResult = {
   ticket: { id: string; status?: string; title?: string; executor?: string } | null;
   tickets: { id: string; status?: string }[];
   conversationId: string | null; autoRun: false; note: string;
+};
+/** 项目只读 Git 状态：远程项目、非 Git 或命令失败时字段为 null/空，不编造。 */
+export interface WorkProjectGitStatus {
+  projectId: string;
+  available: boolean;
+  isGit: boolean | null;
+  branch: string;
+  head: string;
+  dirty: boolean | null;
+  changedFiles: number | null;
+  additions: number | null;
+  deletions: number | null;
+  files: string[];
+  reason: string;
+  updatedAt: string;
+}
+export type WorkSessionHandoffPreview = {
+  enabled: boolean; preview: true; sessionId: string; sourceAgentId: string; targetExecutorId: string;
+  project: { id: string; name: string; path: string }; title: string; summary: string; note: string;
+};
+export type WorkSessionHandoffResult = {
+  enabled: boolean; preview: false;
+  handoff: { id: string; sessionId: string; targetExecutorId: string; projectId: string; chatId: string; ticketId: string; createdAt: string };
+  chat: { id: string; projectId: string; title: string; executorId: string };
+  ticket: { id: string; status?: string } | null; tickets: { id: string; status?: string }[];
+  conversationId: string | null; autoRun: false; summary: string; note: string;
 };

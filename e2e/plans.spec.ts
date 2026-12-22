@@ -28,7 +28,8 @@ test('多步计划一次性创建并按步骤展示', async ({ page }) => {
   await page.route('**/api/work/events', route => route.abort());
   await page.route('**/api/work/bootstrap', route => route.fulfill({ json: bootstrap }));
   await page.route('**/api/work/tickets/p-0', route => route.fulfill({ json: { ticket: step0, assignments: [], reports: [], team: null } }));
-  await page.route('**/api/work/plans', async route => {
+  await page.route(/\/api\/work\/plans(?:\?.*)?$/, async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { plans: [plan] } });
     created.push(route.request().postDataJSON());
     await route.fulfill({ status: 201, json: { plan } });
   });
@@ -41,19 +42,29 @@ test('多步计划一次性创建并按步骤展示', async ({ page }) => {
   await page.getByRole('button', { name: /Codex CLI/ }).first().click();
   await page.getByRole('button', { name: '手动编排多步计划', exact: true }).click();
 
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('默认一路跑完');
-  await dialog.getByLabel('计划目标').fill('修复 CI 失败');
-  await dialog.getByRole('button', { name: 'AI 帮我规划' }).click();
-  await expect(dialog.getByLabel('第1 步说明')).toHaveValue('检查 CI');
-  await expect(dialog.getByLabel('第2 步说明')).toHaveValue('修复失败项');
-  await expect(dialog.getByLabel('第2 步依赖')).toHaveValue('1');
-  await dialog.getByRole('button', { name: '创建并执行' }).click();
+  // 整页编辑器而不是弹窗；默认 2 步，可添加至 8 步。
+  await expect(page).toHaveURL(/view=plan-new/);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '新建计划', exact: true })).toBeVisible();
+  await expect(page.locator('.plan-editor-step')).toHaveCount(2);
+  await page.getByLabel('计划目标').fill('修复 CI 失败');
+  await page.getByRole('button', { name: 'AI 帮我规划' }).click();
+  await expect(page.getByLabel('第1 步说明')).toHaveValue('检查 CI');
+  await expect(page.getByLabel('第2 步说明')).toHaveValue('修复失败项');
+  await expect(page.getByRole('button', { name: /移除依赖第 1 步/ })).toBeVisible();
+  await page.getByRole('button', { name: '创建并执行' }).click();
 
   await expect.poll(() => created.length).toBe(1);
   expect(created[0].goal).toBe('修复 CI 失败');
   expect(created[0].steps).toHaveLength(2);
   expect(created[0].steps[1].dependsOn).toEqual([0]);
+  // 创建后跳到计划详情页。
+  await expect(page).toHaveURL(/view=plan/);
+  await expect(page).toHaveURL(/plan=plan-1/);
+  await expect(page.getByRole('heading', { name: '修复 CI 失败', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: '步骤时间线' })).toBeVisible();
+  await expect(page.getByText('检查 CI', { exact: true })).toBeVisible();
+  await expect(page.getByText('修复失败项', { exact: true })).toBeVisible();
 });
 
 test('失败计划可以在详情里重新规划剩余步骤', async ({ page }) => {
@@ -90,17 +101,18 @@ test('失败计划可以在详情里重新规划剩余步骤', async ({ page }) 
     await route.fulfill({ status: 201, json: { plan: nextPlan, previousPlanId: failedPlan.id } });
   });
   await page.route('**/api/work/plans/plan-old', route => route.fulfill({ json: { plan: failedPlan, tickets: [step0, failedTicket] } }));
+  await page.route('**/api/work/plans/plan-new', route => route.fulfill({ json: { plan: nextPlan, tickets: [nextPlan.steps[0]] } }));
 
-  await page.goto('/');
-  // 唯一一条失败工单会被工作台自动选中，直接从它的详情打开计划。
-  await page.getByRole('button', { name: '计划第 2/2 步' }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('检查 CI');
-  await dialog.getByRole('button', { name: '重新规划剩余步骤' }).click();
-  await dialog.getByLabel('失败或要调整的原因（可选）').fill('先核对接口地址');
-  await dialog.getByRole('button', { name: '生成新计划' }).click();
+  // 深链直接打开失败计划详情。
+  await page.goto('/?view=plan&plan=plan-old');
+  await expect(page.getByRole('heading', { name: '修复 CI 失败', exact: true })).toBeVisible();
+  await expect(page.getByText('检查 CI', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '重新规划剩余步骤' }).click();
+  await page.getByLabel('失败或要调整的原因（可选）').fill('先核对接口地址');
+  await page.getByRole('button', { name: '生成新计划' }).click();
 
-  await expect(dialog).toContainText('核对接口地址后重试');
+  await expect(page).toHaveURL(/plan=plan-new/);
+  await expect(page.getByRole('heading', { name: '核对接口地址后重试' })).toBeVisible();
   await expect.poll(() => posted?.reason).toBe('先核对接口地址');
 });
 
@@ -132,13 +144,12 @@ test('已被重规划的计划提供「查看后继计划」入口', async ({ pa
   await page.route('**/api/work/plans/plan-old', route => route.fulfill({ json: { plan: oldPlan, tickets: [step0, oldTicket] } }));
   await page.route('**/api/work/plans/plan-new', route => route.fulfill({ json: { plan: nextPlan, tickets: [nextPlan.steps[0]] } }));
 
-  await page.goto('/');
-  await page.getByRole('button', { name: '计划第 2/2 步' }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('检查 CI');
-  await dialog.getByRole('button', { name: '查看后继计划' }).click();
-  await expect(dialog).toContainText('修复 CI 失败（后继）');
-  await expect(dialog).toContainText('核对接口地址后重试');
+  await page.goto('/?view=plan&plan=plan-old');
+  await expect(page.getByRole('heading', { name: '修复 CI 失败', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '查看后继计划' }).click();
+  await expect(page).toHaveURL(/plan=plan-new/);
+  await expect(page.getByRole('heading', { name: '修复 CI 失败（后继）', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '核对接口地址后重试' })).toBeVisible();
 });
 
 test('重规划开关未开启时，失败计划详情没有重规划入口', async ({ page }) => {
@@ -162,10 +173,9 @@ test('重规划开关未开启时，失败计划详情没有重规划入口', as
   await page.route('**/api/work/tickets/p-fail-off', route => route.fulfill({ json: { ticket: failedTicket, assignments: [], reports: [], team: null } }));
   await page.route('**/api/work/plans/plan-off', route => route.fulfill({ json: { plan: failedPlan, tickets: [step0, failedTicket] } }));
 
-  await page.goto('/');
-  await page.getByRole('button', { name: '计划第 2/2 步' }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('检查 CI');
-  await expect(dialog.getByRole('button', { name: '重新规划剩余步骤' })).toHaveCount(0);
+  await page.goto('/?view=plan&plan=plan-off');
+  await expect(page.getByRole('heading', { name: '修复 CI 失败', exact: true })).toBeVisible();
+  await expect(page.getByText('检查 CI', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '重新规划剩余步骤' })).toHaveCount(0);
 });
 

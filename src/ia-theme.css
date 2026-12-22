@@ -54,24 +54,25 @@
   --sa-shadow-lg: 0 18px 48px -24px rgb(18 23 27 / .22);
   --sa-ring: 0 0 0 3px color-mix(in srgb, var(--sa-ia-accent) 18%, transparent);
 
-  --sa-fs-badge: 12px;
-  --sa-fs-2xs: 13px;
-  --sa-fs-xs: 13px;
-  --sa-fs-sm: 14px;
-  --sa-fs-base: 15px;
-  --sa-fs-md: 15px;
-  --sa-fs-lg: 16px;
-  --sa-fs-xl: 18px;
-  --sa-fs-2xl: 24px;
-  --sa-fs-3xl: 31px;
-  --sa-fs-display: 31px;
+  /* 只引用 appearance.css 的全局刻度，不再复制一份字号与圆角。 */
+  --sa-fs-badge: var(--fs-12);
+  --sa-fs-2xs: var(--fs-13);
+  --sa-fs-xs: var(--fs-13);
+  --sa-fs-sm: var(--fs-14);
+  --sa-fs-base: var(--fs-15);
+  --sa-fs-md: var(--fs-15);
+  --sa-fs-lg: var(--fs-16);
+  --sa-fs-xl: var(--fs-20);
+  --sa-fs-2xl: var(--fs-24);
+  --sa-fs-3xl: var(--fs-24);
+  --sa-fs-display: var(--fs-display);
 
-  --sa-r-xs: 6px;
-  --sa-r-sm: 8px;
-  --sa-r-md: 10px;
-  --sa-r-lg: 12px;
-  --sa-r-xl: 16px;
-  --sa-r-full: 999px;
+  --sa-r-xs: var(--r-xs);
+  --sa-r-sm: var(--r-sm);
+  --sa-r-md: var(--r-md);
+  --sa-r-lg: var(--r-lg);
+  --sa-r-xl: var(--r-xl);
+  --sa-r-full: var(--r-full);
 
   --sa-topbar: 52px;
   --sa-ease: cubic-bezier(.2, .8, .2, 1);

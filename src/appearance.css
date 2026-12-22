@@ -45,6 +45,13 @@ html[data-theme] {
   --muted: var(--text-2); --faint: var(--text-3); --border: var(--line);
   /* 3.0 结构：图标轨 + 会话栏 / 主区 / 检查器；圆角只给控件与容器。 */
   --sidebar: 252px; --panel: 360px; --radius: 10px;
+  /* 桌面设计底座：间距 4/8/12/16/24/32、单一字号阶梯、同心圆角 4/8/12/16/20/24 + full。 */
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px;
+  --r-xs: 4px; --r-sm: 8px; --r-md: 12px; --r-lg: 16px; --r-xl: 20px; --r-2xl: 24px; --r-full: 999px;
+  --fs-12: 12px; --fs-13: 13px; --fs-14: 14px; --fs-15: 15px; --fs-16: 16px; --fs-20: 20px; --fs-24: 24px;
+  --fs-display: clamp(28px, 3vw, 36px);
+  --font-sans: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", "Cascadia Code", "SF Mono", Consolas, "Liberation Mono", monospace;
   color: var(--text-1); background: var(--surface-0);
 }
 @media (max-width: 1270px) { html[data-theme] { --sidebar: 224px; --panel: 320px; } }

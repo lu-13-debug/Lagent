@@ -4,6 +4,7 @@ import { api } from '../api';
 import type { WorkAgentBundle, WorkDecisionRule, WorkEval, WorkImChannel, WorkImConfig, WorkLibraryPreview, WorkLibrarySync, WorkLiveSession, WorkMarketRemote, WorkMcpResource, WorkMcpResourceRead, WorkMcpServer, WorkProject, WorkRoutine, WorkRoutineKind, WorkRoutineSchedule, WorkRouting, WorkTaskAnalysis, WorkTeamRoom, WorkWorkflow, WorkWorkflowStep } from '../superagent';
 import { RoutingCard } from '../RoutingCard';
 import { Modal, Spinner } from './ui';
+import { Tabs } from '../ui';
 import { AsyncRegion } from './AsyncRegion';
 import { STATUS_LABELS } from '../status';
 import { buildBeijingDateSchedule, defaultRoutineDate, formatWallClock } from '../routine-time';
@@ -62,7 +63,13 @@ export function WorkOpsPanel({ projects, executors, windows, notify }: { project
   return <article className="sa-card sa-ops-card" id="p1-ops">
     <div className="sa-section-head"><h2><Sparkles size={16} />协作与自动化</h2><span className="sa-tag">P1</span></div>
     {panelError && <p className="sa-error-text sa-ops-banner" role="alert"><span>{panelError}</span><button type="button" className="sa-link" onClick={() => setPanelError('')}>关闭</button></p>}
-    <div className="sa-ops-tabs" role="tablist">{TABS.map(item => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={tab === item.id ? 'is-on' : ''} onClick={() => setTab(item.id)}><item.icon size={14} />{item.label}</button>)}</div>
+    <Tabs
+      className="sa-ops-tabs"
+      label="协作与自动化分区"
+      value={tab}
+      onChange={setTab}
+      options={TABS.map(item => ({ value: item.id, label: <><item.icon size={14} />{item.label}</> }))}
+    />
     {projects.length > 1 && <label className="sa-ops-project">项目<select value={projectId} onChange={event => setProjectId(event.target.value)}>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>}
     <DecisionRulesBar projectId={projectId} notify={notifyPanel} />
     <div className="sa-ops-body">

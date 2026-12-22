@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import type { WorkModelGatewayState } from '../api';
+import { PageHeader } from '../ui';
 
 type LedgerSyncResult = Awaited<ReturnType<typeof api.workLedgerGitSync>>;
 
@@ -114,7 +115,7 @@ export function ModelAccessPanel({ notify }: { notify: (text: string, error?: bo
 
   if (gateway && !gateway.enabled) {
     return <section className="sa-page">
-      <header className="sa-page-head"><div><p className="sa-eyebrow">内置模型网关</p><h1>模型接入</h1><p>用 Lagent 里已保存的模型凭据，对外提供 OpenAI / Anthropic 兼容接口。</p></div></header>
+      <PageHeader eyebrow="内置模型网关" title="模型接入" description="用 Lagent 里已保存的模型凭据，对外提供 OpenAI / Anthropic 兼容接口。" />
       <div className="sa-card">
         <h2>模型接入未开启</h2>
         <p>在服务端设置 <code>LAGENT_MODEL_ACCESS=1</code> 并重启后可用。Lagent 不会自动修改 <code>~/.claude/settings.json</code> 或 <code>~/.codex/config.toml</code>。</p>
@@ -127,10 +128,12 @@ export function ModelAccessPanel({ notify }: { notify: (text: string, error?: bo
   const profilesByUsage = Object.entries(stats?.byProfile || {});
 
   return <section className="sa-page">
-    <header className="sa-page-head">
-      <div><p className="sa-eyebrow">内置模型网关</p><h1>模型接入</h1><p>复用「模型与 API」中的凭据与配置档，对外提供兼容端点；CLI 工具只需填地址和网关密钥，不会改写任何全局配置。</p></div>
-      <button type="button" className="sa-button" onClick={() => void load()}>刷新</button>
-    </header>
+    <PageHeader
+      eyebrow="内置模型网关"
+      title="模型接入"
+      description="复用「模型与 API」中的凭据与配置档，对外提供兼容端点；CLI 工具只需填地址和网关密钥，不会改写任何全局配置。"
+      actions={<button type="button" className="sa-button" onClick={() => void load()}>刷新</button>}
+    />
     {error && <p className="sa-error-text" role="alert">{error}</p>}
 
     <div className="sa-card-grid">

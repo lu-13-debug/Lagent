@@ -41,7 +41,8 @@ test('项目简报能展示并保存未解问题、下一步与验收命令', as
 
   await page.goto('/');
   await page.getByRole('button', { name: '项目', exact: true }).click();
-  await page.getByRole('button', { name: /变更档案/ }).click();
+  await page.locator('.pj-card').filter({ hasText: 'lagent' }).getByRole('button', { name: '进入项目' }).click();
+  await page.getByRole('tab', { name: /变更档案/ }).click();
 
   await expect(page.getByPlaceholder('等待确认的取舍、已知风险')).toHaveValue('是否删掉旧分析工作台');
   await expect(page.getByPlaceholder('接手的人先做什么')).toHaveValue('统一两套状态词');
@@ -58,10 +59,10 @@ test('项目简报能展示并保存未解问题、下一步与验收命令', as
   expect(saved?.nextSteps).toEqual(['统一两套状态词', '补 eval 集']);
   expect(saved?.verifyCommands).toEqual(['npm test', 'npm run build']);
 
-  await page.getByRole('button', { name: /概览/ }).click();
+  await page.getByRole('tab', { name: /概览/ }).click();
   await expect(page.getByText('现在做到哪')).toBeVisible();
   await expect(page.getByText('产物文件')).toBeVisible();
 
-  await page.locator('#sa-main').getByRole('button', { name: '产物', exact: true }).click();
+  await page.locator('#sa-main').getByRole('tab', { name: '产物', exact: true }).click();
   await expect(page.getByText('src/App.tsx')).toBeVisible();
 });

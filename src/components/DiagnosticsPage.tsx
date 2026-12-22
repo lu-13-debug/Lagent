@@ -5,6 +5,7 @@ import type { WorkEnvironment, WorkEvalEnvironment } from '../superagent';
 import { AsyncRegion } from './AsyncRegion';
 import { DiagnosticsCard } from './DiagnosticsCard';
 import { EvalReportsPanel } from './EvalReportsPanel';
+import { PageHeader } from '../ui';
 
 // 独立运行诊断页：服务状态、环境能力和评测结果放在同一处，
 // 不用再进设置里翻卡片；所有数据只读，不触发任何执行。
@@ -30,14 +31,12 @@ export function DiagnosticsPage() {
   useEffect(() => { void load(); }, []);
 
   return <section className="sa-page sa-diagnostics-page">
-    <header className="sa-page-head">
-      <div>
-        <p className="sa-eyebrow">运行与质量</p>
-        <h1>运行诊断</h1>
-        <p>服务状态、环境能力与评测结果；只有聚合计数，不含任务原文。</p>
-      </div>
-      <button type="button" className="sa-button" disabled={loading} onClick={() => void load()}><RefreshCw size={14} className={loading ? 'sa-spin' : ''} />刷新</button>
-    </header>
+    <PageHeader
+      eyebrow="运行与质量"
+      title="运行诊断"
+      description="服务状态、环境能力与评测结果；只有聚合计数，不含任务原文。"
+      actions={<button type="button" className="sa-button" disabled={loading} onClick={() => void load()}><RefreshCw size={14} className={loading ? 'sa-spin' : ''} />刷新</button>}
+    />
 
     <DiagnosticsCard />
 

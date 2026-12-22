@@ -10,7 +10,7 @@ test('AI 规划可以把窗口 Agent 作为步骤目标', async ({ page }) => {
     agents: [{ id: 'window', name: '窗口 Agent', kind: 'tool', status: 'available', capabilities: ['window'] }],
     policy: { mode: 'personal', allowedExecutors: ['window'] }
   } }));
-  await page.route('**/api/work/plans', route => route.fulfill({ status: 201, json: { plan: { id: 'p', goal: 'x', status: 'active', autoRun: false, currentStep: 0, totalSteps: 2, steps: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() } } }));
+  await page.route(/\/api\/work\/plans(?:\?.*)?$/, route => route.fulfill({ status: 201, json: { plan: { id: 'p', goal: 'x', status: 'active', autoRun: false, currentStep: 0, totalSteps: 2, steps: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() } } }));
   await page.route('**/api/work/plans/suggest', route => route.fulfill({ json: { steps: [
     { executorId: 'window', text: '继续执行', executorInput: { handle: 42, process: 'Codex', submit: true } },
     { executorId: 'window', text: '读取结果', executorInput: { handle: 42, process: 'Codex', submit: true }, dependsOn: [0] }
@@ -20,10 +20,11 @@ test('AI 规划可以把窗口 Agent 作为步骤目标', async ({ page }) => {
   await page.getByRole('button', { name: '多 Agent', exact: true }).click();
   await page.getByRole('button', { name: /窗口 · Codex/ }).first().click();
   await page.getByRole('button', { name: '手动编排多步计划', exact: true }).click();
-  const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('计划目标').fill('让 Codex 继续');
-  await dialog.getByRole('button', { name: 'AI 帮我规划' }).click();
-  await expect(dialog.getByLabel('第1 步窗口')).toHaveValue('42');
-  await expect(dialog.getByLabel('第2 步窗口')).toHaveValue('42');
-  await expect(dialog.getByLabel('第1 步说明')).toHaveValue('继续执行');
+  await expect(page).toHaveURL(/view=plan-new/);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByLabel('计划目标').fill('让 Codex 继续');
+  await page.getByRole('button', { name: 'AI 帮我规划' }).click();
+  await expect(page.getByLabel('第1 步窗口')).toHaveValue('42');
+  await expect(page.getByLabel('第2 步窗口')).toHaveValue('42');
+  await expect(page.getByLabel('第1 步说明')).toHaveValue('继续执行');
 });

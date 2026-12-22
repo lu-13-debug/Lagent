@@ -12,6 +12,7 @@ import './accounts.css';
 import './appearance-overrides.css';
 import './concise-theme.css';
 import './async-region.css';
+import './ui-primitives.css';
 
 export default function DesktopEntry() {
   return <Entry />;

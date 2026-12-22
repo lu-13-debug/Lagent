@@ -107,7 +107,7 @@ test('从项目页打开对话时不会被最近工单抢占', async ({ page }) 
   await page.route('**/api/work/conversations/conv-1', route => route.fulfill({ json: { conversation: conversationDetail('conv-1', '主对话', '修复登录接口'), tickets: [chatTicket] } }));
 
   await page.goto('/?view=projects&project=p1');
-  await page.getByRole('button', { name: '对话', exact: true }).click();
+  await page.getByRole('tab', { name: '对话', exact: true }).click();
   await page.locator('.pj-chat').filter({ hasText: '主对话' }).click();
 
   await expect(page.getByRole('heading', { name: '主对话' })).toBeVisible();

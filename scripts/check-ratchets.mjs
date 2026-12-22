@@ -23,8 +23,23 @@ function walk(directory, files = []) {
   return files;
 }
 
+function walkCss(directory, files = []) {
+  let entries;
+  try { entries = readdirSync(directory, { withFileTypes: true }); }
+  catch { return files; }
+  for (const entry of entries) {
+    if (SKIP_DIRS.has(entry.name) || entry.name.startsWith('.smoke-')) continue;
+    const target = path.join(directory, entry.name);
+    if (entry.isDirectory()) walkCss(target, files);
+    else if (entry.name.endsWith('.css')) files.push(target);
+  }
+  return files;
+}
+
 const sourceFiles = SOURCE_ROOTS.flatMap(name => walk(path.join(root, name)));
+const cssFiles = walkCss(path.join(root, 'src'));
 const relative = file => path.relative(root, file).replaceAll('\\', '/');
+const desktopCssFiles = cssFiles.filter(file => !relative(file).startsWith('src/mobile/'));
 const read = file => readFileSync(file, 'utf8');
 // 与 `wc -l` 一致：末行没有换行符也算一行。
 const lineCount = file => {
@@ -67,6 +82,36 @@ const ratchets = [
     description: 'HTTP 路由层里的同步文件操作数',
     baseline: Number(readBaseline('sync-fs-in-routes-baseline.txt')),
     measure: () => countLines(ROUTE_LAYER, SYNC_FS)
+  },
+  {
+    name: 'css-lines-total',
+    description: 'src 下 CSS 总行数',
+    baseline: Number(readBaseline('css-lines-total-baseline.txt')),
+    measure: () => cssFiles.reduce((sum, file) => sum + lineCount(file), 0)
+  },
+  {
+    name: 'files-over-1000-css',
+    description: '超过 1000 行的 CSS 文件数',
+    baseline: Number(readBaseline('files-over-1000-css-baseline.txt')),
+    measure: () => cssFiles.filter(file => lineCount(file) > 1000).length
+  },
+  {
+    name: 'superagent-css-lines',
+    description: 'src/superagent.css 行数（新样式应拆到独立文件，不再增长）',
+    baseline: Number(readBaseline('superagent-css-lines-baseline.txt')),
+    measure: () => lineCount(path.join(root, 'src', 'superagent.css'))
+  },
+  {
+    name: 'desktop-css-lines',
+    description: 'src 下桌面 CSS 总行数（不含 src/mobile）',
+    baseline: Number(readBaseline('desktop-css-lines-baseline.txt')),
+    measure: () => desktopCssFiles.reduce((sum, file) => sum + lineCount(file), 0)
+  },
+  {
+    name: 'css-files',
+    description: 'src 下 CSS 文件数（不再新增杂物 CSS 文件）',
+    baseline: Number(readBaseline('css-files-baseline.txt')),
+    measure: () => cssFiles.length
   },
   {
     name: 'exec-file-outside-adapter',
