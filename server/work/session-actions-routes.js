@@ -7,6 +7,7 @@ export function registerSessionActionsRoutes(app, { actions } = {}) {
   app.post('/api/work/session-actions/archive', handle((req, res) => res.json(actions.archive(bodyOf(req)))));
   app.post('/api/work/session-actions/open-location', handle((req, res) => res.json(actions.openLocation(bodyOf(req)))));
   app.post('/api/work/session-actions/new-task', handle((req, res) => res.json(actions.createTask(bodyOf(req)))));
+  app.post('/api/work/session-actions/handoff', handle((req, res) => res.json(actions.handoff(bodyOf(req)))));
   app.get('/api/work/projects/:id/session-settings', handle((req, res) => res.json(actions.projectSettings(req.params.id))));
   app.put('/api/work/projects/:id/session-settings', handle((req, res) => res.json(actions.projectSettings(req.params.id, bodyOf(req)))));
 }

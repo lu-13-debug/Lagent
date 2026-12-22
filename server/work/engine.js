@@ -59,7 +59,7 @@ import { bibleContextFor } from './project-bible.js';
 import { skillCaptureContextFor, skillCaptureExport } from './skill-capture.js';
 import { recordTicketUsage, summarizeUsage, checkTokenBudget, ticketTokensUsed } from './usage.js';
 import { conversationUsage } from './conversation-usage.js'; import { backfillConversationEntries } from './conversation-backfill.js';
-import { createPlanLifecycle } from './plan-replan.js';
+import { createPlanLifecycle } from './plan-replan.js'; import { createPlanEventLog, diffPlanTicketEvents } from './plan-events.js'; import { normalizePlanListOptions } from './plan-query.js';
 import * as teamwork from './teamwork.js';
 const now = () => new Date().toISOString();
 // 汇总提示词可能超过执行器上限；按字符截断，保留尾部说明。
@@ -95,7 +95,7 @@ const normalizeCommandSettings = value => {
   return Object.keys(settings).length ? settings : null;
 };
 export function createWorkEngine(store, executor, publish = () => {}, options = {}) {
-  const db = workStore(store, publish, { runEvents: options.runEvents || null }); const decisionMemory = createDecisionMemory({ store, env: options.env || process.env, ownerId: options.ownerId || 'local' }); const decisionLog = decisionMemory.log; const decisionPolicy = createDecisionPolicy({ store, env: options.env || process.env, ownerId: options.ownerId || 'local', log: decisionMemory.log, rules: decisionMemory.rules }); const decisionMcp = createDecisionMcp({ env: options.env || process.env, log: decisionMemory.log, rules: decisionMemory.rules, ownerId: options.ownerId || 'local' });
+  const db = workStore(store, publish, { runEvents: options.runEvents || null }); const planEvents = options.planEvents === false ? null : (options.planEvents && typeof options.planEvents === 'object' ? options.planEvents : (typeof store?.dbPath === 'string' && store.dbPath ? createPlanEventLog({ dir: options.planEventsDir || path.dirname(store.dbPath) }) : null)); const decisionMemory = createDecisionMemory({ store, env: options.env || process.env, ownerId: options.ownerId || 'local' }); const decisionLog = decisionMemory.log; const decisionPolicy = createDecisionPolicy({ store, env: options.env || process.env, ownerId: options.ownerId || 'local', log: decisionMemory.log, rules: decisionMemory.rules }); const decisionMcp = createDecisionMcp({ env: options.env || process.env, log: decisionMemory.log, rules: decisionMemory.rules, ownerId: options.ownerId || 'local' });
   // 检查点：执行前给项目工作区拍一张可回滚的存档，未注入时整段跳过。
   const checkpoints = options.checkpoints || null;
   // 隔离工作树：项目显式开启 worktree 模式时，任务在独立工作树里跑，主工作区不动。
@@ -732,10 +732,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     const {clientRequestId, command, lastAction, approvalSnapshot, executor, executorInput, projectChatId}=ticket;
     return {id:ticket.id,clientRequestId,command,lastAction,approvalSnapshot,executor,executorInput,projectChatId:projectChatId??null,origin:ticket.origin==='mcp'?'mcp':'ui'};
   };
-  const write = (ticket,...entries) => {
-    db.write([['ticket',publicTicket(ticket)],...entries],controlOf(ticket));
-    return publicTicket(ticket);
-  };
+  const write = (ticket,...entries) => { const previousStatus=db.get('ticket',ticket.id)?.status; db.write([['ticket',publicTicket(ticket)],...entries],controlOf(ticket)); notePlanTicketEvent(ticket,previousStatus); return publicTicket(ticket); };
   const privateTicket = id => ({...get(id),...store.get('work-control',id)});
   const assignments = id => related('assignment',id);
   const latest = id => assignments(id)[0];
@@ -1364,14 +1361,16 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     }
     return get(ticket.id);
   }
-  const publicPlan = plan => planProjection(plan, id => db.get('ticket', id));
+  function emitPlanEvent(type, planId, fields = {}) { if (!planEvents || typeof planId !== 'string' || !planId) return null; try { return planEvents.append({ ...fields, type, planId }); } catch (error) { try { options.onPlanEventError?.(error); } catch { /* 忽略事件错误回调 */ } return null; } }
+  function notePlanTicketEvent(ticket, previousStatus) { if (!planEvents || !ticket || typeof ticket.planId !== 'string' || !ticket.planId || !Number.isSafeInteger(ticket.planStep)) return; const next = ticket.status; if (!next || next === previousStatus) return; const base = { stepId: ticket.id, stepIndex: ticket.planStep, at: ticket.updatedAt || now(), actor: ticket.executor || 'system' }; if (next === 'working') emitPlanEvent('step_started', ticket.planId, { ...base, summary: `第 ${Number.isSafeInteger(ticket.planStep) ? ticket.planStep + 1 : 1} 步开始执行` }); else if (next === 'awaiting_review') emitPlanEvent('approval_requested', ticket.planId, { ...base, summary: ticket.summary || '步骤等待确认' }); else if (next === 'completed') emitPlanEvent('step_verified', ticket.planId, { ...base, summary: ticket.summary || '步骤已完成' }); else if (next === 'failed' || next === 'blocked') emitPlanEvent('step_failed', ticket.planId, { ...base, summary: ticket.summary || '步骤执行失败', data: { status: next } }); else if (next === 'cancelled') emitPlanEvent('cancelled', ticket.planId, { ...base, summary: ticket.summary || '步骤已取消', data: { scope: 'step' } }); }
+  function recordPlanCreated(plan, tickets, input) { if (!planEvents || !plan) return; emitPlanEvent('plan_created', plan.id, { at: plan.updatedAt || plan.createdAt || now(), actor: input?.origin === 'mcp' ? 'mcp' : 'user', summary: plan.goal, data: { goal: plan.goal, autoRun: plan.autoRun === true, projectId: plan.projectId || null, projectChatId: plan.projectChatId || null, currentStep: plan.currentStep, steps: plan.steps.map((step, index) => ({ stepId: step.ticketId, index: step.index, status: tickets?.[index]?.status || 'waiting', dependsOn: Array.isArray(step.dependsOn) ? [...step.dependsOn] : [] })) } }); for (const ticket of Array.isArray(tickets) ? tickets : []) if (ticket?.status === 'awaiting_review') emitPlanEvent('approval_requested', plan.id, { stepId: ticket.id, stepIndex: ticket.planStep, at: ticket.updatedAt || plan.updatedAt, actor: ticket.executor || 'plan', summary: ticket.summary || '步骤等待确认' }); }
+  const publicPlan = plan => planProjection(plan, id => db.get('ticket', id), planEvents?.readState?.(plan.id) || null);
   function startPlan(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw workError('计划参数必须为对象');
     const goal = typeof input.goal === 'string' ? input.goal.trim() : '';
     if (!goal || goal.length > 4000) throw workError('计划目标须为 1–4000 字');
-    // 受管回合要在执行步骤前后各加 Lagent 步骤，多 Agent 模式还要为每一路加交叉验收，
-    // 3 个协作方时最多 1 分工 + 3 执行 + 3 验收 + 1 汇总 = 8 步；手动计划仍是 2–5 步。
-    const maxSteps = input.managed === true ? 10 : 5;
+    // 受管回合前后各加 Lagent 步骤，多 Agent 每路加交叉验收，3 协作方共 8 步；手动计划 2–8 步。
+    const maxSteps = input.managed === true ? 10 : 8;
     if (!Array.isArray(input.steps) || input.steps.length < 2 || input.steps.length > maxSteps) throw workError(`计划必须包含 2–${maxSteps} 个步骤`);
     // 会话里的受管回合：每个 Agent 都复用会话自己的隐藏执行对话，避免跨会话串 session。
     const managedConversation = typeof input.conversationId === 'string' && input.conversationId.trim()
@@ -1541,7 +1540,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       audit(planId, 'plan/create', 'plan', 'created');
       return publicPlan(plan);
     });
-    if (created?.id === planId) decisionMemory.afterPlanCreate({ suggestion: dmSuggestion, input, planId, goal, projectId: projectRecord?.id || projectChat?.project?.id || '' });
+    if (created?.id === planId) { recordPlanCreated(plan, tickets, input); decisionMemory.afterPlanCreate({ suggestion: dmSuggestion, input, planId, goal, projectId: projectRecord?.id || projectChat?.project?.id || '' }); }
     // 计划一开始就拍检查点：以前只有单工单命令会拍，「本轮改动」对多步计划/受管回合永远是空的。
     if (created?.id === planId && projectRecord?.remote !== true
       && typeof projectRecord?.path === 'string' && fs.existsSync(projectRecord.path)) {
@@ -1589,12 +1588,12 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         tickets: plan.steps.map(step => db.get('ticket', step.ticketId))
       });
     } catch { /* 检查点写失败不阻塞推进 */ }
-    let compensationRows = null;
+    let compensationRows = null, planEventsOut = [], planStamp = null;
     db.transaction(transaction => {
       const stored = transaction.get('plan', planId);
       if (!stored || stored.status !== 'active') return;
       const autoRun = stored.autoRun === true;
-      const tickets = stored.steps.map(step => transaction.get('ticket', step.ticketId));
+      const tickets = stored.steps.map(step => transaction.get('ticket', step.ticketId)); planEventsOut.push(...diffPlanTicketEvents(planEvents?.readState?.(planId), planId, stored.steps, tickets));
       let changed = false;
       for (const step of stored.steps) {
         const ticket = tickets[step.index];
@@ -1631,7 +1630,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
           const blocked = { ...ticket, status: 'blocked', attention: undefined, summary, updatedAt: now() };
           transaction.put('ticket', blocked); tickets[step.index] = blocked; changed = true;
           transaction.event('ticket', blocked);
-          audit(planId, 'plan/block', ticket.executor, 'blocked');
+          audit(planId, 'plan/block', ticket.executor, 'blocked'); planEventsOut.push({ type: 'step_failed', planId, stepId: blocked.id, stepIndex: step.index, at: blocked.updatedAt, actor: blocked.executor || 'plan', summary: blocked.summary, data: { status: 'blocked' } });
           continue;
         }
         // 交叉验收必须等所有并行协作方都跑完、各自的自动验收也结束：验收方跑的是全量测试，
@@ -1656,7 +1655,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
           const blocked = { ...ticket, status: 'blocked', attention: undefined, summary, updatedAt: now() };
           transaction.put('ticket', blocked); tickets[step.index] = blocked; changed = true;
           transaction.event('ticket', blocked);
-          audit(planId, 'plan/block', ticket.executor, 'blocked');
+          audit(planId, 'plan/block', ticket.executor, 'blocked'); planEventsOut.push({ type: 'step_failed', planId, stepId: blocked.id, stepIndex: step.index, at: blocked.updatedAt, actor: blocked.executor || 'plan', summary: blocked.summary, data: { status: 'blocked' } });
           continue;
         }
         const context = stepContext(stored, step.index, target);
@@ -1690,7 +1689,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
           updatedAt: now()
         };
         transaction.put('ticket', ready); tickets[step.index] = ready; changed = true;
-        transaction.event('ticket', ready);
+        transaction.event('ticket', ready); if (needsReview) planEventsOut.push({ type: 'approval_requested', planId, stepId: ready.id, stepIndex: step.index, at: ready.updatedAt, actor: ready.executor || 'plan', summary: ready.summary || '步骤等待确认' });
         if (!needsReview) autoReady.push(ticket.id);
         audit(planId, 'plan/advance', ticket.executor, 'advanced');
       }
@@ -1712,7 +1711,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       const activeIndex = tickets.findIndex(ticket => activeStatuses.includes(ticket?.status));
       const currentStep = activeIndex >= 0 ? activeIndex : Math.max(0, stored.steps.length - 1);
       if (changed || status !== stored.status || currentStep !== stored.currentStep) {
-        transaction.put('plan', { ...stored, status, currentStep, updatedAt: now() });
+        planStamp = now(); transaction.put('plan', { ...stored, status, currentStep, updatedAt: planStamp });
         if (status === 'completed') audit(planId, 'plan/complete', 'plan', 'completed');
         else if (status === 'partial') audit(planId, 'plan/partial', 'plan', 'partial');
         else if (status === 'failed') audit(planId, 'plan/fail', 'plan', 'failed');
@@ -1722,12 +1721,12 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         compensationRows = compensationPlan(stored, tickets);
       }
     });
-    if (compensationRows?.length) rememberCompensations(store, planId, compensationRows);
+    if (compensationRows?.length) rememberCompensations(store, planId, compensationRows); for (const item of planEventsOut) emitPlanEvent(item.type, item.planId, { ...item, planId: undefined, at: planStamp || item.at });
     decisionMemory.settlePlan(db.get('plan', planId)); for (const id of autoReady) launchStep(id);
   }
   // 计划的失败续跑与重规划共用同一批依赖，集中在新模块里，避免 engine.js 继续变长。
   const { replanPlan, replanEnabled, revivePlan } = createPlanLifecycle({
-    db, env, now, audit, startPlan, readPlan,
+    db, env, now, audit, startPlan, readPlan, emitPlanEvent,
     suggestPlan: input => api.suggestPlan(input),
   });
   function readPlan(id) {
@@ -1747,7 +1746,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       if (task && ['running', 'awaiting_approval'].includes(task.status)) executorFor(assignment)?.stop?.(task, assignment);
       if (outboxEnabled) cancelTicketEffects(store, ticket.id, { now: Date.now() });
     }
-    const compensationRows = compensationPlan(plan, plan.steps.map(step => db.get('ticket', step.ticketId)));
+    let cancelledStamp = null; const compensationRows = compensationPlan(plan, plan.steps.map(step => db.get('ticket', step.ticketId)));
     db.transaction(transaction => {
       const stored = transaction.get('plan', id);
       if (!stored || stored.status !== 'active') return;
@@ -1764,10 +1763,10 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
           transaction.put('assignment', { ...assignment, status: 'cancelled', endedAt: now() });
         }
       }
-      transaction.put('plan', { ...stored, status: 'cancelled', updatedAt: now() });
+      cancelledStamp = now(); transaction.put('plan', { ...stored, status: 'cancelled', updatedAt: cancelledStamp });
       audit(id, 'plan/cancel', 'plan', 'cancelled');
     });
-    if (compensationRows.length) rememberCompensations(store, id, compensationRows);
+    if (compensationRows.length) rememberCompensations(store, id, compensationRows); if (cancelledStamp) emitPlanEvent('cancelled', id, { at: cancelledStamp, actor: 'user', summary: '计划已取消', data: { status: 'cancelled' } });
     decisionMemory.settlePlan(db.get('plan', id)); return readPlan(id);
   }
   function recoverPlans() {
@@ -2720,6 +2719,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       return JSON.parse(JSON.stringify(policy));
     },
     listProjects(){return projects.listProjects();},
+    projectGitStatus(id){return projects.gitStatus(id);},
     // 配置档：保存、改名、删除、一键应用与恢复默认。
     listProfiles(){return profiles.list();},
     agentMarket(){return {listings:agentMarket.list()};},
@@ -3576,7 +3576,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       const analysis=analyzeTask({goal,executors:allowedExecutors,...(projectRow?{project:{name:projectRow.name,path:projectRow.path,gitBranch:projectRow.gitBranch}}:{}),hasWindow:windows.length>0}); const baseRoster=buildRoster({agents:executors.list().map(agent=>({...agent,status:agent.id==='model'?(agent.available&&modelReady()?'available':'needs_setup'):(agent.available?'available':'unavailable')})),tickets:db.list('ticket'),usage:store.list('work-usage'),policy}); const learning=learnedRoutingFor(baseRoster,{decisionLog,projectId:projectRow?.id,analysis,enabled:!routingLearnOff}); const roster=learning.roster; const routing=routeTask({goal,analysis,roster,project:projectRow,policy,nodes:nodeHub()?.listNodes?.()||[],askThreshold:learning.askThreshold,learnedPreferred:decisionMemory.rules.preferredExecutors({goal,projectId:projectRow?.id||'',available:allowedExecutors})}); const routingEvent=decisionLog.record({projectId:projectRow?.id,kind:'routing',task:goal,domain:analysis.domain,deliverable:analysis.deliverable,risk:analysis.risk,candidates:routing.candidates.map(item=>item.executorId),chosenExecutor:routing.chosenExecutor,reasonCodes:routing.reasonCodes,confidence:routing.confidence});
       const result=await options.planner({goal,executors:allowedExecutors,agents:agentDescriptors,windows,analysis,routing,roster,decisionPreferences:decisionMemory.preferencesFor({goal,projectId:projectRow?.id||''}),...(input?.context&&typeof input.context==='object'&&!Array.isArray(input.context)?{context:input.context}:{}),...(projectRow?{project:{name:projectRow.name,path:projectRow.path,gitBranch:projectRow.gitBranch,memory:memory.digest(projectRow.id,{limit:5}),bible:bibleContextFor(db,projectRow.id,{maxChars:800}),capturedSkills:skillCaptureContextFor(db,projectRow.id,goal,{maxChars:400}),chats:projectChats.map(chat=>({executorId:chat.executorId,title:chat.title,window:chat.window?.process||null}))}}:{})});
       const steps=Array.isArray(result?.steps)?result.steps:[];
-      if(steps.length<2||steps.length>5)throw workError('规划模型必须返回 2–5 个步骤',502);
+      if(steps.length<2||steps.length>8)throw workError('规划模型必须返回 2–8 个步骤',502);
       const allowedSet=new Set(allowedExecutors);
       const kindsOf=new Map(executors.list().map(agent=>[agent.id,agent.kind]));
       const safeSteps=steps.map((step,index)=>{
@@ -3667,7 +3667,10 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
     },
     getPlan(id){return readPlan(id);},
     findPlan(id){const plan=db.get('plan',id);return plan?publicPlan(plan):null;},
-    listPlans(limit){return db.list('plan').sort((left,right)=>String(right.updatedAt).localeCompare(String(left.updatedAt))).slice(0,Number.isSafeInteger(limit)&&limit>0?limit:20).map(publicPlan);},
+    // 兼容旧调用 listPlans(limit) 与新过滤 {projectId,status,limit,cursor}；参数校验在领域层，读模型优先。
+    listPlans(options){ const {projectId,status,cursor,limit}=normalizePlanListOptions(options); const rows=db.list('plan').map(plan=>({plan,state:planEvents?.readState?.(plan.id)||null})).filter(row=>(!projectId||row.plan.projectId===projectId)&&(!status||(row.state?.hasEvents?row.state.status:row.plan.status)===status)).sort((left,right)=>{const lt=left.state?.hasEvents&&left.state.updatedAt?left.state.updatedAt:left.plan.updatedAt,rt=right.state?.hasEvents&&right.state.updatedAt?right.state.updatedAt:right.plan.updatedAt;return String(rt).localeCompare(String(lt))||String(right.plan.createdAt).localeCompare(String(left.plan.createdAt))||String(right.plan.id).localeCompare(String(left.plan.id));});
+      const index=cursor?rows.findIndex(row=>row.plan.id===cursor):-1; if(cursor&&index<0)throw Object.assign(workError('分页游标无效',400),{code:'INVALID_PLAN_CURSOR'}); return rows.slice(index+1,index+1+limit).map(row=>publicPlan(row.plan));
+    },
     cancelPlan(id){return stopPlan(id);},
     planCompensations(id){
       if(!db.get('plan',id))throw workError('计划不存在',404);
@@ -3700,6 +3703,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         results.push(next);
         if(!done)break;
       }
+      emitPlanEvent('rolled_back', id, { at: now(), actor: 'user', summary: results.length ? (results.some(row => row?.status === 'failed') ? '回滚部分失败' : '已执行回滚') : '没有待回滚的补偿动作', data: { ok: !results.some(row => row?.status === 'failed'), results: results.map(row => ({ step: row?.step ?? null, status: row?.status || 'unknown' })) } });
       return {planId:id,results,compensations:listCompensations(store,id)};
     },
     async commander(input){

@@ -880,7 +880,7 @@ test('E9 多步计划一次创建、自动推进且不自动执行', async t => 
 test('E9 计划校验、取消与跨工作区隔离', async t => {
   const f = fixture(t);
   assert.throws(() => f.engine.plan({ goal: '一步', steps: [{ executorId: 'terminal', text: 'A' }] }), { status: 400 });
-  assert.throws(() => f.engine.plan({ goal: '六步', steps: Array.from({ length: 6 }, (_, index) => ({ executorId: 'terminal', text: `步骤${index}` })) }), { status: 400 });
+  assert.throws(() => f.engine.plan({ goal: '九步', steps: Array.from({ length: 9 }, (_, index) => ({ executorId: 'terminal', text: `步骤${index}` })) }), { status: 400 });
   assert.throws(() => f.engine.plan({ goal: '未知执行器', steps: [{ executorId: 'codex', text: 'A' }, { executorId: 'terminal', text: 'B' }] }), { status: 400 });
   assert.throws(() => f.engine.plan({ goal: '非法输入', steps: [{ executorId: 'terminal', text: 'A', executorInput: { prompt: '不允许' } }, { executorId: 'terminal', text: 'B' }] }), { status: 400 });
   const plan = f.engine.plan({ goal: '取消计划', steps: [{ executorId: 'terminal', text: '第一步' }, { executorId: 'terminal', text: '第二步' }] });

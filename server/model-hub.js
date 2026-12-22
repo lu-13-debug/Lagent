@@ -32,7 +32,7 @@ export function parseWorkPlanReply(reply, executors, windows = []) {
   let parsed;
   try { parsed = JSON.parse(raw.slice(start, end + 1)); } catch { throw vaultError('规划模型返回格式无效', 502); }
   const steps = Array.isArray(parsed?.steps) ? parsed.steps : null;
-  if (!steps || steps.length < 2 || steps.length > 5) throw vaultError('规划模型必须返回 2–5 个步骤', 502);
+  if (!steps || steps.length < 2 || steps.length > 8) throw vaultError('规划模型必须返回 2–8 个步骤', 502);
   const allowed = new Set(executors);
   return steps.map((step, index) => {
     const executorId = typeof step?.executorId === 'string' ? step.executorId.trim() : '';
@@ -64,7 +64,7 @@ export function parseWorkPlanReply(reply, executors, windows = []) {
   });
 }
 
-const PLAN_SYSTEM_PROMPT = '你是 Lagent 的任务规划器。把用户目标拆成 2–5 个步骤，只输出严格 JSON，不执行工具、不调用命令。步骤可以并行：没有 dependsOn 的步骤会同时进入待审批；dependsOn 只能引用更早步骤的编号（从 0 开始），最多 3 个，禁止环，后续步骤用依赖表达先后。executorId 只能从给定列表选择；每步 text 是给该执行器的一句可执行指令，最多 300 字；reason 可选，最多 100 字。claude-code、codex、model 都可以读写项目文件；要只读分析必须在 text 里明确写「只读、不修改文件」，要改文件时用 scope 标出允许改动的目录。窗口步骤必须使用 executorId=window，并在 executorInput 中给出 windows 列表里的 handle。不得输出密钥、凭据、URL 参数或原始数据。实现/验证类步骤可选带 verify：{"command":"npm test","expect":"exit=0"}；命令只能用 npm test / npm run test|build|lint|typecheck|check|coverage / pytest / python -m pytest / go test / cargo test / dotnet test / node --test / git diff --check，不要写 shell 管道、重定向或变量。格式：{"steps":[{"executorId":"...","text":"...","reason":"...","scope":["src/**"],"dependsOn":[0],"verify":{"command":"npm test","expect":"exit=0"}}]}';
+const PLAN_SYSTEM_PROMPT = '你是 Lagent 的任务规划器。把用户目标拆成 2–8 个步骤，只输出严格 JSON，不执行工具、不调用命令。步骤可以并行：没有 dependsOn 的步骤会同时进入待审批；dependsOn 只能引用更早步骤的编号（从 0 开始），最多 3 个，禁止环，后续步骤用依赖表达先后。executorId 只能从给定列表选择；每步 text 是给该执行器的一句可执行指令，最多 300 字；reason 可选，最多 100 字。claude-code、codex、model 都可以读写项目文件；要只读分析必须在 text 里明确写「只读、不修改文件」，要改文件时用 scope 标出允许改动的目录。窗口步骤必须使用 executorId=window，并在 executorInput 中给出 windows 列表里的 handle。不得输出密钥、凭据、URL 参数或原始数据。实现/验证类步骤可选带 verify：{"command":"npm test","expect":"exit=0"}；命令只能用 npm test / npm run test|build|lint|typecheck|check|coverage / pytest / python -m pytest / go test / cargo test / dotnet test / node --test / git diff --check，不要写 shell 管道、重定向或变量。格式：{"steps":[{"executorId":"...","text":"...","reason":"...","scope":["src/**"],"dependsOn":[0],"verify":{"command":"npm test","expect":"exit=0"}}]}';
 
 export function registerModelHub(app, { store, ownerId = 'local', masterKey, assertModelSettings, fetchImpl = fetch }) {
   ownerId = String(ownerId);

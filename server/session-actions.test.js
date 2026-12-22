@@ -7,7 +7,7 @@ import { Store } from './store.js';
 import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
 import { createProjectSessionSettings, projectSettingsEnabled } from './work/project-session-settings.js';
-import { createSessionActions, buildSessionReference, sessionActionsEnabled, SESSION_ACTIONS_FLAG, TASK_REF_KIND } from './work/session-actions.js';
+import { createSessionActions, buildSessionReference, sessionActionsEnabled, SESSION_ACTIONS_FLAG, TASK_REF_KIND, HANDOFF_KIND } from './work/session-actions.js';
 import { registerSessionActionsRoutes } from './work/session-actions-routes.js';
 import { createTempDir, removeTempDir } from './test-temp.js';
 
@@ -316,4 +316,73 @@ test('会话操作路由：关闭时状态与 403；开启后归档、打开目�
     const read = await invokeOn('/api/work/projects/:id/session-settings', 'GET', { params: { id: 'p1' } });
     assert.equal(read.body.defaultExecutorId, 'codex');
   } finally { removeTempDir(dir); }
+});
+
+test('会话转交：预览不落库；确认后在目标 Agent 开新会话写入摘要，原会话保留', () => {
+  const store = memoryStore();
+  const sessions = [sessionRow('s1')];
+  const external = fakeExternal(sessions);
+  const calls = [];
+  const project = { id: 'p1', name: 'demo', path: 'D:/work/demo' };
+  const engine = fakeEngine([project], calls);
+  const enabled = createSessionActions({ store, externalSessions: external, engine, environment: { [SESSION_ACTIONS_FLAG]: '1' } });
+  const off = createSessionActions({ store: memoryStore(), externalSessions: external, engine, environment: {} });
+  assert.throws(() => off.handoff({ sessionId: 's1', targetExecutorId: 'codex', confirm: true }), error => error.status === 403 && error.code === 'SESSION_ACTIONS_DISABLED');
+  assert.ok(enabled.status().handoffTargets.includes('codex'));
+  assert.ok(!enabled.status().handoffTargets.includes('window'));
+
+  const preview = enabled.handoff({ sessionId: 's1', targetExecutorId: 'codex', preview: true });
+  assert.equal(preview.preview, true);
+  assert.equal(preview.targetExecutorId, 'codex');
+  assert.equal(preview.project.id, 'p1');
+  assert.match(preview.summary, /Claude Code/);
+  assert.match(preview.summary, /请修复登录/);
+  assert.match(preview.note, /原会话不会被删除/);
+  assert.equal(calls.length, 0, '预览不写任何会话或工单');
+  assert.equal(enabled.status().handoffCount, 0);
+
+  const result = enabled.handoff({ sessionId: 's1', targetExecutorId: 'codex', confirm: true });
+  assert.equal(result.preview, false);
+  assert.equal(result.chat.executorId, 'codex');
+  assert.equal(result.chat.title, '转交：会话 s1');
+  assert.equal(result.handoff.sessionId, 's1');
+  assert.equal(result.handoff.targetExecutorId, 'codex');
+  assert.equal(result.handoff.projectId, 'p1');
+  assert.match(result.note, /原会话保持不变/);
+  const created = calls.find(call => call.op === 'createProjectChat');
+  assert.deepEqual(created.input, { executorId: 'codex', title: '转交：会话 s1' });
+  const message = calls.find(call => call.op === 'messages');
+  assert.equal(message.input.autoRun, false);
+  assert.match(message.input.text, /请修复登录/);
+  assert.match(message.input.text, /上下文摘要/);
+  assert.equal(enabled.status().handoffCount, 1);
+  assert.equal(store.list(HANDOFF_KIND).length, 1);
+  assert.equal(external.get('s1').id, 's1', '原会话仍在外部会话列表');
+  assert.equal(external.list({}).total, 1);
+  assert.equal(enabled.isArchived('s1'), false, '转交不归档也不删除原会话');
+  assert.throws(() => enabled.handoff({ sessionId: 's1', targetExecutorId: 'window', confirm: true }), error => error.status === 400 && error.code === 'HANDOFF_TARGET_INVALID');
+  assert.throws(() => enabled.handoff({ sessionId: 's1', confirm: true }), error => error.status === 400 && error.code === 'HANDOFF_TARGET_REQUIRED');
+  const noProject = createSessionActions({ store: memoryStore(), externalSessions: external, engine: fakeEngine([]), environment: { [SESSION_ACTIONS_FLAG]: '1' } });
+  assert.throws(() => noProject.handoff({ sessionId: 's1', targetExecutorId: 'codex', confirm: true }), error => error.status === 409 && error.code === 'PROJECT_REQUIRED');
+});
+
+test('会话转交失败时回滚新会话并保留原会话', () => {
+  const store = memoryStore();
+  const sessions = [sessionRow('s1')];
+  const external = fakeExternal(sessions);
+  const calls = [];
+  const engine = fakeEngine([{ id: 'p1', name: 'demo', path: 'D:/work/demo' }], calls);
+  engine.projectChatMessages = () => {
+    calls.push({ op: 'messages' });
+    throw Object.assign(new Error('写入摘要失败'), { status: 500 });
+  };
+  const service = createSessionActions({ store, externalSessions: external, engine, environment: { [SESSION_ACTIONS_FLAG]: '1' } });
+  assert.throws(() => service.handoff({ sessionId: 's1', targetExecutorId: 'model', confirm: true }), /写入摘要失败/);
+  assert.ok(calls.some(call => call.op === 'createProjectChat'));
+  assert.ok(calls.some(call => call.op === 'deleteChat'), '失败时删除刚建的新会话');
+  assert.equal(service.status().handoffCount, 0);
+  assert.equal(store.list(HANDOFF_KIND).length, 0);
+  assert.equal(external.get('s1').id, 's1');
+  assert.equal(external.list({}).total, 1);
+  assert.equal(service.isArchived('s1'), false);
 });

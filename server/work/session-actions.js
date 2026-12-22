@@ -8,10 +8,11 @@ import { wrapUntrusted } from './untrusted.js';
 import { SELECTABLE_EXECUTORS, PROJECT_SETTINGS_DEFAULTS, PROJECT_SETTINGS_SCHEMA, createProjectSessionSettings } from './project-session-settings.js';
 
 export const SESSION_ACTIONS_FLAG = 'LAGENT_SESSION_ACTIONS';
-export const SESSION_ACTIONS_SCHEMA = 'lagent.session-actions/1';
-export const ARCHIVE_KIND = 'external-session-archive';
+const SESSION_ACTIONS_SCHEMA = 'lagent.session-actions/1';
+const ARCHIVE_KIND = 'external-session-archive';
 export const TASK_REF_KIND = 'external-session-task-ref';
-export const NEW_TASK_DEFAULT_TEXT = '基于引用的外部会话继续处理，先给出计划，等待我确认后再执行。';
+export const HANDOFF_KIND = 'external-session-handoff';
+const NEW_TASK_DEFAULT_TEXT = '基于引用的外部会话继续处理，先给出计划，等待我确认后再执行。';
 const MAX_REFERENCE_BODY = 1200;
 
 export const sessionActionsEnabled = environment => String(environment?.[SESSION_ACTIONS_FLAG] ?? '').trim() === '1';
@@ -50,6 +51,12 @@ export function buildSessionReference(session, messages = []) {
     }
   }
   return wrapUntrusted(lines.join('\n').slice(0, MAX_REFERENCE_BODY), { source: '外部 Agent 会话' });
+}
+
+function buildHandoffSummary(session, messages = []) {
+  const source = clip(session.agentName || session.agentId || '外部 Agent', 60);
+  const reference = buildSessionReference(session, messages);
+  return `以下是从 ${source} 会话转交的上下文摘要：\n\n${reference}`.slice(0, 3000);
 }
 
 export function createSessionActions({
@@ -96,6 +103,8 @@ export function createSessionActions({
       schema: SESSION_ACTIONS_SCHEMA,
       archiveCount: archiveRows().length,
       taskRefCount: store.list(TASK_REF_KIND).length,
+      handoffCount: store.list(HANDOFF_KIND).length,
+      handoffTargets: [...SELECTABLE_EXECUTORS],
       localOpenAvailable: localOpen,
       projectSettingsEnabled: Boolean(settings.enabled),
       defaults: {
@@ -263,6 +272,59 @@ export function createSessionActions({
     };
   }
 
+  function handoff(input = {}) {
+    requireEnabled();
+    const session = requireSession(input.sessionId || input.id);
+    const targetExecutorId = typeof input.targetExecutorId === 'string' && input.targetExecutorId.trim()
+      ? input.targetExecutorId.trim()
+      : (typeof input.executorId === 'string' && input.executorId.trim() ? input.executorId.trim() : '');
+    if (!targetExecutorId) throw fail('请选择要转交到的目标 Agent', 400, 'HANDOFF_TARGET_REQUIRED');
+    if (!SELECTABLE_EXECUTORS.includes(targetExecutorId)) throw fail(`不能转交给「${targetExecutorId}」`, 400, 'HANDOFF_TARGET_INVALID');
+    const explicitProject = typeof input.projectId === 'string' && input.projectId.trim() ? requireProject(input.projectId.trim()) : null;
+    const project = explicitProject || findProjectForSession(session);
+    if (!project) throw fail('请先把该会话所在目录纳入 Lagent 项目，再转交给其他 Agent', 409, 'PROJECT_REQUIRED');
+    if (project.remote || project.nodeId) throw fail('远程节点上的项目请在对应电脑的 Lagent 中转交会话', 409, 'REMOTE_PROJECT_LOCAL_ONLY');
+    const detail = externalSessions && typeof externalSessions.messages === 'function' ? externalSessions.messages(session.id, { limit: 6 }) : null;
+    const summary = buildHandoffSummary(session, detail?.messages || []);
+    const title = (typeof input.title === 'string' && input.title.trim() ? input.title.trim() : `转交：${clip(session.title, 60) || '外部会话'}`).slice(0, 80);
+    if (input.preview === true || input.confirm !== true) {
+      return {
+        enabled: true, preview: true, sessionId: session.id, sourceAgentId: session.agentId,
+        targetExecutorId, project: { id: project.id, name: project.name, path: project.path },
+        title, summary,
+        note: '确认后会在目标 Agent 开新会话并写入这份摘要；原会话不会被删除。'
+      };
+    }
+    if (!engine || typeof engine.createProjectChat !== 'function' || typeof engine.projectChatMessages !== 'function') {
+      throw fail('项目会话服务暂不可用，无法转交会话', 503, 'PROJECT_CHAT_UNAVAILABLE');
+    }
+    const source = session.agentName || session.agentId || '外部 Agent';
+    const initialMessage = `以下是从 ${source} 会话转交的上下文摘要，请在此基础上继续；先说明你的理解与计划，等待我确认后再执行。\n\n${summary}`;
+    const created = engine.createProjectChat(project.id, { executorId: targetExecutorId, title });
+    const chat = created?.chat || created;
+    if (!chat?.id) throw fail('新建目标 Agent 会话失败', 500, 'PROJECT_CHAT_FAILED');
+    const clientRequestId = typeof input.clientRequestId === 'string' && input.clientRequestId.trim() ? input.clientRequestId.trim().slice(0, 120) : undefined;
+    let tickets;
+    try {
+      tickets = engine.projectChatMessages(chat.id, { text: initialMessage.slice(0, 3000), autoRun: false, ...(clientRequestId ? { clientRequestId } : {}) });
+    } catch (error) {
+      try { engine.deleteProjectChat?.(chat.id); } catch { /* 回滚失败不掩盖原错误，原会话始终保留 */ }
+      throw error;
+    }
+    const rows = Array.isArray(tickets) ? tickets : [];
+    const record = {
+      id: randomUUID(), sessionId: session.id, targetExecutorId, projectId: project.id, chatId: chat.id,
+      ticketId: rows[0]?.id || '', createdAt: iso(now)
+    };
+    store.put(HANDOFF_KIND, record);
+    return {
+      enabled: true, preview: false, handoff: record, chat,
+      ticket: rows[0] || null, tickets: rows, conversationId: rows[0]?.conversationId || null,
+      autoRun: false, summary,
+      note: '已在目标 Agent 开新会话并写入摘要；原会话保持不变。'
+    };
+  }
+
   function projectSettingsFor(projectId, input) {
     const project = requireProject(projectId);
     if (project.remote || project.nodeId) throw fail('远程节点上的项目请在对应电脑的 Lagent 中查看和修改项目设置', 409, 'REMOTE_PROJECT_LOCAL_ONLY');
@@ -291,6 +353,7 @@ export function createSessionActions({
     listSessions,
     openLocation,
     createTask,
+    handoff,
     projectSettings: projectSettingsFor
   };
 }

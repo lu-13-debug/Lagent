@@ -2,7 +2,7 @@ import { workError } from './domain.js';
 import { buildReplanContext } from './plan-replan-context.js';
 
 // 计划的失败续跑与重规划共用同一批存储/审计依赖，放在一起避免 engine.js 继续变长。
-export function createPlanLifecycle({ db, env, now, audit, startPlan, suggestPlan, readPlan }) {
+export function createPlanLifecycle({ db, env, now, audit, startPlan, suggestPlan, readPlan, emitPlanEvent }) {
   const replanEnabled = env.LAGENT_PLAN_REPLAN === '1';
   function revivePlan(planId, stepIndex) {
     const plan = db.get('plan', planId);
@@ -102,6 +102,7 @@ export function createPlanLifecycle({ db, env, now, audit, startPlan, suggestPla
     }
     audit(planId, 'plan/replan', 'plan', 'cancelled', created.id);
     audit(created.id, 'plan/replan', 'plan', 'created', planId);
+    emitPlanEvent?.('replanned', planId, { at: db.get('plan', planId)?.updatedAt || now(), actor: 'user', summary: reason ? `已重规划：${reason}` : `已重规划为 ${created.id}`, data: { replannedTo: created.id, fromStep, replanCount: replanCount + 1 } });
     return { plan: readPlan(created.id), previousPlanId: planId };
   }
   return { replanPlan, replanEnabled, revivePlan };

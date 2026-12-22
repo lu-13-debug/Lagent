@@ -165,8 +165,8 @@ export function sanitizeMobileTicket(value) {
   if (handoffDepth !== undefined && handoffDepth >= 0 && handoffDepth <= 3) ticket.handoffDepth = handoffDepth;
   if (handoffSummary !== undefined) ticket.handoffSummary = handoffSummary;
   if (planId !== undefined) ticket.planId = planId;
-  if (planStep !== undefined && planStep >= 0 && planStep < 5) ticket.planStep = planStep;
-  if (planTotal !== undefined && planTotal >= 2 && planTotal <= 5) ticket.planTotal = planTotal;
+  if (planStep !== undefined && planStep >= 0 && planStep < 8) ticket.planStep = planStep;
+  if (planTotal !== undefined && planTotal >= 2 && planTotal <= 8) ticket.planTotal = planTotal;
   const attention = mobileAttention(source?.attention);
   if (attention) ticket.attention = attention;
   const preview = mobilePreview(source?.preview);
@@ -228,6 +228,88 @@ export function sanitizeMobileProject(value) {
   const projectPath = text(source.path, 500);
   if (projectPath !== undefined) project.path = projectPath;
   return project;
+}
+
+export const MOBILE_PLAN_MIN_STEPS = 2;
+export const MOBILE_PLAN_MAX_STEPS = 8;
+const MOBILE_PLAN_STATUSES = new Set(['active', 'completed', 'failed', 'cancelled', 'partial']);
+const MOBILE_PLAN_STEP_STATUSES = new Set(['missing', 'pending', 'queued', 'waiting', 'working', 'awaiting_review', 'completed', 'failed', 'blocked', 'cancelled']);
+const MOBILE_PLAN_FAILED_DEPENDENCY = new Set(['failed', 'blocked', 'cancelled']);
+
+const mobileLine = (value, max) => typeof value === 'string'
+  ? value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max)
+  : '';
+
+export function sanitizeMobilePlanSummary(value) {
+  const source = object(value);
+  if (!source) return null;
+  const id = text(source.id, 100);
+  const goal = text(source.goal, 300);
+  const status = text(source.status, 20);
+  const currentStep = integer(source.currentStep);
+  const totalSteps = integer(source.totalSteps);
+  const updatedAt = timestamp(source.updatedAt);
+  if (id === undefined || goal === undefined || !MOBILE_PLAN_STATUSES.has(status)) return null;
+  if (currentStep === undefined || currentStep < 0 || currentStep > MOBILE_PLAN_MAX_STEPS) return null;
+  if (totalSteps === undefined || totalSteps < MOBILE_PLAN_MIN_STEPS || totalSteps > MOBILE_PLAN_MAX_STEPS) return null;
+  return { id, goal, status, currentStep, totalSteps, ...(updatedAt === undefined ? {} : { updatedAt }) };
+}
+
+function sanitizeMobileCostSummary(value) {
+  const source = object(value);
+  if (!source) return undefined;
+  const result = {};
+  const totalTokens = integer(source.totalTokens ?? source.tokens);
+  const costEstimate = typeof source.costEstimate === 'number' && Number.isFinite(source.costEstimate) && source.costEstimate >= 0
+    ? source.costEstimate : undefined;
+  const calls = integer(source.calls);
+  if (totalTokens !== undefined) result.totalTokens = totalTokens;
+  if (costEstimate !== undefined) result.costEstimate = costEstimate;
+  if (calls !== undefined) result.calls = calls;
+  return Object.keys(result).length ? result : undefined;
+}
+
+export function sanitizeMobilePlanDetail(value, options = {}) {
+  const base = sanitizeMobilePlanSummary(value);
+  if (!base) return null;
+  const source = object(value);
+  const rawSteps = Array.isArray(source?.steps) ? source.steps : [];
+  if (rawSteps.length < MOBILE_PLAN_MIN_STEPS || rawSteps.length > MOBILE_PLAN_MAX_STEPS) return null;
+  if (rawSteps.length !== base.totalSteps) return null;
+  const executorRows = Array.isArray(options?.executors)
+    ? options.executors
+    : (typeof options?.executors?.list === 'function' ? options.executors.list() : []);
+  const executorNameOf = id => {
+    const match = Array.isArray(executorRows) ? executorRows.find(row => row && row.id === id) : null;
+    const name = mobileLine(match?.name, 80) || mobileLine(id, 80);
+    return name || 'Agent';
+  };
+  const steps = rawSteps.map((item, index) => {
+    const step = object(item);
+    if (!step) return null;
+    const id = text(step.id, 100) || text(step.ticketId, 100) || `${base.id}-${index + 1}`;
+    const title = text(step.title, 200) || `第 ${index + 1} 步`;
+    const rawStatus = text(step.status, 20);
+    const status = rawStatus && MOBILE_PLAN_STEP_STATUSES.has(rawStatus) ? rawStatus : 'missing';
+    const dependsOn = Array.isArray(step.dependsOn)
+      ? step.dependsOn.filter(dep => Number.isSafeInteger(dep) && dep >= 0 && dep < MOBILE_PLAN_MAX_STEPS).slice(0, MOBILE_PLAN_MAX_STEPS)
+      : [];
+    const executorId = text(step.executorId, 80) || '';
+    const executorName = mobileLine(step.executorName, 80) || executorNameOf(executorId);
+    const errorSummary = mobileLine(step.errorSummary, 200);
+    return {
+      id, title, status, executorName, dependsOn,
+      blocked: step.blocked === true,
+      ...(errorSummary ? { errorSummary } : {})
+    };
+  }).filter(Boolean);
+  if (steps.length !== base.totalSteps) return null;
+  for (const step of steps) {
+    if (step.status === 'blocked') step.blocked = true;
+    if (!step.blocked && step.dependsOn.some(dep => MOBILE_PLAN_FAILED_DEPENDENCY.has(steps[dep]?.status))) step.blocked = true;
+  }
+  const costSummary = sanitizeMobileCostSummary(source?.costSummary);
+  return { ...base, steps, ...(costSummary ? { costSummary } : {}) };
 }
 
 const mobileStringList = (value, maxItems, maxLength) => Array.isArray(value)
@@ -495,16 +577,7 @@ export function sanitizeMobileBootstrap(value, notificationState = {}) {
     }) : [],
     tools: [],
     policy: sanitizeMobilePolicy(source.policy),
-    plans: Array.isArray(source.plans) ? source.plans.slice(0, 20).map(plan => {
-      const id = text(plan?.id, 100);
-      const goal = text(plan?.goal, 300);
-      const status = text(plan?.status, 20);
-      const currentStep = integer(plan?.currentStep);
-      const totalSteps = integer(plan?.totalSteps);
-      if (id === undefined || goal === undefined || !['active', 'completed', 'failed', 'cancelled'].includes(status)) return null;
-      if (currentStep === undefined || currentStep < 0 || totalSteps === undefined || totalSteps < 2 || totalSteps > 5) return null;
-      return { id, goal, status, currentStep, totalSteps, updatedAt: timestamp(plan?.updatedAt) };
-    }).filter(Boolean) : [],
+    plans: Array.isArray(source.plans) ? source.plans.slice(0, 50).map(sanitizeMobilePlanSummary).filter(Boolean) : [],
     // 工作文件夹只来自电脑端已导入项目；凭据、路径列表等私有字段一律不下发。
     projects: Array.isArray(source.projects) ? source.projects.slice(0, 100).map(sanitizeMobileProject).filter(Boolean) : [],
     conversations: Array.isArray(source.conversations) ? source.conversations.slice(0, 30).map(sanitizeMobileConversationSummary).filter(Boolean) : [],
@@ -1187,7 +1260,55 @@ export function registerMobileWorkRoutes(app, gateway, { engine, executors, owne
   };
   app.get('/api/mobile/bootstrap', (req, res) => {
     const device = auth(req);
-    res.json(sanitizeMobileBootstrap(engine.bootstrap(), { unread: gateway.unreadNotificationCount(device.ownerId) }));
+    const source = engine.bootstrap();
+    let plans = source?.plans;
+    // 计划优先从事件读模型取数；旧引擎没有 listPlans 时回退 bootstrap 自带投影。
+    if (typeof engine.listPlans === 'function') {
+      try { plans = engine.listPlans({ limit: 50 }); } catch { /* 保留旧投影，不让 bootstrap 失败。 */ }
+    }
+    res.json(sanitizeMobileBootstrap({ ...source, plans }, { unread: gateway.unreadNotificationCount(device.ownerId) }));
+  });
+  // 计划只读投影：字段严格白名单，步数与引擎 2–8 步对齐，不下发内部提示词与路径。
+  app.get('/api/mobile/plans', (req, res) => {
+    auth(req);
+    res.setHeader('Cache-Control', 'no-store');
+    let projectId;
+    if (req.query?.projectId !== undefined) {
+      if (typeof req.query.projectId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(req.query.projectId)) {
+        throw mobileError('项目筛选参数无效', 400);
+      }
+      projectId = req.query.projectId;
+    }
+    let rows = [];
+    if (typeof engine.listPlans === 'function') {
+      try { rows = engine.listPlans({ ...(projectId ? { projectId } : {}), limit: 50 }); }
+      catch (error) {
+        if (error?.status === 400) throw mobileError(error.message || '计划筛选参数无效', 400);
+        throw error;
+      }
+    }
+    res.json({ plans: (Array.isArray(rows) ? rows : []).slice(0, 50).map(sanitizeMobilePlanSummary).filter(Boolean) });
+  });
+  app.get('/api/mobile/plans/:id', (req, res) => {
+    auth(req);
+    res.setHeader('Cache-Control', 'no-store');
+    const id = typeof req.params.id === 'string' ? req.params.id.trim().slice(0, 120) : '';
+    const plan = id && typeof engine.getPlan === 'function' ? engine.getPlan(id) : null;
+    if (!plan) return res.status(404).json({ error: '计划不存在或已删除', code: 'PLAN_NOT_FOUND' });
+    const steps = (Array.isArray(plan.steps) ? plan.steps : []).map(step => {
+      const source = object(step);
+      if (!source || typeof source.errorSummary === 'string' || !['failed', 'blocked'].includes(source.status)) return step;
+      const ticketId = typeof source.ticketId === 'string' ? source.ticketId : '';
+      if (!ticketId || typeof engine.detail !== 'function') return step;
+      try {
+        const ticket = object(engine.detail(ticketId))?.ticket;
+        const summary = mobileLine(ticket?.diagnosis?.summary || ticket?.summary || ticket?.attention?.question, 400);
+        return summary ? { ...source, errorSummary: summary } : source;
+      } catch { return step; }
+    });
+    const detail = sanitizeMobilePlanDetail({ ...plan, steps }, { executors });
+    if (!detail) return res.status(404).json({ error: '计划不存在或步骤数不在手机端支持范围内', code: 'PLAN_NOT_FOUND' });
+    res.json({ plan: detail });
   });
   // 项目与工作区只读投影：项目列表、Project Bible、项目记忆与会话设置都只返回展示字段。
   app.get('/api/mobile/projects', (req, res) => {

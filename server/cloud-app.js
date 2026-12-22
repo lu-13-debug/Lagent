@@ -347,8 +347,8 @@ export function createCloudApp(options = {}) {
   // 否则云端会把它拦成 404；未登记路径仍保持 404，避免把 /api/mobile 变成任意路由入口。
   const mobileWorkRoute = req => {
     const { method, path: route } = req;
-    if (method === 'GET' && ['/api/mobile/bootstrap', '/api/mobile/policy', '/api/mobile/events', '/api/mobile/notifications', '/api/mobile/models', '/api/mobile/conversations', '/api/mobile/approvals', '/api/mobile/capabilities', '/api/mobile/push/config', '/api/mobile/routines', '/api/mobile/agent-sessions', '/api/mobile/projects', '/api/mobile/offline', '/api/mobile/offline/queue'].includes(route)) return true;
-    if (method === 'GET' && (/^\/api\/mobile\/conversations\/[^/]+$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+$/.test(route) || /^\/api\/mobile\/reports\/[^/]+\/text$/.test(route) || /^\/api\/mobile\/projects\/[^/]+$/.test(route))) return true;
+    if (method === 'GET' && ['/api/mobile/bootstrap', '/api/mobile/policy', '/api/mobile/events', '/api/mobile/notifications', '/api/mobile/models', '/api/mobile/conversations', '/api/mobile/approvals', '/api/mobile/capabilities', '/api/mobile/push/config', '/api/mobile/routines', '/api/mobile/agent-sessions', '/api/mobile/projects', '/api/mobile/plans', '/api/mobile/offline', '/api/mobile/offline/queue'].includes(route)) return true;
+    if (method === 'GET' && (/^\/api\/mobile\/conversations\/[^/]+$/.test(route) || /^\/api\/mobile\/tickets\/[^/]+$/.test(route) || /^\/api\/mobile\/reports\/[^/]+\/text$/.test(route) || /^\/api\/mobile\/projects\/[^/]+$/.test(route) || /^\/api\/mobile\/plans\/[^/]+$/.test(route))) return true;
     // 例行任务运行记录与外部 Agent 会话消息：只读投影，仍由各自路由做设备鉴权。
     if (method === 'GET' && (/^\/api\/mobile\/routines\/[^/]+\/runs$/.test(route) || /^\/api\/mobile\/agent-sessions\/[^/]+\/messages$/.test(route))) return true;
     // 工单产物列表、预览与签名下载；下载地址自带令牌，仍由路由自身校验。

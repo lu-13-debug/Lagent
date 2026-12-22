@@ -7,6 +7,8 @@ import { workError } from './domain.js';
 import { PERMISSIONS } from './policy.js';
 import { safeRelativePath } from './checkpoints.js';
 import { normalizeWorkspaceProfile } from './office-profile.js';
+import { projectGitStatus } from './project-git.js';
+import { projectMetrics } from './project-metrics.js';
 
 export const PROJECT_LIMITS = Object.freeze({
   maxProjects: 100,
@@ -591,7 +593,8 @@ export function projectService(db, { environment = process.env, home = os.homedi
     const chats = listChats(project.id).filter(chat => chat.hidden !== true);
     // 侧栏要用「最近一次工单状态 / 是否有未读结果」，这里一次性把工单聚合成会话字段，避免前端再拉一轮。
     const byChat = new Map();
-    for (const ticket of db.list('ticket')) {
+    const tickets = db.list('ticket');
+    for (const ticket of tickets) {
       if (!ticket || typeof ticket.projectChatId !== 'string' || !ticket.projectChatId) continue;
       const rows = byChat.get(ticket.projectChatId);
       if (rows) rows.push(ticket);
@@ -610,10 +613,12 @@ export function projectService(db, { environment = process.env, home = os.homedi
         ticketCount: rows.length,
         pendingCount: pending,
         lastTicketStatus: last ? last.status : '',
-        lastTicketAt: last ? String(last.updatedAt || last.createdAt || '') : ''
+        lastTicketAt: last ? String(last.updatedAt || last.createdAt || '') : '',
+        lastTicketExecutor: last ? String(last.executor || last.executorId || '') : ''
       };
     });
-    return { ...project, chatCount: chats.length, lastActivity, chats: enriched };
+    const metrics = projectMetrics(db, project, chats, tickets, enriched);
+    return { ...project, chatCount: chats.length, lastActivity, chats: enriched, ...metrics };
   }
 
   // 隔离执行开关：worktree 模式下任务在独立工作树里跑，主工作区不动。
@@ -943,6 +948,7 @@ export function projectService(db, { environment = process.env, home = os.homedi
     gitChangedFilesSync,
     filesModifiedSince,
     isGitRepo,
+    gitStatus: id => projectGitStatus(getProject(id)),
     briefMarkdown
   };
 }

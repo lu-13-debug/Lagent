@@ -690,6 +690,8 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     });
   });
   app.get('/api/work/projects',(_req,res)=>res.json({projects:engine.listProjects()}));
+  // 项目只读 Git 状态：分支、脏状态与 diff 统计；远程/非 Git 字段留空，不造假。
+  app.get('/api/work/projects/:id/git',async(req,res)=>{try{res.json({git:await engine.projectGitStatus(req.params.id)});}catch(error){res.status(error?.status||500).json({error:error?.message||'读取项目 Git 状态失败',...(error?.code?{code:error.code}:{})});}});
   if(allowFilesystemBrowser)app.get('/api/work/files',(req,res)=>res.json(engine.listDirectory({path:req.query?.path})));
   app.post('/api/work/projects',(req,res)=>{
     const body=req.body&&typeof req.body==='object'&&!Array.isArray(req.body)?req.body:{};
@@ -1397,6 +1399,12 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
   app.post('/api/work/prompts',async(req,res)=>res.json(await engine.suggestPrompts(req.body)));
   app.post('/api/work/collaborate',async(req,res)=>res.status(201).json(await engine.collaborate(req.body)));
   app.get('/api/work/commander/:id/report',(req,res)=>res.json(engine.commanderReport(req.params.id)));
+  app.get('/api/work/plans',(req,res)=>{
+    const query=req.query&&typeof req.query==='object'?req.query:{};
+    const rawLimit=query.limit===undefined||query.limit===null||query.limit===''?undefined:Number(query.limit);
+    try{res.json({plans:engine.listPlans({projectId:query.projectId,status:query.status,limit:Number.isSafeInteger(rawLimit)?rawLimit:undefined,cursor:query.cursor})});}
+    catch(error){const status=Number.isInteger(error?.status)?error.status:500;res.status(status).json({error:status>=500?'读取计划列表失败':(error?.message||'计划筛选参数无效'),...(error?.code?{code:error.code}:{})});}
+  });
   app.get('/api/work/plans/:id',(req,res)=>res.json({plan:engine.getPlan(req.params.id)}));
   app.get('/api/work/plans/:id/sheet',(req,res)=>res.json(engine.planSheet(req.params.id)));
   app.post('/api/work/plans/:id/cancel',(req,res)=>res.json({plan:engine.cancelPlan(req.params.id)}));

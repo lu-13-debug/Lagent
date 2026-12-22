@@ -94,6 +94,8 @@ test('云端移动文件接口进入鉴权而不是被路由白名单拦成 404'
     ['/api/mobile/agent-sessions/demo/archive', 'POST'],
     ['/api/mobile/projects', 'GET'],
     ['/api/mobile/projects/demo', 'GET'],
+    ['/api/mobile/plans', 'GET'],
+    ['/api/mobile/plans/demo', 'GET'],
     ['/api/mobile/offline', 'GET'],
     ['/api/mobile/offline/queue', 'GET'],
     ['/api/mobile/offline/queue', 'POST'],
