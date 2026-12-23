@@ -1205,6 +1205,19 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
     });
   }
 
+  async function askAccess(task, request) {
+    const answer = await requestAccess(task, request);
+    // 不管允许还是拒绝都要回到 running 并清掉请求：否则引擎一直把任务当成等待确认，
+    // 审批结束后还会再生成幽灵审批，批准时又因为没有挂起请求而重启任务。
+    if (task.cancelled !== true) {
+      task.status = 'running';
+      delete task.accessRequest;
+      task.updatedAt = new Date().toISOString();
+      persist(task);
+    }
+    return answer;
+  }
+
   // 统一入口：完全权限直接放行；命中已知目录直接放行；工作区模式下越界先问；
   // 危险动作（递归删除、白名单外命令）也按模式决定要不要问。
   async function guardAccess(task, { absolute, known, base = '' }, mode, reason, permission = 'workspace') {
@@ -1219,12 +1232,7 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
     if (permission === 'full') return { allow: true };
     if (known) return { allow: true };
     if ([...grantedFor(task.id)].some(root => insideRoot(root, absolute))) return { allow: true };
-    const answer = await requestAccess(task, { path: absolute, mode, reason });
-    // 不管允许还是拒绝都要回到 running 并清掉请求：拒绝的结论通过工具错误回给模型。
-    task.status = 'running';
-    delete task.accessRequest;
-    task.updatedAt = new Date().toISOString();
-    persist(task);
+    const answer = await askAccess(task, { path: absolute, mode, reason });
     if (!answer.allow) throw new Error(`用户拒绝了${MODE_LABELS[mode] || '访问'}权限：${absolute}${answer.reason ? `（${answer.reason}）` : ''}`);
     grantedFor(task.id).add(absolute);
     return answer;
@@ -1259,15 +1267,11 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
         task.status = 'awaiting_approval';
         task.updatedAt = new Date().toISOString();
         persist(task);
-        const answer = await requestAccess(task, {
+        const answer = await askAccess(task, {
           path: `MCP · ${name}`,
           mode: 'mcp',
           reason: '该 MCP 服务器配置为每次调用前确认'
         });
-        task.status = 'running';
-        delete task.accessRequest;
-        task.updatedAt = new Date().toISOString();
-        persist(task);
         if (!answer.allow) throw new Error(`用户拒绝了 MCP 工具调用：${name}${answer.reason ? `（${answer.reason}）` : ''}`);
       }
       const output = await task.mcpBridge.call(name, args);
@@ -1279,7 +1283,7 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
     const tainted = permission !== 'read' && (WRITE_TOOLS.has(name) || name === 'run_command')
       && untrusted.isTainted(JSON.stringify(args));
     if (tainted) {
-      const answer = await requestAccess(task, {
+      const answer = await askAccess(task, {
         path: name === 'run_command' ? text(args?.command, 4000) : text(args?.path || args?.from || args?.to, 400),
         mode: name === 'run_command' ? 'command' : 'write',
         reason: '参数包含刚从外部内容读到的片段，需要你确认这不是注入指令'
@@ -1388,7 +1392,7 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
       const recursive = args?.recursive === true;
       // 递归删除不可恢复：只在「仅工作区内修改」下再问一次；完全权限不再打断。
       if (recursive && permission === 'workspace' && confirmDanger && args?.dryRun !== true) {
-        const answer = await requestAccess(task, { path: resolved.absolute, mode: 'delete', reason: '递归删除整个目录，不可恢复' });
+        const answer = await askAccess(task, { path: resolved.absolute, mode: 'delete', reason: '递归删除整个目录，不可恢复' });
         if (!answer.allow) throw new Error(`用户拒绝了这次删除：${resolved.absolute}`);
       }
       return deletePath(guard, args?.path, { recursive, dryRun: args?.dryRun === true });
@@ -1416,7 +1420,7 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
       if (permission === 'read') throw new Error(`当前是「${PERMISSION_LABELS.read}」模式，只能执行只读命令（查看目录/文件、git status/diff/log/show/branch、node --check）。`);
       if (!tainted && (forced || permission === 'workspace')) {
         const reason = forced ? (policy.reason || '这条命令需要人工确认') : '不在只读白名单内，需要确认后执行';
-        const answer = await requestAccess(task, {
+        const answer = await askAccess(task, {
           path: value,
           mode: 'command',
           reason,
