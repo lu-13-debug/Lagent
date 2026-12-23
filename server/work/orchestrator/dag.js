@@ -13,6 +13,14 @@ export function scopeOverlap(left, right) {
 const isWriteStep = step => WRITE_KINDS.has(String(step.kind || '').toLowerCase())
   || (!step.kind && Array.isArray(step.scope) && step.scope.length > 0);
 
+// fromIndex 的依赖链里是否（直接或间接）包含 targetIndex；用于避免验收等待依赖它的下游步骤而自锁。
+export function waitsForStep(steps = [], fromIndex, targetIndex, seen = new Set()) {
+  if (fromIndex <= targetIndex || seen.has(fromIndex)) return false;
+  seen.add(fromIndex);
+  const deps = Array.isArray(steps[fromIndex]?.dependsOn) ? steps[fromIndex].dependsOn : [];
+  return deps.includes(targetIndex) || deps.some(dep => waitsForStep(steps, dep, targetIndex, seen));
+}
+
 export function applyScopeConflicts(steps = []) {
   for (let index = 0; index < steps.length; index += 1) {
     const step = steps[index];

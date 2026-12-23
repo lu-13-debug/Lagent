@@ -52,7 +52,7 @@ import { buildSheetMarkdown } from './sheet.js';
 import { isExternalSource, wrapUntrusted } from './untrusted.js';
 import { compensationPlan, listCompensations, markCompensation, normalizeCompensation, recordCheckpoint, rememberCompensations } from './transaction.js';
 import { attachPlanChanges, capturePlanCheckpoint } from './plan-checkpoints.js';
-import { analyzeTask } from './task-analyzer.js'; import { routeTask } from './router.js'; import { inferAcceptance } from './orchestrator/acceptance.js'; import { createDecisionMemory } from './decision-memory.js'; import { createDecisionPolicy } from './decision-policy.js'; import { undoAutoDecision as runAutoDecisionUndo } from './decision-undo.js'; import { applyScopeConflicts } from './orchestrator/dag.js'; import { inspectDeliverables, normalizeWorkspaceProfile } from './office-profile.js'; import { officeWorkOf, officeArtifactsOf, inspectOfficeAcceptance, unexpectedOfficeFiles } from './office-acceptance.js'; import { buildSuggestedManagedSteps } from './managed-suggested-steps.js'; import { createDecisionMcp } from './decision-mcp.js';
+import { analyzeTask } from './task-analyzer.js'; import { routeTask } from './router.js'; import { inferAcceptance } from './orchestrator/acceptance.js'; import { createDecisionMemory } from './decision-memory.js'; import { createDecisionPolicy } from './decision-policy.js'; import { undoAutoDecision as runAutoDecisionUndo } from './decision-undo.js'; import { applyScopeConflicts, waitsForStep } from './orchestrator/dag.js'; import { inspectDeliverables, normalizeWorkspaceProfile } from './office-profile.js'; import { officeWorkOf, officeArtifactsOf, inspectOfficeAcceptance, unexpectedOfficeFiles } from './office-acceptance.js'; import { buildSuggestedManagedSteps } from './managed-suggested-steps.js'; import { createDecisionMcp } from './decision-mcp.js';
 import { failureNoteOf } from './plan-failures.js';
 import { buildLibraryContext, forAgent } from './agent-context.js';
 import { bibleContextFor } from './project-bible.js';
@@ -1635,7 +1635,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         }
         // 交叉验收必须等所有并行协作方都跑完、各自的自动验收也结束：验收方跑的是全量测试，
         // 只等自己负责的那一位会在另一位还没改完时就误判不通过。
-        const workerBusy = other => { const row = tickets[other.index]; return other.index !== step.index && other.index > 0 && other.index < stored.steps.length - 1 && !['verify', 'synthesis', 'coordination'].includes(other.role) && (!row || !['completed', 'failed', 'blocked', 'cancelled'].includes(row.status) || verifyingTickets.has(row.id)); };
+        const workerBusy = other => { const row = tickets[other.index]; return other.index !== step.index && other.index > 0 && other.index < stored.steps.length - 1 && !['verify', 'synthesis', 'coordination'].includes(other.role) && !waitsForStep(stored.steps, other.index, step.index) && (!row || !['completed', 'failed', 'blocked', 'cancelled'].includes(row.status) || verifyingTickets.has(row.id)); };
         if (step.role === 'verify' && stored.steps.some(workerBusy)) continue;
         if (!deps.every(dep => dep?.status === 'completed' && !verifyingTickets.has(dep.id)) && !partialSynthesis) continue;
         // 冲突控制：要改同一批文件的步骤，等前一个写文件的步骤跑完再上，避免互相覆盖。

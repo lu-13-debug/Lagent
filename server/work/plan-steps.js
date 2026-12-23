@@ -11,7 +11,9 @@ export function normalizeManagedPlanSteps(steps = []) {
   let lastWriter = '';
   for (let index = 0; index < body.length; index += 1) {
     const step = body[index];
-    const kind = String(step.kind || (/(测试|验证|验收)/.test(String(step.text || '')) ? 'verify' : 'implement')).toLowerCase();
+    // “不要改测试文件”是在约束写入范围，不是验收步骤；先去掉否定分句再判断。
+    const textWithoutExclusions = String(step.text || '').replace(/(?:不要|不改|不改动|不修改|不动|不得|勿|禁止|避免)[^，。；\n]*/g, '');
+    const kind = String(step.kind || (/(测试|验证|验收)/.test(textWithoutExclusions) ? 'verify' : 'implement')).toLowerCase();
     step.kind = kind;
     if (kind === 'verify' && step.executorId && step.executorId === lastWriter) {
       // 同一执行器既写又验时，至少把依赖指向上一步，避免自证；执行器分配由路由/编排再决定。

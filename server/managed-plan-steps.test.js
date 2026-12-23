@@ -187,6 +187,36 @@ test('planned verify 与写步骤同人时换执行器，避免自证', async t 
   assert.notEqual(verify.executorId, 'dsh', '同人写和验时优先换一个执行器');
 });
 
+test('规划把工作分给 model 时保留步骤，且依赖索引不会落到自己或未来步骤', async t => {
+  const dir = createTempDir('lagent-managed-model-steps-');
+  const store = new Store(dir);
+  const engine = createWorkEngine(store, createExecutorRegistry([executor('claude-code', 'cli'), executor('model', 'model')]), () => {}, {
+    env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1' },
+    policy: { allowedExecutors: ['claude-code', 'model'] },
+    brain: { availability: () => ({ ok: true, model: 'test' }) },
+    workspace: dir,
+    planner: async () => ({ steps: [
+      { executorId: 'model', text: '仅修改 src/cart.mjs：导出 countItems，不改动 src/cart.test.mjs 或其它测试文件', scope: ['src/cart.mjs'] },
+      { executorId: 'claude-code', text: '仅修改 src/cart.test.mjs：补充测试', scope: ['src/cart.test.mjs'], kind: 'verify', dependsOn: [0] },
+      { executorId: 'model', text: '只读复核并运行 npm test', kind: 'verify', dependsOn: [0, 1] }
+    ] })
+  });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
+  const { conversation } = engine.createConversation({ title: '保留主控工作步骤', goal: '实现 countItems 并测试', agentIds: ['model', 'claude-code'] });
+  const result = await engine.conversationMessage(conversation.id, {
+    text: '实现 countItems 并测试', mode: 'multi', agentIds: ['model', 'claude-code'], autoRun: false
+  });
+  assert.equal(result.plan.steps.length, 5, '拆解 + 三个计划步骤 + 汇总');
+  assert.equal(result.plan.steps[1].executorId, 'model', '规划分给 model 的实现步骤要保留');
+  assert.equal(result.plan.steps[1].role, 'implement', '只提到“不改测试文件”的步骤仍按实现分类');
+  const claudeStep = result.plan.steps.find(step => step.executorId === 'claude-code');
+  assert.ok(claudeStep, '协作方的步骤仍在');
+  assert.ok(claudeStep.dependsOn.includes(1), '协作方步骤依赖 model 的实现步骤');
+  for (const step of result.plan.steps) {
+    assert.ok(step.dependsOn.every(index => index < step.index), `第 ${step.index} 步依赖必须是更早步骤：${JSON.stringify(step.dependsOn)}`);
+  }
+});
+
 test('multi 模式按计划步骤建工单，不再只按协作方数量建一张', async t => {
   const dir = createTempDir('lagent-managed-plan-');
   const store = new Store(dir);

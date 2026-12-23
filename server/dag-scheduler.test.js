@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyScopeConflicts, runDag } from './work/orchestrator/dag.js';
+import { applyScopeConflicts, runDag, waitsForStep } from './work/orchestrator/dag.js';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -23,6 +23,18 @@ test('scope 重叠的写步骤串行化并记录原因', () => {
   assert.deepEqual(steps[1].dependsOn, [0]);
   assert.equal(steps[1].reason, 'scope-conflict');
   assert.deepEqual(steps[2].dependsOn, []);
+});
+
+test('依赖链能识别下游等待，避免验收步骤等待自己的下游而自锁', () => {
+  const steps = [
+    { index: 0, dependsOn: [] },
+    { index: 1, dependsOn: [0] },
+    { index: 2, dependsOn: [0, 1] },
+    { index: 3, dependsOn: [2] }
+  ];
+  assert.equal(waitsForStep(steps, 2, 1), true);
+  assert.equal(waitsForStep(steps, 3, 1), true);
+  assert.equal(waitsForStep(steps, 1, 2), false);
 });
 
 test('一步失败只阻塞它的下游，无关分支继续执行', async () => {

@@ -21,8 +21,10 @@ export function buildSuggestedManagedSteps({
   stepInput = () => null,
   synthesisInput = () => null
 } = {}) {
+  // 规划器可能把部分工作分给 Lagent（model）：这些是真实工作步骤，不能丢掉，
+  // 否则后续步骤的依赖会指向已被过滤掉的步骤。
   const body = normalizeManagedPlanSteps(suggestedSteps
-    .filter(step => step && step.executorId && step.executorId !== LAGENT_ID)
+    .filter(step => step && step.executorId)
     .slice(0, 5));
   if (!body.length) return [];
   const candidates = [...new Set([...collaborators, ...(Array.isArray(team) ? team.map(item => item.executorId) : [])])];
@@ -35,8 +37,9 @@ export function buildSuggestedManagedSteps({
   const built = [];
   const extraVerifies = [];
   body.forEach((step, index) => {
+    const planIndex = steps.length;
     const dependsOn = Array.isArray(step.dependsOn) && step.dependsOn.length
-      ? [...new Set([0, ...step.dependsOn.map(item => Number(item) + 1).filter(item => item > 0 && item <= body.length)])]
+      ? [...new Set([0, ...step.dependsOn.map(item => Number(item) + 1).filter(item => item > 0 && item < planIndex)])]
       : [0];
     // 自验收必须排在写入之后：依赖里补上同一执行器的写步骤。
     if (step.kind === 'verify') {
@@ -72,7 +75,6 @@ export function buildSuggestedManagedSteps({
       ? targets.filter(item => item.kind === 'implement').map(item => item.planIndex)
       : [];
     const inferred = kind === 'verify' && !officeTarget && projectRoot ? inferAcceptance({ root: projectRoot, goal, stepKind: 'verify' }) : null;
-    const planIndex = steps.length;
     steps.push({
       executorId,
       text,
