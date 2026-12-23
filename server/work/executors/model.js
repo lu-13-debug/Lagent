@@ -563,7 +563,8 @@ function runCommand(guard, command, { approved = false, shell = '' } = {}) {
     }
     return { command: value, exitCode: 0, output: output.slice(0, 4000) };
   } catch (error) {
-    const raw = error?.stdout || error?.stderr || error?.message || '';
+    // 命令失败时错误通常只写在 stderr；空 stdout 是 Buffer，不能用 || 跳过 stderr，否则模型只看到「无输出」。
+    const raw = `${error?.stdout ? decodeOutput(error.stdout) : ''}${error?.stderr ? decodeOutput(error.stderr) : ''}`.trim() || decodeOutput(error?.message || '');
     return {
       command: value,
       exitCode: typeof error?.status === 'number' ? error.status : 1,
