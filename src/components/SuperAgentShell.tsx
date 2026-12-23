@@ -94,23 +94,24 @@ const legacyMoreNav: (ShellNavItem & { group: string })[] = [
   { id: 'memory', label: '记忆', icon: Brain, group: '能力' },
   { id: 'model-access', label: '模型接入', icon: Globe, group: '能力' },
 ];
-// 2.0 导航：工作台 / 需要你 / 计划 / 运行（含定时任务与产物）/ 项目 / Agent 会话 / Agents；其余收进「更多」。
+// 2.0 导航：一级只保留 工作台 / 需要你 / 计划 / 项目 / Agents；运行、Agent 会话与设置等收进左下角「更多」。
 const reportsNavItem: ShellNavItem = { id: 'reports', label: '产物', icon: FileText };
 const v2PrimaryNav: ShellNavItem[] = [
   { id: 'command', label: '工作台', icon: MessageSquare },
   { id: 'inbox', label: '需要你', icon: Bell },
   { id: 'plans', label: '计划', icon: ListChecks },
-  { id: 'runs', label: '运行', icon: Activity },
   { id: 'projects', label: '项目', icon: FolderGit2 },
-  { id: 'sessions', label: 'Agent 会话', icon: MessagesSquare },
   { id: 'agents', label: 'Agents', icon: Users },
 ];
 const settingsNavItem: ShellNavItem = { id: 'settings', label: '设置', icon: Settings2 };
 const sideMoreNav: ShellNavItem[] = [
+  { id: 'runs', label: '运行', icon: Activity },
+  { id: 'sessions', label: 'Agent 会话', icon: MessagesSquare },
   { id: 'model-access', label: '模型接入', icon: Globe },
   { id: 'diagnostics', label: '运行诊断', icon: Activity },
   settingsNavItem,
 ];
+const sideMoreLabel = `更多入口（${sideMoreNav.map(item => item.label).join('、')}）`;
 // 不占一级、但仍要能被 Ctrl+K 搜到并直达 Agents 二级 tab 的页面。
 const capabilityNav: ShellNavItem[] = [
   { id: 'tools', label: '工具', icon: Wrench },
@@ -1280,8 +1281,9 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     catch (cause) { notify((cause as Error).message, true); }
     finally { setProvidersLoading(false); }
   };
-  // 2.0 把工具/技能/记忆收进 Agents 的二级 tab，只有「执行者」需要探测本机 Agent。
+  // 2.0 把工具/技能/记忆收进 Agents 的二级 tab，只有「执行者」需要探测本机 Agent；模型接入也要探测本机 Agent。
   useEffect(() => {
+    if (view === 'model-access') { void loadProviders(); return; }
     if (view !== 'agents' || (shellV2 && agentTab !== 'agents')) return;
     void loadWindows(); void loadProviders(); api.workAgentRoster().then(result => setRoster(result.agents)).catch(() => {}); api.workTeamTemplates().then(result => setTeamTemplates(result.templates)).catch(() => {});
   }, [view, agentTab, shellV2]);
@@ -2186,6 +2188,10 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     setCliModels(previous => ({ ...previous, [key]: next.model }));
     setCliEfforts(previous => ({ ...previous, [key]: next.effort }));
   };
+  const setAgentModel = (id: string, value: string) => {
+    if (id === 'model') saveComposerModel({ ...composerModel, profileId: value });
+    else setCliModels(previous => ({ ...previous, [id]: value }));
+  };
   const validateSingleInput = (id: string): string | null => {
     if (id === 'browser' && !browserUrl.trim()) return '请填写要读取的 http/https 页面地址。';
     if (id === 'github' && (!githubOwner.trim() || !githubRepo.trim())) return '请填写 GitHub owner 和 repo。';
@@ -2418,10 +2424,11 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
       if (!execs.length) { notify('团队协作需要至少一个可执行的外部 Agent。', true); return; }
       setSending(true);
       try {
-        const models = Object.fromEntries(Object.entries(teamModels).filter(([id, value]) => execs.includes(id) && value.trim()));
+        const models = Object.fromEntries(execs.map(id => [id, (teamModels[id] || cliModels[id] || '').trim()]).filter(([, value]) => value));
+        const profileId = teamProfile || composerModel.profileId;
         const result = await api.workCollaborate(outgoing, execs, {
           ...(scope ? { projectId: scope.id } : {}),
-          ...(teamProfile ? { profileId: teamProfile } : {}),
+          ...(profileId ? { profileId } : {}),
           ...(Object.keys(models).length ? { models } : {}),
         });
         setCommand('');
@@ -3555,6 +3562,9 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
     enabledExecutors={enabledExecutors}
     executorBusy={executorBusy}
     externalExecutorsEnabled={work?.externalExecutors !== false}
+    cliModels={cliModels}
+    lagentProfile={composerModel.profileId}
+    onSetAgentModel={setAgentModel}
     onRescan={() => { void loadProviders(true); void loadWindows(true); api.workAgentRoster().then(result => setRoster(result.agents)).catch(() => {}); api.workTeamTemplates().then(result => setTeamTemplates(result.templates)).catch(() => {}); }}
     onSetExecutorEnabled={(id, enabled) => void setExecutorEnabled(id, enabled)}
     onOpenSettings={() => { setSettingsSection('executors'); setView('settings'); }}
@@ -3818,7 +3828,22 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const plansPage = <PlanListPage projects={planProjects} initialProjectId={planSeedProject || folderState.projectId || ''} reloadKey={plansTick} notify={notify} onOpen={openPlan} onNew={projectId => startPlanNew('', projectId || folderState.projectId || '')} onOpenTicket={ticketId => viewTicket(ticketId)} />;
   const planDetailView = planId ? <PlanDetailPage planId={planId} projects={planProjects} capabilities={work?.capabilities} notify={notify} onBack={() => setView('plans')} onOpenPlan={openPlan} onOpenTicket={ticketId => viewTicket(ticketId)} onChanged={() => { void refresh(); setPlansTick(tick => tick + 1); }} /> : plansPage;
   const planEditorView = <PlanEditor agents={agents} allowedExecutors={allowedExecutors} windows={windows} projects={planProjects} initialGoal={planSeedGoal} initialProjectId={planSeedProject || activeProjectChat?.projectId || folderState.projectId || newFolder || ''} initialDraftId={planNewDraft} notify={notify} onCancel={() => setView('plans')} onCreated={plan => { setCommand(''); setPlanNewDraft(''); setPlansTick(tick => tick + 1); void refresh(); openPlan(plan.id); }} />;
-  const page = view === 'inbox' ? withPanel(<InboxPanel notify={notify} />) : view === 'model-access' ? withPanel(<ModelAccessPanel notify={notify} />) : view === 'routines' ? routinesPage : view === 'plans' ? withPanel(plansPage) : view === 'plan' ? withPanel(planDetailView) : view === 'plan-new' ? withPanel(planEditorView) : view === 'reports' || view === 'runs' ? runsPage : view === 'command' ? conversationPage : view === 'sessions' ? withPanel(<ExternalSessionsPanel notify={notify} focusSessionId={externalFocusId} />) : view === 'project' ? withPanel(<ProjectsPanel mode="project" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} onOpenSessions={() => { setNavOpen(false); setView('sessions'); }} onBackToProjects={() => setView('projects')} allowedExecutors={projectAllowedExecutors} />) : view === 'projects' ? withPanel(<ProjectsPanel mode="manage" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} requestImport={importTick} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} onOpenSessions={() => { setNavOpen(false); setView('sessions'); }} allowedExecutors={projectAllowedExecutors} />) : view === 'agents' ? agentsPage : view === 'tools' ? toolsPage : view === 'skills' ? withPanel(<SkillsPanel projects={projects || work?.projects || []} notify={notify} />) : view === 'memory' ? <section className="sa-page"><PageHeader eyebrow="长期上下文" title="记忆" description="你确认过的偏好、术语和决定。" />{withPanel(<MemoryPanel />)}</section> : view === 'diagnostics' ? withPanel(<DiagnosticsPage />) : settingsPage;
+  const modelAccessPage = withPanel(<ModelAccessPanel
+    notify={notify}
+    agents={work?.agents || []}
+    providers={providers}
+    providersLoading={providersLoading}
+    externalExecutorsEnabled={work?.externalExecutors !== false}
+    enabledExecutors={enabledExecutors}
+    executorBusy={executorBusy}
+    cliModels={cliModels}
+    lagentProfile={composerModel.profileId}
+    onSetAgentModel={setAgentModel}
+    onSetExecutorEnabled={(id, enabled) => void setExecutorEnabled(id, enabled)}
+    onRescan={() => { void loadProviders(true); }}
+    onOpenModelSettings={() => setSettingsOpen(true)}
+  />);
+  const page = view === 'inbox' ? withPanel(<InboxPanel notify={notify} />) : view === 'model-access' ? modelAccessPage : view === 'routines' ? routinesPage : view === 'plans' ? withPanel(plansPage) : view === 'plan' ? withPanel(planDetailView) : view === 'plan-new' ? withPanel(planEditorView) : view === 'reports' || view === 'runs' ? runsPage : view === 'command' ? conversationPage : view === 'sessions' ? withPanel(<ExternalSessionsPanel notify={notify} focusSessionId={externalFocusId} />) : view === 'project' ? withPanel(<ProjectsPanel mode="project" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} onOpenSessions={() => { setNavOpen(false); setView('sessions'); }} onBackToProjects={() => setView('projects')} allowedExecutors={projectAllowedExecutors} />) : view === 'projects' ? withPanel(<ProjectsPanel mode="manage" notify={notify} focusProjectId={projectFocus} focusChatId={chatFocus} requestImport={importTick} onState={handleFolderState} onFocusProject={() => { setProjectFocus(null); setChatFocus(null); }} onOpenChat={openFolderChat} onOpenSessions={() => { setNavOpen(false); setView('sessions'); }} allowedExecutors={projectAllowedExecutors} />) : view === 'agents' ? agentsPage : view === 'tools' ? toolsPage : view === 'skills' ? withPanel(<SkillsPanel projects={projects || work?.projects || []} notify={notify} />) : view === 'memory' ? <section className="sa-page"><PageHeader eyebrow="长期上下文" title="记忆" description="你确认过的偏好、术语和决定。" />{withPanel(<MemoryPanel />)}</section> : view === 'diagnostics' ? withPanel(<DiagnosticsPage />) : settingsPage;
 
   const renderNavItem = (item: ShellNavItem) => {
     const active = item.id === 'projects' ? ['project', 'projects'].includes(view)
@@ -3842,9 +3867,12 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   const sideMoreMenu = shellV2 && sideMoreOpen ? <>
     <button type="button" className="sa-side-more-shade" aria-label="关闭更多入口" tabIndex={-1} onClick={() => setSideMoreOpen(false)} />
     <div className={`sa-side-more ${navInPanel ? 'sa-side-more-panel' : 'sa-side-more-rail'}`} role="menu" aria-label="更多入口">
-      {sideMoreNav.map(item => <button type="button" key={item.id} role="menuitem" className={`sa-side-more-item ${sideMoreActive(item.id) ? 'active' : ''}`} aria-label={item.label} onClick={() => { setView(item.id); if (item.id === 'agents') setAgentTab('agents'); setSideMoreOpen(false); setNavOpen(false); }}>
-        <item.icon size={15} /><span>{item.label}</span>
-      </button>)}
+      {sideMoreNav.map(item => {
+        const count = item.id === 'runs' ? runningTickets : 0;
+        return <button type="button" key={item.id} role="menuitem" className={`sa-side-more-item ${sideMoreActive(item.id) ? 'active' : ''}`} aria-label={item.label} onClick={() => { setView(item.id); if (item.id === 'runs') setRunsTab('runs'); if (item.id === 'agents') setAgentTab('agents'); setSideMoreOpen(false); setNavOpen(false); }}>
+          <item.icon size={15} /><span>{item.label}</span>{count ? <span className="sa-nav-count is-neutral">{count}</span> : null}
+        </button>;
+      })}
     </div>
   </> : null;
 
@@ -3894,7 +3922,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
           <button type="button" className="sa-icon sa-rail-toggle" aria-label={railCollapsed ? '展开侧栏' : '收起侧栏'} title={railCollapsed ? '展开侧栏' : '收起侧栏'} aria-expanded={!railCollapsed} onClick={() => setRailCollapsed(value => !value)}>
             {railCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
           </button>
-          {shellV2 && <button type="button" className={`sa-icon sa-edge-more-toggle ${sideMoreOpen ? 'is-open' : ''}`} aria-label="更多入口（模型接入、运行诊断、设置）" title="更多入口（模型接入、运行诊断、设置）" aria-haspopup="menu" aria-expanded={sideMoreOpen} onClick={() => setSideMoreOpen(value => !value)}>
+          {shellV2 && <button type="button" className={`sa-icon sa-edge-more-toggle ${sideMoreOpen ? 'is-open' : ''}`} aria-label={sideMoreLabel} title={sideMoreLabel} aria-haspopup="menu" aria-expanded={sideMoreOpen} onClick={() => setSideMoreOpen(value => !value)}>
             <MoreHorizontal size={16} />
           </button>}
           <span className="sa-avatar sa-edge-avatar" title={user?.displayName || '个人工作区'}>{user?.displayName?.slice(0, 1).toUpperCase() || 'D'}</span>
@@ -3909,8 +3937,8 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         </div>
       {navInPanel && <nav className="sa-nav sa-side-nav" aria-label="主导航">
         {shellV2 ? <>
-          <div className="sa-nav-group"><div className="sa-side-title">运营</div>{navPrimary.slice(0, 4).map(renderNavItem)}</div>
-          <div className="sa-nav-group"><div className="sa-side-title">工作区</div>{navPrimary.slice(4).map(renderNavItem)}</div>
+          <div className="sa-nav-group"><div className="sa-side-title">运营</div>{navPrimary.slice(0, 3).map(renderNavItem)}</div>
+          <div className="sa-nav-group"><div className="sa-side-title">工作区</div>{navPrimary.slice(3).map(renderNavItem)}</div>
         </> : navPrimary.map(renderNavItem)}
       </nav>}
       <button className="sa-newchat" onClick={newChat}><span className="sa-newchat-label"><Plus size={16} />新对话</span></button>
@@ -4003,7 +4031,7 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
         <div className="sa-user">
           <span className="sa-avatar">{user?.displayName?.slice(0, 1).toUpperCase() || 'D'}</span>
           <span><strong>{user?.displayName || '个人工作区'}</strong><small>{runtime.mode === 'cloud' ? '云端账号' : '本地运行'}</small></span>
-          {shellV2 && <button type="button" className="sa-side-fold-toggle" aria-label={sideMoreOpen ? '收起更多入口' : '展开更多入口（模型接入、运行诊断、设置）'} title="更多入口（模型接入、运行诊断、设置）" aria-haspopup="menu" aria-expanded={sideMoreOpen} onClick={() => setSideMoreOpen(value => !value)}>
+          {shellV2 && <button type="button" className="sa-side-fold-toggle" aria-label={sideMoreOpen ? '收起更多入口' : `展开${sideMoreLabel}`} title={sideMoreLabel} aria-haspopup="menu" aria-expanded={sideMoreOpen} onClick={() => setSideMoreOpen(value => !value)}>
             <ChevronUp size={15} className={sideMoreOpen ? 'open' : ''} />
           </button>}
         </div>

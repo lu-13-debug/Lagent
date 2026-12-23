@@ -175,6 +175,26 @@ test('计划详情：主列时间线 + 右栏产物与证据、需要你、取�
   expect(file.suggestedFilename()).toBe('lagent-handoff-p-detail.md');
 });
 
+test('计划详情：超长目标拆成标题与分段卡片，可收起展开', async ({ page }) => {
+  const longGoal = '项目：D:\\stock-dashboard（本地行情看板）。需求：把首页改成分时图 + 自选列表，并修复移动端溢出。实现建议：先重构数据层，再改 UI。多 Agent 分工：1）codex 负责后端接口；2）claude-code 负责前端页面；3）Lagent 负责验收。约束：不能新增依赖；必须保留旧接口。';
+  const plan = makePlan('p-long', longGoal);
+  await stage(page, []);
+  await page.route('**/api/work/plans/p-long', route => route.fulfill({ json: { plan, tickets: [] } }));
+  await page.goto('/?view=plan&plan=p-long');
+  await expect(page.getByRole('heading', { name: '把首页改成分时图 + 自选列表，并修复移动端溢出', exact: true })).toBeVisible();
+  const goalCard = page.getByRole('region', { name: '计划目标' });
+  await expect(goalCard).toContainText('需求');
+  await expect(goalCard).toContainText('实现建议');
+  await expect(goalCard).toContainText('多 Agent 分工');
+  await expect(goalCard.getByRole('listitem')).toHaveCount(3);
+  await expect(goalCard.getByRole('listitem').first()).toHaveText('codex 负责后端接口');
+  await goalCard.getByRole('button', { name: '收起' }).click();
+  await expect(goalCard.getByRole('button', { name: '展开完整目标' })).toBeVisible();
+  await expect(goalCard).not.toContainText('codex 负责后端接口');
+  await goalCard.getByRole('button', { name: '展开完整目标' }).click();
+  await expect(goalCard).toContainText('codex 负责后端接口');
+});
+
 test('计划编辑器：草稿自动保存与恢复、8 步上限与校验', async ({ page }) => {
   await stage(page, []);
   await page.goto('/?view=plan-new');

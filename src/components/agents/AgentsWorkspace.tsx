@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, AppWindow, RefreshCw, Search, ShieldCheck, Terminal } from 'lucide-react';
+import { AlertTriangle, RefreshCw, Search, ShieldCheck, Terminal } from 'lucide-react';
 import { api } from '../../api';
 import type { WorkExternalSession } from '../../api';
 import type { WorkRosterEntry, WorkTeamTemplate } from '../../superagent';
 import { STATUS_LABELS } from '../../status';
 import { baseExecutorId, EXECUTOR_LABELS as executorNames } from '../../executor-label';
 import { EmptyState, StatusPill, type PillTone } from '../../ui';
+import { agentIconSrc } from './agent-icons';
 
 type Provider = {
   id: string; name: string; executorId?: string | null; kind?: string; command: string | null; installed: boolean;
@@ -13,14 +14,8 @@ type Provider = {
 };
 type WindowRow = { id: string; handle: number; pid: number; process: string; title: string };
 type AgentRow = { id: string; name?: string; kind?: string; status?: string; capabilities?: string[] };
+type ModelProfile = { id: string; name: string; model: string };
 
-const BRAND_ICON: Record<string, string> = {
-  model: '/favicon.svg',
-  'claude-code': '/brands/anthropic.svg',
-  codex: '/brands/openai.svg',
-  opencode: '/brands/opencode.svg',
-  'copilot-cli': '/brands/githubcopilot.svg'
-};
 const CAPABILITY_LABEL: Record<string, string> = { reads: '读', writes: '写', commands: '命令', browser: '浏览器', github: 'GitHub', summarize: '总结', parallelSafe: '可并行' };
 const STATUS_TONE = (status: string): PillTone => {
   if (['available', 'ready', 'installed', 'running'].includes(status)) return 'success';
@@ -61,6 +56,7 @@ type AgentEntry = {
 export function AgentsWorkspace({
   agents = [], providers = [], roster = [], teamTemplates = [], windows = [], windowDrafts = {}, windowOutputs = {},
   providersLoading = false, windowsLoading = false, enabledExecutors = [], executorBusy = '', externalExecutorsEnabled = true,
+  cliModels = {}, lagentProfile = '', onSetAgentModel,
   onRescan, onSetExecutorEnabled, onOpenSettings, onOpenSessions, onCreateTeamTemplate, onDeleteTeamTemplate,
   onRefreshWindows, onWindowDraft, onSendWindow, onReadWindow, onStartWindowChat
 }: {
@@ -76,6 +72,9 @@ export function AgentsWorkspace({
   enabledExecutors?: string[];
   executorBusy?: string;
   externalExecutorsEnabled?: boolean;
+  cliModels?: Record<string, string>;
+  lagentProfile?: string;
+  onSetAgentModel?: (id: string, value: string) => void;
   onRescan: () => void;
   onSetExecutorEnabled: (id: string, enabled: boolean) => void;
   onOpenSettings: () => void;
@@ -92,12 +91,22 @@ export function AgentsWorkspace({
   const [selectedId, setSelectedId] = useState('');
   const [sessions, setSessions] = useState<WorkExternalSession[]>([]);
   const [sessionsAvailable, setSessionsAvailable] = useState<boolean | null>(null);
+  const [modelProfiles, setModelProfiles] = useState<ModelProfile[]>([]);
+  const [defaultProfileName, setDefaultProfileName] = useState('');
 
   useEffect(() => {
     let alive = true;
     api.workExternalSessions({ limit: 100 })
       .then(result => { if (!alive) return; setSessions(Array.isArray(result.sessions) ? result.sessions : []); setSessionsAvailable(result.enabled !== false); })
       .catch(() => { if (alive) { setSessions([]); setSessionsAvailable(false); } });
+    api.modelHub()
+      .then(result => {
+        if (!alive) return;
+        const list = result.profiles || [];
+        setModelProfiles(list.map(profile => ({ id: profile.id, name: profile.name, model: profile.model })));
+        setDefaultProfileName(list.find(profile => profile.id === result.workflow?.defaultProfileId)?.name || '');
+      })
+      .catch(() => { if (alive) setModelProfiles([]); });
     return () => { alive = false; };
   }, []);
 
@@ -127,9 +136,11 @@ export function AgentsWorkspace({
       return next;
     };
     for (const agent of agents) {
+      if (agent.kind && !['model', 'cli', 'desktop'].includes(agent.kind)) continue;
       ensure(agent.id, { name: executorNames[agent.id] || agent.name || agent.id, status: agent.status || 'unavailable', installed: agent.status === 'available', capabilities: agent.capabilities || [], executorId: agent.id });
     }
     for (const provider of providers) {
+      if (provider.kind && !['cli', 'desktop'].includes(provider.kind)) continue;
       const id = provider.executorId || provider.id;
       ensure(id, { name: provider.name, status: provider.installed ? provider.status : 'needs_setup', installed: provider.installed, provider, executorId: provider.executorId || provider.id });
     }
@@ -160,32 +171,42 @@ export function AgentsWorkspace({
     : [];
 
   const glyph = (entry: AgentEntry) => {
-    const icon = BRAND_ICON[baseExecutorId(entry.id)] || (entry.provider ? BRAND_ICON[baseExecutorId(entry.provider.id)] : '');
+    const icon = agentIconSrc(entry.id, entry.provider?.id, entry.provider?.executorId);
     return <span className="sa-agent-glyph">{icon ? <img className="sa-brand-img" src={icon} alt="" aria-hidden="true" /> : <Terminal size={18} />}</span>;
   };
-  const renderProvider = (provider: Provider) => {
-    const executorId = provider.executorId || '';
-    const switchable = Boolean(executorId) && provider.installed;
-    const enabled = switchable && enabledExecutors.includes(executorId);
-    return <li className={`sa-agent-row${enabled ? ' is-on' : ''}${provider.installed ? '' : ' is-off'}`} key={provider.id}>
-      <span className="sa-agent-glyph">{BRAND_ICON[baseExecutorId(provider.executorId || provider.id)] ? <img className="sa-brand-img" src={BRAND_ICON[baseExecutorId(provider.executorId || provider.id)]} alt="" aria-hidden="true" /> : provider.kind === 'desktop' ? <AppWindow size={18} /> : <Terminal size={18} />}<i className="sa-agent-term" aria-hidden="true">&gt;_</i></span>
-      <div className="sa-agent-main">
-        <div className="sa-agent-line"><strong>{provider.name}</strong><span className="sa-agent-kind">{provider.kind === 'desktop' ? '桌面版' : 'CLI'}</span>{provider.version ? <span className="sa-agent-ver">{provider.version}</span> : null}</div>
-        {provider.command ? <p className="sa-agent-path" title={provider.command}>{provider.command}</p> : null}
-        {provider.message ? <p className="sa-agent-note-line">{provider.message.replace(/^未找到命令[^；;]*[；;]\s*/, '')}</p> : null}
-      </div>
-      <div className="sa-agent-side">
-        <StatusPill tone={STATUS_TONE(provider.status)}>{statusText(provider.status)}</StatusPill>{provider.running ? <span className="sa-agent-tag">运行中</span> : null}
-        {executorId ? <button type="button" role="switch" aria-checked={enabled} aria-label={`${provider.name} 开关`} className={`sa-switch${enabled ? ' on' : ''}`} disabled={!switchable || executorBusy === executorId} onClick={() => onSetExecutorEnabled(executorId, !enabled)}><span /></button> : <span className="sa-agent-tag">仅识别</span>}
-      </div>
-    </li>;
+
+  const modelText = (entry: AgentEntry) => {
+    if (entry.id === 'model') return modelProfiles.find(profile => profile.id === lagentProfile)?.name || (lagentProfile ? lagentProfile : '默认模型');
+    const current = cliModels[entry.id] || '';
+    return current || '默认（CLI 自带）';
   };
+
+  const renderModelSelect = (entry: AgentEntry) => {
+    if (!onSetAgentModel) return null;
+    if (!modelProfiles.length) return <span className="sa-inline-note">还没有模型配置，到「模型接入」或「模型与 API」添加。</span>;
+    if (entry.id === 'model') {
+      return <select className="sa-ma-select" aria-label={`${entry.name} 使用的模型`} value={lagentProfile} onChange={event => onSetAgentModel(entry.id, event.target.value)}>
+        <option value="">默认模型{defaultProfileName ? ` · ${defaultProfileName}` : ''}</option>
+        {modelProfiles.map(profile => <option key={profile.id} value={profile.id}>{profile.name === profile.model ? profile.name : `${profile.name} · ${profile.model}`}</option>)}
+      </select>;
+    }
+    const current = cliModels[entry.id] || '';
+    const names = [...new Set(modelProfiles.map(profile => profile.model).filter(Boolean))];
+    const options = current && !names.includes(current) ? [...names, current] : names;
+    return <select className="sa-ma-select" aria-label={`${entry.name} 使用的模型`} value={current} onChange={event => onSetAgentModel(entry.id, event.target.value)}>
+      <option value="">默认（CLI 自带）</option>
+      {options.map(name => <option key={name} value={name}>{name}</option>)}
+    </select>;
+  };
+
+  const enabled = selected ? enabledExecutors.includes(selected.executorId) : false;
 
   return <div className="sa-agents-workspace">
     <div className="sa-agents-toolbar">
       <label className="sa-agents-search"><Search size={14} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索 Agent 或能力" aria-label="搜索 Agent" /></label>
       <button type="button" className="sa-button" disabled={providersLoading} onClick={onRescan}><RefreshCw size={14} className={providersLoading ? 'sa-spin' : undefined} /><span>{providersLoading ? '扫描中…' : '重新扫描'}</span></button>
     </div>
+    {!externalExecutorsEnabled && <p className="sa-policy-alert"><AlertTriangle size={14} />服务未开启外部执行器总开关，CLI Agent 开关虽能打开，派任务时仍会被拒绝。请设置 <code>LAGENT_ALLOW_EXTERNAL_EXECUTORS=1</code> 后重启服务。</p>}
     {entries.length === 0
       ? <EmptyState icon={Terminal} title="还没有可用的 Agent" description="安装 Claude Code、Codex 等 CLI 后重新扫描，或在设置里启用内置 Lagent。" action={<button type="button" className="sa-button sa-primary" disabled={providersLoading} onClick={onRescan}>重新扫描</button>} />
       : <div className="sa-agents-layout">
@@ -199,8 +220,7 @@ export function AgentsWorkspace({
                   <strong>{entry.name}</strong>
                   <span className="sa-agent-list-meta">
                     <StatusPill tone={STATUS_TONE(entry.status)}>{entry.installed ? '已安装' : entry.status === 'needs_setup' ? '未配置' : '未安装'}</StatusPill>
-                    <span>{entry.sessionCount} 个会话</span>
-                    <span>最近 {shortTime(entry.lastUsedAt)}</span>
+                    <span>{modelText(entry)}</span>
                   </span>
                 </span>
               </button>
@@ -212,7 +232,7 @@ export function AgentsWorkspace({
               {glyph(selected)}
               <div>
                 <h2>{selected.name}</h2>
-                <p>{selected.roster?.bestFor || selected.provider?.message || (selected.installed ? '可以派进对话并完成目标。' : '尚未安装或未配置，安装后重新扫描即可启用。')}</p>
+                <p title={selected.provider?.command || undefined}>{selected.roster?.bestFor || selected.provider?.command || (selected.installed ? '可派进对话执行任务。' : '尚未安装或未配置。')}</p>
               </div>
               <StatusPill tone={STATUS_TONE(selected.status)}>{statusText(selected.status)}</StatusPill>
             </header>
@@ -223,6 +243,13 @@ export function AgentsWorkspace({
               {selected.roster && <div><dt>历史表现</dt><dd>完成 {selected.roster.reliability.finished} · 成功率 {selected.roster.reliability.successRate === null ? '—' : `${Math.round(selected.roster.reliability.successRate * 100)}%`}</dd></div>}
             </dl>
             <div className="sa-agents-block">
+              <h3>默认模型</h3>
+              <div className="sa-agents-auth">
+                {renderModelSelect(selected)}
+                <button type="button" className="sa-link" onClick={onOpenSettings}><ShieldCheck size={13} />在设置中调整权限</button>
+              </div>
+            </div>
+            <div className="sa-agents-block">
               <h3>能力</h3>
               {selected.capabilities.length
                 ? <div className="sa-agent-caps">{selected.capabilities.map(capability => <span key={capability}>{CAPABILITY_LABEL[capability] || capability}</span>)}</div>
@@ -231,9 +258,8 @@ export function AgentsWorkspace({
             <div className="sa-agents-block">
               <h3>授权</h3>
               <div className="sa-agents-auth">
-                <span className={`sa-tag${enabledExecutors.includes(selected.executorId) ? ' sa-tag-ok' : ''}`}>{enabledExecutors.includes(selected.executorId) ? '已启用，可在新对话里选择' : '未启用，不会出现在新对话里'}</span>
-                {selected.executorId && <button type="button" role="switch" aria-checked={enabledExecutors.includes(selected.executorId)} aria-label={`${selected.name} 开关`} className={`sa-switch${enabledExecutors.includes(selected.executorId) ? ' on' : ''}`} disabled={!selected.installed || executorBusy === selected.executorId} onClick={() => onSetExecutorEnabled(selected.executorId, !enabledExecutors.includes(selected.executorId))}><span /></button>}
-                <button type="button" className="sa-link" onClick={onOpenSettings}><ShieldCheck size={13} />在设置中调整权限</button>
+                <span className={`sa-tag${enabled ? ' sa-tag-ok' : ''}`}>{enabled ? '已启用，可在新对话里选择' : '未启用，不会出现在新对话里'}</span>
+                {selected.executorId && <button type="button" role="switch" aria-checked={enabled} aria-label={`${selected.name} 开关`} className={`sa-switch${enabled ? ' on' : ''}`} disabled={!selected.installed || executorBusy === selected.executorId} onClick={() => onSetExecutorEnabled(selected.executorId, !enabled)}><span /></button>}
               </div>
             </div>
             <div className="sa-agents-block">
@@ -259,16 +285,6 @@ export function AgentsWorkspace({
       </article>)}</div>
       <div className="sa-plan-actions-inline"><button type="button" className="sa-button" onClick={onCreateTeamTemplate}>用当前 Agent 生成模板</button></div>
     </section>}
-    <section className="sa-providers">
-      <p className="sa-inline-note"><ShieldCheck size={13} />按 PATH 探测版本，不保存输出原文；停用的 Agent 不会出现在新对话里。</p>
-      {!externalExecutorsEnabled && <p className="sa-policy-alert"><AlertTriangle size={14} />服务未开启外部执行器总开关，这里的 CLI 开关虽然能打开，派任务时仍会被拒绝。请设置 <code>LAGENT_ALLOW_EXTERNAL_EXECUTORS=1</code> 后重启服务；用「启动 Lagent.cmd」或 <code>npm run dev</code> 启动会自动开启。</p>}
-      <div className="sa-agent-group"><h2>本机 Agent</h2><span>探测到的 CLI 与内置 Lagent</span></div>
-      <ul className="sa-agent-list">
-        {providers.filter(provider => provider.installed).map(renderProvider)}
-        {providers.filter(provider => !provider.installed).map(renderProvider)}
-      </ul>
-      {!providers.length && !providersLoading && <p className="sa-empty">还没有探测到本机 Agent，点上方「重新扫描」试试。</p>}
-    </section>
     <section className="sa-windows"><div className="sa-section-head"><h2>已打开的 Agent 窗口</h2><button type="button" className="sa-link" disabled={windowsLoading} onClick={onRefreshWindows}>{windowsLoading ? '刷新中…' : '刷新窗口'}</button></div>
       <p className="sa-inline-note"><ShieldCheck size={13} />只向白名单窗口发送；发送会直接键入并回车，请先确认标题。</p>
       {windows.length ? <ul className="sa-window-list">{windows.map(window => <li className="sa-window" key={window.id}>

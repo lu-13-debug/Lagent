@@ -85,7 +85,7 @@ test('Super-agent 指挥台：导航、派活模式、审批与移动端', async
   await expect.poll(() => collabBody?.agentIds).toEqual(['model', 'claude-code']);
   await expect.poll(() => collabBody?.goal).toBe('检查 GitHub 仓库状态');
 
-  // 新主导航：工作台 / 需要你 / 计划 / 运行 / 项目 / Agent 会话 / Agents；设置收在左下角折叠菜单。
+  // 新主导航：工作台 / 需要你 / 计划 / 项目 / Agents；运行、Agent 会话与设置收在左下角折叠菜单。
   await page.getByRole('button', { name: 'Agents', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
   await page.getByRole('tab', { name: '工具', exact: true }).click();
@@ -145,7 +145,8 @@ test('运行页：列表、步骤详情与暂停续跑', async ({ page }) => {
   } }));
 
   await page.goto('/');
-  await page.getByRole('button', { name: '运行', exact: true }).click();
+  await page.locator('.sa-side-fold-toggle').click();
+  await page.getByRole('menuitem', { name: '运行', exact: true }).click();
   await expect(page.getByRole('heading', { name: '运行', exact: true, level: 1 })).toBeVisible();
   await expect(page.getByText('修复登录页样式')).toBeVisible();
   await expect(page.getByText('1/2 步')).toBeVisible();

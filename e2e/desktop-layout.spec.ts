@@ -103,13 +103,17 @@ test('工作台落地页：无大标题 hero + 四段 StatStrip + 2/3+1/3，无�
   // 全局动作在顶栏。
   await expect(page.getByRole('button', { name: '搜索与命令' })).toBeVisible();
   await expect(page.getByRole('button', { name: /切换到.*主题/ })).toBeVisible();
-  // 角标只给需要你（警示）与运行中（中性）。
+  // 角标只给需要你（警示）与运行中（中性）；运行已收进更多入口菜单。
   const badges = page.locator('.sa-sidebar nav[aria-label="主导航"] .sa-nav-count');
-  await expect(badges).toHaveCount(2);
+  await expect(badges).toHaveCount(1);
   await expect(badges.nth(0)).toHaveText('2');
   await expect(badges.nth(0)).toHaveClass(/is-alert/);
-  await expect(badges.nth(1)).toHaveText('1');
-  await expect(badges.nth(1)).toHaveClass(/is-neutral/);
+  await page.locator('.sa-side-fold-toggle').click();
+  const runBadge = page.getByRole('menu', { name: '更多入口' }).locator('.sa-nav-count');
+  await expect(runBadge).toHaveCount(1);
+  await expect(runBadge).toHaveText('1');
+  await expect(runBadge.first()).toHaveClass(/is-neutral/);
+  await page.locator('.sa-side-more-shade').click();
 });
 
 test('工作台与计划页截图基线（1440 / 1280 / 1024）', async ({ page }) => {

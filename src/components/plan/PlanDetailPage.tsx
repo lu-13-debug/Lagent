@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronRight, FileText, RefreshCw, ShieldCheck, XCircle } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, ChevronRight, FileText, RefreshCw, ShieldCheck, XCircle } from 'lucide-react';
 import { api } from '../../api';
 import type { WorkPlan, WorkPlanStep, WorkTicket } from '../../superagent';
 import { EXECUTOR_LABELS } from '../../executor-label';
 import { PageHeader, StatusPill } from '../../ui';
 import { PLAN_PHASE_LABELS, canReplan, derivePlanPhase, nextStep, planPhaseTone, planProgress, stepStatusLabel, stepTone } from './plan-model';
+import { parsePlanGoal } from './plan-goal';
 import '../../plan.css';
 
 function formatDateTime(value?: string) {
@@ -56,6 +57,9 @@ export function PlanDetailPage({ planId, projects = [], capabilities, onBack, on
   const [sheetBusy, setSheetBusy] = useState(false);
   const [cancelConfirm, setCancelConfirm] = useState(false);
   const [cancelBusy, setCancelBusy] = useState(false);
+  const [goalOpen, setGoalOpen] = useState(true);
+
+  const goalView = useMemo(() => parsePlanGoal(plan?.goal || ''), [plan?.goal]);
 
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true);
@@ -232,7 +236,7 @@ export function PlanDetailPage({ planId, projects = [], capabilities, onBack, on
     </div>
     <PageHeader
       eyebrow="交付计划"
-      title={<span className="plan-detail-title">{plan.goal}</span>}
+      title={<span className="plan-detail-title">{goalView.title}</span>}
       description={<span className="plan-detail-meta">
         <StatusPill tone={planPhaseTone(phase)} dot>{PLAN_PHASE_LABELS[phase]}</StatusPill>
         <span>{plan.autoRun ? '自动执行' : '逐步确认'}</span>
@@ -247,6 +251,20 @@ export function PlanDetailPage({ planId, projects = [], capabilities, onBack, on
         <button type="button" className="sa-button" disabled={sheetBusy} onClick={() => void exportSheet()}><FileText size={14} />{sheetBusy ? '生成中…' : '导出交接单'}</button>
       </>}
     />
+    {goalView.long && <section className="ui-card plan-goal-panel" aria-label="计划目标">
+      <div className="plan-goal-panel-head">
+        <h2>计划目标</h2>
+        <span className="plan-goal-panel-hint">{goalView.sections.filter(section => section.items.length).length} 部分</span>
+        <button type="button" className="sa-link plan-goal-panel-toggle" aria-expanded={goalOpen} onClick={() => setGoalOpen(open => !open)}>{goalOpen ? '收起' : '展开完整目标'}<ChevronDown size={13} className={goalOpen ? 'is-open' : ''} /></button>
+      </div>
+      {goalOpen && <div className="plan-goal-panel-sections">
+        {goalView.sections.filter(section => section.items.length).map((section, index) => <div className="plan-goal-panel-section" key={`${section.label}-${index}`}>
+          {section.label ? <h3>{section.label}</h3> : null}
+          {section.list ? <ul className="plan-goal-panel-list">{section.items.map((item, itemIndex) => <li key={itemIndex}>{item}</li>)}</ul>
+            : <div className="plan-goal-panel-paras">{section.items.map((item, itemIndex) => <p key={itemIndex}>{item}</p>)}</div>}
+        </div>)}
+      </div>}
+    </section>}
     <div className="plan-detail-progress">
       <div className="plan-detail-progress-head">
         <strong className="ui-num">第 {Math.min(progress.current + 1, Math.max(progress.total, 1))}/{progress.total || plan.totalSteps} 步</strong>
