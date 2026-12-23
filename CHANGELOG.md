@@ -1,5 +1,12 @@
 # 更新记录
 
+## 2.8.10 — 2026-12-24
+
+修复模型执行命令失败时丢失 stderr 报错信息的问题。只发桌面端，Android 外壳维持 2.8.4；不改业务状态机语义与数据结构。
+
+- 保留命令错误输出：`server/work/executors/model.js` 的 `runCommand` 失败分支此前用 `error.stdout || error.stderr` 取输出，空 stdout 是 Buffer（truthy），导致 stderr 里的报错被丢掉，模型只看到「退出码 1」而无法自我纠正，真实多 Agent 任务中因此重试失败、后续验收步骤卡住。改为同时拼接 stdout 与 stderr，均为空时回退到 `error.message`。
+- 测试：新增 `server/model-command-failure.test.js` 覆盖 `node --check` 失败时 stderr 报错回到观测结果；`npm run check:changed` 通过（tests 1738 / pass 1738 / fail 0）；用真实大模型重新验证多 Agent 协作、AI 规划、收件箱拒绝与同会话多轮任务全部符合预期。
+
 ## 2.8.9 — 2026-12-23
 
 修复多 Agent 协作模式中的规划依赖、步骤分类与交叉验收调度缺陷。只发桌面端，Android 外壳维持 2.8.4；不改业务状态机语义与数据结构。
