@@ -292,24 +292,31 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
    * 审批决议的执行入口：先落决议，再执行副作用。
    * 副作用失败（执行器重启/任务已结束）时把审批改回 expired，不假装批准成功。
    */
+  const expireApproval=(id,error)=>{try{approvals.expire(id,error?.message||'审批执行失败');}catch{/* 已结束或已过期。 */}};
+  // 决议已落库后的真实副作用；桌面审批入口与收件箱审批入口共用同一份实现。
+  const applyApprovalOutcome=settled=>{
+    if(settled.kind==='run'){
+      return orchestrator().then(started=>{
+        // 批准后整条编排可能跑几分钟；请求不能等到运行结束，否则前端 30 秒就报超时。
+        // 决议已经落库，后续失败再把审批改成 expired，并让运行自己记录错误。
+        void started.approve(settled.runId,settled.decision==='deny'?'reject':'approve')
+          .catch(error=>expireApproval(settled.id,error));
+      });
+    }
+    if(settled.requestId&&settled.ticketId&&settled.kind==='tool'){
+      engine.permissionDecision(settled.ticketId,settled.requestId,settled.decision==='deny'?'deny':'allow');
+    } else if(settled.ticketId){
+      engine.action(settled.ticketId,settled.decision==='deny'?'reject':'approve');
+    }
+  };
   const decideApproval=async(id,decision,{by='desktop'}={})=>{
     if(!approvals)throw Object.assign(new Error('审批中心未启用（LAGENT_APPROVALS=1）'),{status:404,code:'APPROVALS_DISABLED'});
     const settled=approvals.resolve(id,decision,{by});
     try{
-      if(settled.kind==='run'){
-        const started=await orchestrator();
-        // 批准后整条编排可能跑几分钟；请求不能等到运行结束，否则前端 30 秒就报超时。
-        // 决议已经落库，后续失败再把审批改成 expired，并让运行自己记录错误。
-        void started.approve(settled.runId,settled.decision==='deny'?'reject':'approve')
-          .catch(error=>{try{approvals.expire(id,error?.message||'审批执行失败');}catch{/* 已结束或已过期。 */}});
-      } else if(settled.requestId&&settled.ticketId&&settled.kind==='tool'){
-        engine.permissionDecision(settled.ticketId,settled.requestId,settled.decision==='deny'?'deny':'allow');
-      } else if(settled.ticketId){
-        engine.action(settled.ticketId,settled.decision==='deny'?'reject':'approve');
-      }
+      await applyApprovalOutcome(settled);
       return {approval:approvals.detail(id)};
     }catch(error){
-      approvals.expire(id,error?.message||'审批执行失败');
+      expireApproval(id,error);
       throw error;
     }
   };
@@ -364,6 +371,7 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     },
     snapshot:()=>engine.bootstrap().tickets,
     ticketOf:id=>{try{return engine.detail(id)?.ticket||null;}catch{return null;}},
+    applyDecision:applyApprovalOutcome,
     store:workStore(store,()=>{}),
     environment:process.env
   });

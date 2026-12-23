@@ -189,7 +189,7 @@ function isDangerousCommand(command) {
 }
 
 export function createInboxService({
-  approvals = null, engine = null, snapshot = null, ticketOf = null, store = null,
+  approvals = null, engine = null, snapshot = null, ticketOf = null, store = null, applyDecision = null,
   environment = {}, enabled, now = () => Date.now(), slaMs = INBOX_SLA_MS
 } = {}) {
   const on = enabled === undefined ? inboxEnabled(environment) : enabled === true;
@@ -374,6 +374,10 @@ export function createInboxService({
 
   const processed = new Map();
 
+  function expireAfterApply(approvalId, error) {
+    try { approvals?.expire?.(approvalId, error?.message || '审批执行失败'); } catch { /* 已结束或已过期。 */ }
+  }
+
   function resolveApproval(id, decision, { by = 'desktop', expectedPayloadHash = '' } = {}) {
     requireOn();
     if (!approvals) throw fail('审批中心未启用（LAGENT_APPROVALS=1）', 404, 'APPROVALS_DISABLED');
@@ -394,7 +398,18 @@ export function createInboxService({
     if (Number.isFinite(detail.expiresAt) && detail.expiresAt <= nowMs()) throw fail('审批已过期', 409, 'APPROVAL_EXPIRED');
     ticketStateValid(detail);
     if (!Array.isArray(detail.options) || !detail.options.includes(choice)) throw fail('这个审批不支持该选项', 400, 'APPROVAL_OPTION_UNSUPPORTED');
-    const settled = safeSettled(approvals.resolve(approvalId, choice, { by }));
+    const record = approvals.resolve(approvalId, choice, { by });
+    // 决议落库后必须触发工单/工具/运行的真实副作用，否则收件箱批准只会改审批记录、工单永远停在 awaiting_review。
+    if (typeof applyDecision === 'function') {
+      try {
+        const pending = applyDecision(record);
+        if (pending && typeof pending.catch === 'function') pending.catch(error => expireAfterApply(approvalId, error));
+      } catch (error) {
+        expireAfterApply(approvalId, error);
+        throw error;
+      }
+    }
+    const settled = safeSettled(record);
     processed.set(idempotencyKey, settled);
     return { enabled: true, approval: settled, idempotencyKey, stateVerified: true, payloadHash: currentHash, idempotent: false, applied: true };
   }

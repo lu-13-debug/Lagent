@@ -99,6 +99,40 @@ test('审批路由：建单即入收件箱，桌面决议后工单继续，重�
   assert.equal(again.code, 'APPROVAL_ALREADY_SETTLED');
 });
 
+test('收件箱审批决议：批准/拒绝与桌面决议一样推进工单，重复点击幂等', async t => {
+  const previous = process.env.LAGENT_INBOX;
+  process.env.LAGENT_INBOX = '1';
+  t.after(() => {
+    if (previous === undefined) delete process.env.LAGENT_INBOX;
+    else process.env.LAGENT_INBOX = previous;
+  });
+  const f = fixture(t);
+  const created = await invoke(f.app, '/api/work/command', { method: 'POST', body: { text: '检查目录', executorId: 'terminal' } });
+  const items = await invoke(f.app, '/api/work/inbox/items');
+  const item = items.items.find(row => row.type === 'approval' && row.ticketId === created.ticket.id);
+  assert.ok(item, '审批进入收件箱');
+  const resolved = await invoke(f.app, '/api/work/inbox/approvals/:id/resolve', {
+    method: 'POST', params: { id: item.approvalId }, body: { decision: 'allow_once', expectedPayloadHash: item.payloadHash }
+  });
+  assert.equal(resolved.status, 200);
+  assert.equal(resolved.applied, true);
+  const current = await invoke(f.app, '/api/work/tickets/:id', { params: { id: created.ticket.id } });
+  assert.notEqual(current.ticket.status, 'awaiting_review', '收件箱批准后工单继续执行');
+  const repeat = await invoke(f.app, '/api/work/inbox/approvals/:id/resolve', {
+    method: 'POST', params: { id: item.approvalId }, body: { decision: 'allow_once', expectedPayloadHash: item.payloadHash }
+  });
+  assert.equal(repeat.idempotent, true);
+  assert.equal(repeat.applied, false);
+
+  const second = await invoke(f.app, '/api/work/command', { method: 'POST', body: { text: '再查一次目录', executorId: 'terminal' } });
+  const pending = (await invoke(f.app, '/api/work/inbox/items')).items.find(row => row.ticketId === second.ticket.id);
+  await invoke(f.app, '/api/work/inbox/approvals/:id/resolve', {
+    method: 'POST', params: { id: pending.approvalId }, body: { decision: 'deny', expectedPayloadHash: pending.payloadHash }
+  });
+  const denied = await invoke(f.app, '/api/work/tickets/:id', { params: { id: second.ticket.id } });
+  assert.equal(denied.ticket.status, 'waiting', '收件箱拒绝后与桌面拒绝一致');
+});
+
 test('审批路由：P0 不开放会话级授权，返回 409 GRANT_NOT_ENABLED 且保持 pending', async t => {
   const f = fixture(t);
   const created = await invoke(f.app, '/api/work/command', { method: 'POST', body: { text: '检查目录', executorId: 'terminal' } });

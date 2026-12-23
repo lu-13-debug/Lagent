@@ -59,6 +59,12 @@ function fakeApprovals(rows) {
       resolves++;
       Object.assign(row, { status: 'resolved', decision, decidedBy: by, resolvedAt: new Date(NOW).toISOString() });
       return { ...row };
+    },
+    expire(id, reason = '审批已失效') {
+      const row = store.get(id);
+      if (!row) throw Object.assign(new Error('审批不存在'), { status: 404, code: 'APPROVAL_NOT_FOUND' });
+      if (!['expired', 'cancelled'].includes(row.status)) Object.assign(row, { status: 'expired', resolvedAt: new Date(NOW).toISOString(), resolutionNote: reason });
+      return { ...row };
     }
   };
 }
@@ -225,6 +231,40 @@ test('审批硬安全：决策卡、载荷哈希绑定、执行前状态重验�
   assert.throws(() => service.resolveApproval('ap-missing', 'deny'), error => error.status === 404);
 });
 
+test('收件箱审批决议触发副作用：单条、幂等重复与批量均到达执行方，失败时过期', () => {
+  const approvals = fakeApprovals([
+    approvalRow({ id: 'ap-allow', ticketId: 't-allow', input: { paths: ['src/a.ts'] } }),
+    approvalRow({ id: 'ap-deny', ticketId: 't-deny', input: { paths: ['src/b.ts'] } }),
+    approvalRow({ id: 'ap-batch', ticketId: 't-batch', input: { paths: ['src/c.ts'] } }),
+    approvalRow({ id: 'ap-fail', ticketId: 't-fail', input: { paths: ['src/d.ts'] } })
+  ]);
+  const calls = [];
+  const service = createInboxService({
+    approvals,
+    applyDecision: settled => {
+      if (settled.id === 'ap-fail') throw new Error('执行器已退出');
+      calls.push({ id: settled.id, kind: settled.kind, ticketId: settled.ticketId, decision: settled.decision });
+    },
+    environment: { LAGENT_INBOX: '1' }, now: () => NOW, store: memoryStore()
+  });
+  const first = service.resolveApproval('ap-allow', 'allow_once', { by: 'phone' });
+  assert.equal(first.applied, true);
+  const repeat = service.resolveApproval('ap-allow', 'allow_once', { by: 'phone' });
+  assert.equal(repeat.applied, false);
+  assert.equal(repeat.idempotent, true);
+  service.resolveApproval('ap-deny', 'deny');
+  const batch = service.batchApprove({ ids: ['ap-batch'] });
+  assert.equal(batch.approved, 1);
+  assert.deepEqual(calls, [
+    { id: 'ap-allow', kind: 'ticket', ticketId: 't-allow', decision: 'allow_once' },
+    { id: 'ap-deny', kind: 'ticket', ticketId: 't-deny', decision: 'deny' },
+    { id: 'ap-batch', kind: 'ticket', ticketId: 't-batch', decision: 'allow_once' }
+  ]);
+  assert.throws(() => service.resolveApproval('ap-fail', 'allow_once'), /执行器已退出/);
+  assert.equal(approvals.get('ap-fail').status, 'expired', '副作用失败不能假装批准成功');
+  assert.equal(approvals.detail('ap-fail').status, 'expired');
+});
+
 test('失败分类、诊断统计与需确认的局部恢复动作', async () => {
   const cases = [
     [{ diagnosis: { code: 'NEED_CLARIFY', message: '需求不明确，有歧义' } }, 'understanding', 'manual'],
@@ -274,6 +314,34 @@ test('失败分类、诊断统计与需确认的局部恢复动作', async () =>
   assert.equal(engine.actionCalls.length, 1);
   await assert.rejects(() => service.recover({ ticketId: 't2', action: 'switch_executor', confirm: true }), error => error.status === 400);
   await assert.rejects(() => service.recover({ ticketId: 'missing', confirm: true }), error => error.status === 404);
+});
+
+test('失败恢复路由：返回建议与执行结果而不是空对象', async () => {
+  const tickets = [{ id: 't-fail', projectId: 'p1', title: '网络异常', status: 'failed', diagnosis: { code: 'NETWORK', message: '上游超时' } }];
+  const engine = fakeEngine();
+  const service = createInboxService({ snapshot: () => tickets, ticketOf: id => tickets.find(item => item.id === id) || null, engine, environment: { LAGENT_INBOX: '1' }, now: () => NOW, store: memoryStore() });
+  const app = express();
+  app.use(express.json());
+  registerInboxRoutes(app, { inbox: service });
+  const layer = app.router.stack.find(item => item.route?.path === '/api/work/inbox/failures/:ticketId/recover' && item.route.methods.post);
+  assert.ok(layer);
+  const call = async body => {
+    let output;
+    const res = { status() { return this; }, json(value) { output = value; return this; } };
+    await layer.route.stack[0].handle({ body, params: { ticketId: 't-fail' }, query: {} }, res, error => { throw error; });
+    return output;
+  };
+  const hint = await call({});
+  assert.equal(hint.enabled, true);
+  assert.equal(hint.requiresConfirmation, true);
+  assert.equal(hint.action, 'retry');
+  assert.equal(engine.actionCalls.length, 0);
+  const applied = await call({ confirm: true });
+  assert.equal(applied.applied, true);
+  assert.equal(applied.action, 'retry');
+  assert.equal(engine.actionCalls.length, 1);
+  assert.equal(engine.actionCalls[0].id, 't-fail');
+  assert.equal(engine.actionCalls[0].action, 'retry');
 });
 
 test('三个一键 Preset 经配置档创建/更新/应用，首次启动 3 步向导持久化且拒绝保存密钥', () => {

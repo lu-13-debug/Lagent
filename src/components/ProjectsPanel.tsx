@@ -543,7 +543,7 @@ export function ProjectsPanel({ notify, allowedExecutors = ['claude-code', 'code
     {projectMode && <PageHeader
       eyebrow={<><FolderGit2 size={13} /> 项目</>}
       title={project?.name || '项目'}
-      description={project ? `${project.path}${project.gitBranch ? ` · ${project.gitBranch}` : ''} · ${project.chatCount} 个对话` : '这个项目已不在列表里。'}
+      description={project ? `${project.path}${project.gitBranch ? ` · ${project.gitBranch}` : ''} · ${project.chatCount} 个对话` : loading ? '正在读取项目…' : '这个项目已不在列表里。'}
       actions={<>
         <button type="button" className="pj-btn" onClick={() => onBackToProjects?.()}><ChevronLeft size={14} />全部项目</button>
         {project && <button type="button" className="pj-btn" onClick={() => void openSessions()} disabled={busy === 'sessions'}><Inbox size={14} />导入已有会话</button>}
