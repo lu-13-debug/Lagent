@@ -1,5 +1,12 @@
 # 更新记录
 
+## 2.8.11 — 2026-12-24
+
+修复多 Agent 协作中内置模型的验收步骤丢失协作角色、被误判为拒绝任务的问题。只发桌面端，Android 外壳维持 2.8.4；不改业务状态机语义与数据结构。
+
+- 透传协作角色：`buildSuggestedManagedSteps` 调用 `stepInput` 时把 `kind`（主步骤）与 `verify`（额外代码验收步骤）作为角色传入，`engine.js` 的 `stepInput` 将 `role` 传给 `managedExecutorInput`，修复内置模型验收步骤因 `input.role` 为空触发“未完成/拒绝”判定而被标记失败、进而导致下游汇总步骤被阻塞的问题。
+- 测试：`server/managed-plan-steps.test.js` 新增回归用例，验证 implement 与 verify 步骤分别收到对应角色；`npm run check:changed` 通过（tests 1739 / pass 1739 / fail 0）；修复后真实大模型复测多 Agent 协作 6 个工单全部完成、AI 规划 3 步全部完成。
+
 ## 2.8.10 — 2026-12-24
 
 修复模型执行命令失败时丢失 stderr 报错信息的问题。只发桌面端，Android 外壳维持 2.8.4；不改业务状态机语义与数据结构。
