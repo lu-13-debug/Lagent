@@ -88,7 +88,7 @@ export function buildSuggestedManagedSteps({
         `你负责的部分：${text}`,
         ...(officeDoc ? [`用可用的写文档工具（write_docx/write_pptx/write_xlsx）直接生成 ${artifacts.join('/') || '办公文档'} 文件，不要只交 Markdown。`] : []),
         '只做你这一部分，不要替别人改他要负责的文件。做完用几句话说清改了哪些文件、怎么验证的、还有什么没做完。'
-      ].join('\n\n'))
+      ].join('\n\n'), kind)
     });
     built.push({ kind, officeDoc, scope, artifacts, planIndex });
     // 同一个 verify 同时覆盖代码和文档时拆出独立代码验收，避免文档产物验收吞掉测试命令。
@@ -105,7 +105,7 @@ export function buildSuggestedManagedSteps({
           `你负责代码验收：${text}`,
           '运行项目适用的测试或构建命令，核对代码产出；不要只看文档。',
           '给出明确结论：通过、有条件通过或不通过。'
-        ].join('\n\n'))
+        ].join('\n\n'), 'verify')
       });
     }
   });

@@ -2151,7 +2151,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         goal, suggestedSteps, officeWork, workspaceProfile, analysisDeliverable, projectRoot, collaborators, team, offlineProject,
         availableIds: executors.list().filter(agent => agent.available).map(agent => agent.id),
         coordinatorInput: ids => managedExecutorInput(LAGENT_EXECUTOR_ID, { settings, models, efforts, executorInputs, prompt: coordinatorPrompt(goal, ids, { offline: offlineProject }), maxSteps: 8, role: 'coordination', noTools: offlineProject }),
-        stepInput: (executorId, prompt) => managedExecutorInput(executorId, { settings, models, efforts, executorInputs, prompt }),
+        stepInput: (executorId, prompt, role) => managedExecutorInput(executorId, { settings, models, efforts, executorInputs, prompt, ...(role ? { role } : {}) }),
         synthesisInput: ids => managedExecutorInput(LAGENT_EXECUTOR_ID, { settings, models, efforts, executorInputs, prompt: synthesisPrompt(goal, ids, { offline: offlineProject }), maxSteps: 10, role: 'synthesis', noTools: offlineProject })
       });
       if (steps.length) return steps;

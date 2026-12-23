@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { Store } from './store.js';
 import { createWorkEngine } from './work/engine.js';
 import { createExecutorRegistry } from './work/executors/index.js';
+import { buildSuggestedManagedSteps } from './work/managed-suggested-steps.js';
 import { normalizeManagedPlanSteps } from './work/plan-steps.js';
 import { createTempDir, removeTempDir } from './test-temp.js';
 
@@ -238,4 +239,23 @@ test('multi 模式按计划步骤建工单，不再只按协作方数量建一�
   assert.equal(stepTickets.length, 2);
   assert.deepEqual(stepTickets.map(ticket => ticket.executor), ['codex', 'dsh']);
   assert.notEqual(stepTickets[0].executor, stepTickets[1].executor);
+});
+
+test('建议步骤把协作角色传给 stepInput，内置模型的验收步骤不会退化成普通任务', () => {
+  const steps = buildSuggestedManagedSteps({
+    goal: '实现并验收',
+    suggestedSteps: [
+      { executorId: 'model', text: '实现 restock', kind: 'implement' },
+      { executorId: 'model', text: '验收 restock', kind: 'verify', dependsOn: [0] }
+    ],
+    collaborators: ['model'],
+    availableIds: ['model'],
+    coordinatorInput: () => ({ role: 'coordination' }),
+    stepInput: (executorId, prompt, role) => ({ executorId, prompt, role }),
+    synthesisInput: () => ({ role: 'synthesis' })
+  });
+  const implement = steps.find(step => step.role === 'implement');
+  const verify = steps.find(step => step.role === 'verify');
+  assert.equal(implement.executorInput.role, 'implement');
+  assert.equal(verify?.executorInput?.role, 'verify', '验收步骤必须带 verify 角色，模型执行器才不会按普通任务判失败');
 });
