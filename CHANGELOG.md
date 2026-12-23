@@ -1,5 +1,15 @@
 # 更新记录
 
+## 2.8.6 — 2026-12-23
+
+侧栏导航精简与页面排版整理：左侧一级入口收敛为 5 个，运行、Agent 会话、模型接入、运行诊断与设置收进左下角「更多入口」折叠菜单；计划详情长目标结构化分段；模型接入与 Agents 页按 Magpie 风格重排，支持为检测到的本机 Agent 选择模型。
+
+- 侧栏导航：一级入口保留工作台、需要你、计划、项目、Agents；运行、Agent 会话、模型接入、运行诊断、设置移入左下角折叠菜单（窄屏图标轨同样可用），展开文案与标题同步更新。「需要你」保留警示角标，「运行中」数量在折叠菜单「运行」项内以中性角标显示；运行页签切回运行列表。
+- 计划详情长目标：新增 `src/components/plan/plan-goal.ts`，超长目标自动拆出短标题与「计划目标」分段卡片，支持按标签、编号列表、换行与长句分段；卡片多列自适应、段落层次清晰、可收起/展开，短目标保持原样标题兼容旧数据。
+- 模型接入页重做：顶部本机 Agent 列表展示图标、名称、类型、版本、状态、命令行、模型下拉与启用开关，可直接为外部 CLI（`cliModels`）与内置 Lagent（`composerModel.profileId`）选择并持久化模型；模型供应商改为简洁列表（品牌图标、Base URL 单行省略、Key 提示、模型数、使用状态）；可用模型汇总凭据与网关模型；网关密钥与接口地址改为宽卡片、URL 整行可读可复制；接入片段、用量与账本同步统一卡片排版，移除内联样式。修复进入模型接入页不触发服务端 provider 探测的问题。
+- Agents 页整理：移除重复的本机 Agent 列表与冗长说明，改为图标 + 简洁主从布局，详情新增「默认模型」选择；多 Agent 协作补齐 `cliModels` 回退与团队默认 profile。
+- 图标与测试：新增 `src/components/agents/agent-icons.ts`（Agent 品牌图标与供应商图标映射）；新增 `e2e/model-access.spec.ts`、`src/components/plan/plan-goal.test.mjs`，更新 `e2e/shell-nav.spec.ts`、`e2e/superagent-shell.spec.ts`、`e2e/plan-pages.spec.ts`、`e2e/desktop-layout.spec.ts`。`npm run check:changed` 通过（tests 1731 / pass 1731 / fail 0）；`npm run build` 成功；全量 Playwright E2E 153 通过 / 2 跳过。
+
 ## 2.8.5 — 2026-12-23
 
 LogTrace 风格视觉层加强：中性石墨深色仪表盘 + 紧凑排版，桌面端与手机版共用同一色板与令牌；不改功能、接口、数据与业务语义。
