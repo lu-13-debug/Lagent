@@ -555,7 +555,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       ...(isModel && typeof options?.profileId === 'string' && options.profileId.trim() ? { profileId: options.profileId.trim().slice(0, 100) } : {}),
       ...(isModel && typeof options?.effort === 'string' && options.effort.trim() ? { effort: options.effort.trim().slice(0, 10) } : {}),
       // 协作角色要跟着模型走进项目上下文：汇总/验收写「不通过」是结论，不是这份报告失败。
-      ...(isModel && ['coordination', 'verify', 'synthesis'].includes(options?.role) ? { role: options.role } : {}),
+      ...(isModel && ['coordination', 'verify', 'synthesis', 'implement', 'document'].includes(options?.role) ? { role: options.role } : {}),
       ...(isModel && Number.isInteger(options?.maxSteps) && options.maxSteps >= 1 && options.maxSteps <= 60 ? { maxSteps: options.maxSteps } : {}),
       // 外部 CLI：model/effort 由各 CLI 自己决定是否拼进参数（Codex/Claude Code 已支持）。
       ...(!isModel && typeof options?.model === 'string' && options.model.trim() ? { model: options.model.trim().slice(0, 120) } : {}),

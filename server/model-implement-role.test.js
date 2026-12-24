@@ -105,3 +105,35 @@ test('分工实现步骤明确 done:false 时仍判失败', async t => {
   assert.equal(done.status, 'failed');
   assert.match(String(done.error || ''), /任务没有完成/);
 });
+
+test('只读梳理步骤没有改文件，总结提到后续步骤尚未执行也不算失败', async t => {
+  const dir = createTempDir('model-implement-readonly-');
+  t.after(() => removeTempDir(dir));
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'src', 'items.mjs'), 'export function totalUnits(products){return products.reduce((sum, item) => sum + item.qty, 0);}\n');
+  const hub = fakeModelHub([
+    '{"tool":"read_file","args":{"path":"src/items.mjs"}}',
+    '{"final":{"summary":"已只读梳理 src/items.mjs，未修改任何文件。本步已完成；第2步实现与第3步测试由队友负责，尚未执行。","files":[]}}'
+  ]);
+  const executor = modelExecutor({ store: memoryStore(), cwd: dir, context: () => hub.context(), fetchImpl: fakeFetch(hub) });
+  executor.start({ command: '仅只读查看 src/items.mjs，梳理既有导出与约束，不修改任何文件；' }, { id: 'assign-implement-readonly' }, {
+    executorInput: { prompt: '仅只读查看 src/items.mjs，梳理既有导出与约束，不修改任何文件；', workspace: dir, write: true, permission: 'workspace', role: 'implement' }
+  });
+  const done = await settle(executor, 'assign-implement-readonly');
+  assert.equal(done.status, 'completed', done.error || '');
+});
+
+test('只读步骤如果真的被拒绝读取仍判失败', async t => {
+  const dir = createTempDir('model-implement-readonly-denied-');
+  t.after(() => removeTempDir(dir));
+  const hub = fakeModelHub([
+    '{"final":{"summary":"无法读取 src/items.mjs：没有读权限，未执行梳理。","files":[]}}'
+  ]);
+  const executor = modelExecutor({ store: memoryStore(), cwd: dir, context: () => hub.context(), fetchImpl: fakeFetch(hub) });
+  executor.start({ command: '仅只读查看 src/items.mjs，不修改任何文件' }, { id: 'assign-implement-readonly-denied' }, {
+    executorInput: { prompt: '仅只读查看 src/items.mjs，不修改任何文件', workspace: dir, write: true, permission: 'workspace', role: 'implement' }
+  });
+  const done = await settle(executor, 'assign-implement-readonly-denied');
+  assert.equal(done.status, 'failed');
+  assert.match(String(done.error || ''), /任务没有完成/);
+});

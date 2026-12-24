@@ -97,6 +97,10 @@ const PERMISSION_LABELS = { read: '仅查看', workspace: '仅工作区内修改
 const REFUSAL = /无法(执行|完成|删除|修改|写入|创建)|未执行|没有(?:写)?权限|无权限|不能(删除|修改|写入|创建)|未完成/;
 // 「只做了一部分」也算没完成：用户看到的「已完成」必须是真做完了，不能是半成品。
 const PARTIAL = /只完成(?:了)?部分|部分工作|还不能|没(?:有)?机会|尚未完成|没能完成|只做了/;
+// 明确只读的步骤（只读梳理/检查/交叉验收）：实现角色同样不需要写文件。
+const READ_ONLY_TASK = /只读|仅只读|仅查看|只查看|仅阅读|只阅读|不修改任何文件|不写文件|仅检查|只检查|仅审查|只审查|仅验收|只验收/;
+// 只读任务里真正没读成（权限被拒/无法访问）仍然要判失败；只是提到队友或后续步骤未做不算。
+const HARD_REFUSAL = /无法(?:执行|完成|读取|查看|访问)|没有(?:读|写)?权限|无权限|拒绝访问|用户拒绝/;
 
 const text = (value, limit) => (typeof value === 'string' ? value.trim().slice(0, limit) : '');
 // 停滞阈值按环境变量读取；非法或非正数回退默认值，设为 999 等于关闭。
@@ -477,9 +481,12 @@ function deletePath(guard, target, { recursive = false, dryRun = false } = {}) {
   return { ...summary, removed: true };
 }
 
+// Windows 下 execFileSync 默认会给每个参数加引号并把内层引号转成反斜杠；cmd.exe 不认这种转义，
+// `node -e "..."` 会被拆坏、退出码 0 却根本没执行。像 Node 的 shell 选项那样把整条命令包一层引号，
+// 用 windowsVerbatimArguments 原样交给 `/s /c`，保留命令里的引号与重定向。
 const SHELL = process.platform === 'win32'
-  ? { file: process.env.ComSpec || 'cmd.exe', args: value => ['/d', '/s', '/c', value] }
-  : { file: '/bin/sh', args: value => ['-c', value] };
+  ? { file: process.env.ComSpec || 'cmd.exe', args: value => ['/d', '/s', '/c', `"${value}"`], verbatim: true }
+  : { file: '/bin/sh', args: value => ['-c', value], verbatim: false };
 
 const PWSH = process.platform === 'win32'
   ? (process.env.LAGENT_POWERSHELL || 'powershell.exe')
@@ -538,7 +545,7 @@ function runCommand(guard, command, { approved = false, shell = '' } = {}) {
   // 查看类命令走 PowerShell：Get-ChildItem 这类是 cmdlet，交给 cmd 会报"不是内部或外部命令"。
   const safeRead = !explicitShell && !readOnly && (SAFE_READ.test(value) || isReadOnlyShell(value));
   if (!readOnly && !safeRead && !approved) throw new Error('这条命令不在只读白名单内：需要用户在弹窗里确认后才能执行');
-  const options = { cwd: guard.base, timeout: readOnly || safeRead ? 15000 : 60000, encoding: 'buffer', windowsHide: true, maxBuffer: 4 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] };
+  const options = { cwd: guard.base, timeout: readOnly || safeRead ? 15000 : 60000, encoding: 'buffer', windowsHide: true, maxBuffer: 4 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], ...(SHELL.verbatim ? { windowsVerbatimArguments: true } : {}) };
   const unwrapped = explicitShell ? { flags: [], script: value } : unwrapPowerShell(value);
   try {
     if (readOnly) {
@@ -1671,7 +1678,8 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
         // 协调/验收/汇总是报告型步骤：报告里写「任务没做完」「不通过」正是结论，不能据此判报告失败。
         // 分工实现步骤只负责自己那部分：已经写改文件并说 done:true 时，「尚未完成（属队友职责）」不算本步骤失败。
         const scopedImplement = input.role === 'implement' && files.length > 0;
-        const refused = !REPORT_ROLES.has(input.role) && (parsed.done === false || (!scopedImplement && (PARTIAL.test(summary) || (files.length === 0 && REFUSAL.test(summary)))));
+        const readOnlyTask = files.length === 0 && READ_ONLY_TASK.test(String(task.goal || ''));
+        const refused = !REPORT_ROLES.has(input.role) && (parsed.done === false || (readOnlyTask ? HARD_REFUSAL.test(summary) : (!scopedImplement && (PARTIAL.test(summary) || (files.length === 0 && REFUSAL.test(summary))))));
         pushActivity(task, refused
           ? { kind: 'error', text: summary || '任务没有完成', detail: '模型表示没有做完' }
           : { kind: 'result', text: summary || 'Lagent 完成' });
@@ -1736,8 +1744,9 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
           // 步数用完不等于任务没做完：模型可能把步数花在核对上，最后已经给出完整结论。
           // 只有明确写 done:false、结论为空、或自己承认只做了一部分时才判失败；报告型步骤只看结论是否为空。
           const scopedImplement = input.role === 'implement' && files.length > 0;
+          const readOnlyTask = files.length === 0 && READ_ONLY_TASK.test(String(task.goal || ''));
           const refused = !String(parsed.summary || '').trim()
-            || (!REPORT_ROLES.has(input.role) && (parsed.done === false || (!scopedImplement && (PARTIAL.test(summary) || (files.length === 0 && REFUSAL.test(summary))))));
+            || (!REPORT_ROLES.has(input.role) && (parsed.done === false || (readOnlyTask ? HARD_REFUSAL.test(summary) : (!scopedImplement && (PARTIAL.test(summary) || (files.length === 0 && REFUSAL.test(summary)))))));
           pushActivity(task, refused
             ? { kind: 'error', text: summary, detail: '步数用完，任务只做了一部分' }
             : { kind: 'result', text: summary });
