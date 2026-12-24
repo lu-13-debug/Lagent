@@ -34,6 +34,7 @@ import { DEFAULT_MODEL_TIMEOUT_MS, DEFAULT_SETTINGS, validateSettings, validateK
 import { listModels } from './model-catalog.js';
 import { summarizeModelUsage } from './model-usage.js';
 import { isModelErrorCode } from './task-errors.js';
+import { isPublicApiErrorCode, publicApiErrorFields } from './public-error-codes.js';
 import { registerModelHub } from './model-hub.js';
 import { localCredentialKey } from './local-key.js';
 import { MobileGateway, hasDeviceToken, registerMobilePairingRoutes } from './mobile-gateway.js';
@@ -319,9 +320,11 @@ export function createApp(options = {}) {
     let message = error.message || '服务内部错误';
     if (error.type === 'entity.parse.failed') { status = 400; message = 'JSON 请求格式无效'; }
     if (status >= 500 && error.expose !== true) message = '服务处理失败，请稍后重试；敏感错误细节已隐藏';
-    // LAGENT_* 是工作台自己的前置条件错误（如模型未配置），前端要据此给出设置入口；
-    // 只透出白名单前缀，避免把任何内部错误码当公开契约。
-    const publicCode = isModelErrorCode(error.code) || (typeof error.code === 'string' && /^LAGENT_[A-Z_]+$/.test(error.code)) ? error.code : '';
+    // LAGENT_* 与明确列出的业务码供前端决定设置入口、确认与冲突处理；不透传内部/供应商错误码。
+    const publicCode = isModelErrorCode(error.code) || (typeof error.code === 'string' && /^LAGENT_[A-Z_]+$/.test(error.code)) || isPublicApiErrorCode(error.code) ? error.code : '';
+    const publicFields = Object.fromEntries(
+      Object.entries(publicApiErrorFields(publicCode, error)).map(([field, value]) => [field, redactDetails(value, getKey(req))])
+    );
     // 失败是常态：调用方需要知道「能不能重试」，而不是只看到一句错误文案。
     const retryable = typeof error.retryable === 'boolean'
       ? error.retryable
@@ -336,6 +339,7 @@ export function createApp(options = {}) {
     res.status(status).json({
       error: redact(message, getKey(req)),
       ...(publicCode ? { code: publicCode } : {}),
+      ...publicFields,
       retryable,
       ...(details ? { details } : {})
     });

@@ -417,8 +417,8 @@ outbox 默认关闭；`LAGENT_WORK_OUTBOX=1` 时启用，工单启动先入队�
 - `GET /api/market/plugins?q=` → `{source:'local'|'remote',url?,error?,plugins:[{name,displayName,description,author,license,tags,latest,versions[]}]}`；桌面端由服务端转发到 `LAGENT_PLUGIN_MARKET_URL`，云端读共享目录 `data/market`。
 - `GET /api/market/plugins/:name` → 单个插件与全部版本、各版本的 components（skills/commands/mcp）。`GET /api/market/packages/:name/:version.zip` 下载包，响应头带 `X-Lagent-Digest`。
 - `POST /api/market/publish`：请求体必须是 `application/zip`，`Authorization: Bearer $LAGENT_MARKET_ADMIN_TOKEN`；可选 `X-Lagent-Changelog`（URL 编码）。未配置令牌时返回 503，令牌错误返回 403；同版本不同内容返回 409。
-- `GET /api/work/market/installed` → `{plugins}`。`POST /api/work/market/install {name,version?,scope:'project'|'global',projectId?,onConflict?:'overwrite'}` 安装并校验整体与逐文件 sha256；同名技能冲突返回 409 `{code:'plugin_skill_exists'}`。
-- `POST /api/work/market/:id/enable|disable|update|mcp {enabled}`、`DELETE /api/work/market/:id` 管理已安装插件。MCP 连接器安装后默认停用；停用插件会同时停用它的 MCP。
+- `GET /api/work/market/installed` → `{plugins}`。`POST /api/work/market/install {name,version?,scope:'project'|'global',projectId?,onConflict?:'overwrite'}` 安装并校验整体与逐文件 sha256；同名技能冲突返回 409 `{code:'plugin_skill_exists', conflict}`。
+- `POST /api/work/market/:id/enable|disable|update|mcp {enabled}`、`DELETE /api/work/market/:id` 管理已安装插件。MCP 连接器安装后默认停用；停用插件会同时停用它的 MCP。`POST .../update` 若改变 MCP 命令/参数/白名单且未传 `{confirmChange:true}`，返回 409 `{code:'MCP_CONFIG_CHANGED', changes}`。
 - `GET /api/work/commands?projectId=` → 已安装插件提供的命令模板正文，供输入框插入。
 
 ### 附件（/api/work/attachments）

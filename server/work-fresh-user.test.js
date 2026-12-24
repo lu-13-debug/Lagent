@@ -264,6 +264,16 @@ test('新用户下载后 HTTP 路由：技能发现、安装到新 home、列出
   assert.equal(installed.status, 200, installed.data?.error);
   assert.equal(installed.data.skill.scope, 'global');
   assert.equal(existsSync(join(home, '.claude', 'skills', 'fresh-skill', 'SKILL.md')), true);
+  const again = await call('/api/work/skills/preview', { method: 'POST', body: { source: { localPath: sourcePath } } });
+  assert.equal(again.status, 200, again.data?.error);
+  const duplicate = await call('/api/work/skills/install', {
+    method: 'POST',
+    body: { token: again.data.token, scope: 'global', digest: again.data.digest, confirmed: true },
+  });
+  assert.equal(duplicate.status, 409);
+  assert.equal(duplicate.data.code, 'skill_exists');
+  assert.equal(duplicate.data.conflict?.name, 'fresh-skill');
+  assert.equal(duplicate.data.conflict?.scope, 'global');
   const listed = await call('/api/work/skills');
   assert.equal(listed.status, 200);
   assert.deepEqual(listed.data.skills.map(skill => skill.name), ['fresh-skill']);

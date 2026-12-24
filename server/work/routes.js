@@ -46,6 +46,7 @@ import { createAttachmentService } from './attachments.js';
 import { registerAttachmentRoutes } from './attachment-routes.js';
 import { createWorkTelemetry } from './telemetry.js';
 import { listMcpConfig, mcpChangeRequiresConfirmation, publicMcpServer, saveMcpConfig } from './mcp-config.js';
+import { isPublicApiErrorCode, publicApiErrorFields } from '../public-error-codes.js';
 import { createImNotifier } from './im-notify.js';
 import { createLiveService, SENSITIVE_TITLE } from './live-session.js';
 import { withNodeProviders } from './providers.js';
@@ -1487,7 +1488,10 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     try {
       res.json(await handler(req, res));
     } catch (error) {
-      res.status(error?.status || 500).json({ error: error?.message || '编排器出错了' });
+      res.status(error?.status || 500).json({
+        error: error?.message || '编排器出错了',
+        ...(isPublicApiErrorCode(error?.code) ? { code: error.code, ...publicApiErrorFields(error.code, error) } : {})
+      });
     }
   };
   app.get('/api/work/orchestrator', (_req, res) => res.json({ enabled: orchestratorOn() }));

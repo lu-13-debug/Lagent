@@ -316,7 +316,41 @@ test('HTTP 路由：发布鉴权、目录、下载、安装与卸载', async t =
   const commands = await call(`/api/work/commands?projectId=${encodeURIComponent(projectId)}`);
   assert.deepEqual(commands.data.commands.map(command => command.name), ['demo-command']);
 
-  const removed = await call(`/api/work/market/${encodeURIComponent(installed.data.plugin.id)}`, { method: 'DELETE' });
+  const manifest = JSON.parse(readFileSync(join(source, 'lagent-plugin.json'), 'utf8'));
+  writeFileSync(join(source, 'lagent-plugin.json'), JSON.stringify({
+    ...manifest,
+    version: '1.0.1',
+    components: {
+      ...manifest.components,
+      mcp: [{ name: 'demo-mcp', command: 'npx', args: ['-y', 'demo-mcp', '--changed'], envKeys: ['DEMO_KEY'] }]
+    }
+  }, null, 2));
+  const next = await buildPackageFromDirectory(source);
+  const publishedNext = await call('/api/market/publish', { method: 'POST', headers: { 'content-type': 'application/zip', authorization: `Bearer ${adminToken}` }, body: next.buffer });
+  assert.equal(publishedNext.status, 201);
+
+  const pluginId = encodeURIComponent(installed.data.plugin.id);
+  const unconfirmed = await call(`/api/work/market/${pluginId}/update`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}) });
+  assert.equal(unconfirmed.status, 409);
+  assert.equal(unconfirmed.data.code, 'MCP_CONFIG_CHANGED');
+  assert.equal(unconfirmed.data.changes?.[0]?.id, 'demo-mcp');
+  assert.match(JSON.stringify(unconfirmed.data.changes?.[0]), /--changed/);
+  assert.equal((await call('/api/work/market/installed')).data.plugins[0].version, '1.0.0');
+
+  const confirmed = await call(`/api/work/market/${pluginId}/update`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ confirmChange: true }) });
+  assert.equal(confirmed.status, 200);
+  assert.equal(confirmed.data.plugin.version, '1.0.1');
+  assert.match(confirmed.data.warnings.join(' '), /--changed/);
+
+  const removed = await call(`/api/work/market/${pluginId}`, { method: 'DELETE' });
   assert.equal(removed.status, 200);
   assert.equal(removed.data.removed, true);
+
+  const foreignSkill = join(projectPath, '.claude', 'skills', 'demo');
+  mkdirSync(foreignSkill, { recursive: true });
+  writeSkill(foreignSkill, '已有独立技能');
+  const conflict = await call('/api/work/market/install', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'demo-pack', scope: 'project', projectId }) });
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.data.code, 'plugin_skill_exists');
+  assert.equal(conflict.data.conflict?.skill, 'demo');
 });
