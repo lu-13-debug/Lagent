@@ -663,7 +663,9 @@ export function modelSystemPrompt({ maxSteps, write, permission = write ? 'works
       ? '【拆解步骤边界】你只负责输出分工文本：不能创建、修改、删除、移动任何文件，不能运行命令，不能创建交付清单、说明文档、脚本或报告。原始目标的限制优先于任何分工建议；目标没要求的产物不得安排。'
       : role === 'verify'
         ? '【验收步骤边界】你只负责验收：不能创建、修改、删除、移动任何文件，不能生成新报告、PPT、脚本或替对方修复；可以只读检查和运行必要的测试/验收命令。结论要写出实际执行的命令与真实结果（退出码、通过/失败数），未执行就写“未验证”。'
-        : '';
+        : role === 'implement'
+          ? '【分工实现步骤边界】你只负责当前分工给你的文件范围：只改自己负责的文件，不要替队友改测试、文档或其它模块。队友负责的部分即使尚未完成，也不算你这一步失败；你负责的改动完成并通过自检后，final.done 写 true，summary 如实列出改动文件与仍属队友的事项。'
+          : '';
   return [
     '你是 Lagent，是这个软件内置的 Agent，在一个本地工作目录里独立完成任务。',
     '产品事实：Lagent 当前只有两种派活方式——单 Agent（只由 Lagent 执行）和多 Agent（Lagent 拆解分发，最多 3 个协作 Agent 各自执行、交叉验收，最后由 Lagent 汇总）。auto / plan / review 是旧版兼容值，不是当前界面的模式；被问到模式时按这里的两种回答，不要编造“技能分派模式”等不存在的说法。',
@@ -1718,7 +1720,9 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
         try {
           const result = await askModel([
             ...messages,
-            { role: 'user', content: '步数已经用完，不能再调用任何工具。请只输出一个 JSON：{"final":{"done":false/true,"summary":"已经做完什么、还有什么没做","files":["改动过的文件"]}}。没做完就写 done:false。' },
+            { role: 'user', content: input.role === 'implement'
+              ? '步数已经用完，不能再调用任何工具。请只输出一个 JSON：{"final":{"done":true/false,"summary":"你负责的部分已经做完什么、还有什么没做","files":["改动过的文件"]}}。只判断你负责的部分：你负责的改动已经完成就写 done:true，不要因为队友负责的部分未完成而写 done:false。'
+              : '步数已经用完，不能再调用任何工具。请只输出一个 JSON：{"final":{"done":false/true,"summary":"已经做完什么、还有什么没做","files":["改动过的文件"]}}。没做完就写 done:false。' },
           ], task, controller.signal, input.profileId, input.effort, mcpSchemas);
           for (const [key, value] of Object.entries(result.usage || {})) usage[key] = (usage[key] || 0) + (Number(value) || 0);
           reply = replyOf(result.payload, result.protocol);
