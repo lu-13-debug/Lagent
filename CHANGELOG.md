@@ -1,5 +1,15 @@
 # 更新记录
 
+## 2.8.16 — 2026-12-24
+
+修复 HTTP 全局错误中间件丢失业务错误码的问题，让插件更新确认、技能冲突、续跑产物变化确认等前端流程正常工作。只发桌面端，Android 外壳维持 2.8.4；不改业务状态机语义与数据结构。
+
+- 公开业务错误码白名单：新增 `server/public-error-codes.js`，列明前端有界面契约的 `MCP_CONFIG_CHANGED`、`skill_exists`、`plugin_skill_exists`、`STALE_ARTIFACTS`、`CONNECTOR_DISABLED`、`APPROVALS_DISABLED` 及附件确认/取消/类型/大小相关码；`server/app.js` 的全局错误中间件按白名单返回 `code`，并透传经脱敏的 `changes`（插件 MCP 配置变化）、`conflict`（技能冲突）与 `stale`（产物变化）字段，仍不透传内部/供应商错误码。
+- 编排路由错误码：`server/work/routes.js` 的 `runRoute` 在续跑遇到 `STALE_ARTIFACTS` 时返回 `code` 与 `stale`，不再只返回错误文案。
+- 回归测试：`server/work-market.test.js` 的 HTTP 流程补充插件更新 409 `MCP_CONFIG_CHANGED`（含 `changes`）与确认后更新、`plugin_skill_exists` 冲突；`server/work-fresh-user.test.js` 补充技能重复安装 409 `skill_exists`（含 `conflict`）；新增 `server/public-error-codes.test.js` 验证续跑 409 `STALE_ARTIFACTS` 与受影响步骤。
+- 文档：`docs/api-contract.md` 同步插件安装/更新错误响应中的 `conflict` 与 `changes` 字段。
+- 测试：`npm run check:changed` 通过（tests 1749 / pass 1749 / fail 0）；`npm run build` 成功。
+
 ## 2.8.15 — 2026-12-24
 
 修复多 Agent 只读分工步骤被误判失败、以及 Windows 下审批允许的命令未真正执行的问题。只发桌面端，Android 外壳维持 2.8.4；不改业务状态机语义与数据结构。
