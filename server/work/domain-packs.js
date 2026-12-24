@@ -16,7 +16,6 @@ const list = (value, maxItems = 40, maxLen = 80) => Array.isArray(value)
   ? [...new Set(value.map(item => text(item, maxLen)).filter(Boolean))].slice(0, maxItems)
   : [];
 const clone = value => JSON.parse(JSON.stringify(value));
-const SLUG = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 const EXECUTOR_ID = /^[a-z0-9][a-z0-9_-]{0,59}$/;
 const DELIVERABLE = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 const PERMISSIONS = ['read', 'workspace', 'full'];

@@ -21,7 +21,6 @@ const text = (value, max = 4000) => typeof value === 'string' ? value.trim().sli
 const listText = (value, maxItems = 30, maxLen = 120) => Array.isArray(value)
   ? [...new Set(value.map(item => text(item, maxLen)).filter(Boolean))].slice(0, maxItems)
   : [];
-const ISO = '1970-01-01T00:00:00.000Z';
 const EVENT_KINDS = new Set(['fact', 'rule', 'decision', 'preference', 'procedure', 'note', 'retraction', 'erase_audit']);
 const SCOPES = new Set(['project', 'user', 'session', 'agent']);
 const VECTOR_LIMIT = 256;

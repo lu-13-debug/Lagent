@@ -125,8 +125,8 @@ function ReportCard({ report, token, onToast }: { report: MobileReport; token: s
   </article>;
 }
 
-export function TicketDetail({ detail, ticket, token, busy, agents, allowed, onBack, onOpen, onOpenPlan, onAct, onHandoff, onToast }: {
-  detail: MobileDetail | null; ticket?: MobileTicket; token: string; busy: boolean; agents: MobileAgent[]; allowed: string[]; onBack: () => void; onOpen: (id: string) => void; onOpenPlan: (id: string) => void;
+export function TicketDetail({ detail, ticket, token, busy, agents, allowed, onOpen, onOpenPlan, onAct, onHandoff, onToast }: {
+  detail: MobileDetail | null; ticket?: MobileTicket; token: string; busy: boolean; agents: MobileAgent[]; allowed: string[]; onOpen: (id: string) => void; onOpenPlan: (id: string) => void;
   onAct: (ticketId: string, action: string, input?: Record<string, unknown>) => Promise<void>;
   onHandoff: (ticketId: string, executorId: string, text?: string) => Promise<void>;
   onToast: (message: string, error?: boolean) => void;

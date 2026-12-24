@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { Activity, AlertTriangle, AppWindow, ArrowLeft, Bell, Bot, Brain, Bug, Check, ChevronRight, ChevronUp, Clock, Compass, Database, FileText, FlaskConical, FolderGit2, GitBranch, GitPullRequest, Globe, Info, ListChecks, Menu, MessageSquare, MoreHorizontal, MessagesSquare, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Paperclip, Plus, Presentation, Puzzle, RefreshCw, Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, Square, SunMoon, Terminal, Trash2, Undo2, Users, Wrench, X } from 'lucide-react';
+import { Activity, AlertTriangle, ArrowLeft, Bell, Bot, Brain, Bug, Check, ChevronRight, ChevronUp, Clock, Compass, Database, FileText, FlaskConical, FolderGit2, GitBranch, GitPullRequest, Globe, Info, ListChecks, Menu, MessageSquare, MoreHorizontal, MessagesSquare, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Paperclip, Plus, Presentation, Puzzle, RefreshCw, Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, Square, SunMoon, Terminal, Trash2, Undo2, Users, Wrench, X } from 'lucide-react';
 import { api } from '../api';
 import type { WorkSearchGroup, WorkSearchResultItem } from '../api';
 import { useAppearance } from '../appearance-context';
@@ -2861,7 +2861,6 @@ export function SuperAgentShell({ user, runtime, settings, onSettingsSaved, noti
   };
 
   const singleExecutor = selectedAgents.length === 1 ? selectedAgents[0] : null;
-  const singleAvailableAgent = singleExecutor ? crossCapable.find(agent => agent.id === singleExecutor) || null : null;
   const activeProjectChat = projectChatId ? projects?.flatMap(project => project.chats).find(chat => chat.id === projectChatId) || null : null;
   // 这条任务由谁执行：输入框上方可以按任务换人，也可以多选并行；没选过就是会话默认 Agent。
   const projectChatAgentOptions = activeProjectChat

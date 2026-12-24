@@ -4,7 +4,7 @@ import { api } from '../../api';
 import type { WorkPlan } from '../../superagent';
 import { EXECUTOR_LABELS } from '../../executor-label';
 import { EmptyState, FilterBar, PageHeader, StatStrip, StatusPill } from '../../ui';
-import { PLAN_BOARD_COLUMNS, PLAN_PHASE_LABELS, derivePlanPhase, matchesPlanFilter, nextStep, planPhaseTone, planProgress, stepTone, type PlanFilter, type PlanViewMode } from './plan-model';
+import { PLAN_BOARD_COLUMNS, PLAN_PHASE_LABELS, derivePlanPhase, matchesPlanFilter, nextStep, planPhaseTone, planProgress, type PlanFilter, type PlanViewMode } from './plan-model';
 import '../../plan.css';
 
 const VIEW_KEY = 'lagent.plans.view.v1';

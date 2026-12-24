@@ -6,7 +6,6 @@ export const GITHUB_CONFIG_ID = 'github';
 const MAX_REPOS = 50;
 const MAX_LABELS = 20;
 const MAX_DELIVERIES = 500;
-const MAX_BODY = 4000;
 
 function connectorError(message, status = 400, code = 'CONNECTOR_INVALID') {
   return Object.assign(new Error(message), { status, code });

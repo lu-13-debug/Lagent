@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { AlertTriangle, ArrowLeft, Plus, RefreshCw, Save, Sparkles, Trash2, Undo2, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Plus, Save, Sparkles, Trash2, Undo2, X } from 'lucide-react';
 import { api } from '../../api';
 import { decisionRuleDraft } from '../../superagent';
 import type { WorkPlan, WorkRouting, WorkTaskAnalysis } from '../../superagent';
@@ -66,7 +66,7 @@ export function PlanEditor({ agents, allowedExecutors, windows, projects = [], i
 
   const [projectId, setProjectId] = useState(initialProjectId || '');
   const restoredRef = useRef<boolean>(false);
-  const [draftId, setDraftId] = useState(() => {
+  const [draftId] = useState(() => {
     if (typeof window === 'undefined') return `draft-${Date.now().toString(36)}`;
     const storage = window.localStorage;
     const stored = initialDraftId ? readPlanDraft(storage, initialProjectId || '', initialDraftId) : readLatestPlanDraft(storage, initialProjectId || '');

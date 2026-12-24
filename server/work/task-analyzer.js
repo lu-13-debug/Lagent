@@ -27,7 +27,6 @@ const hit = (text, words) => words.filter(word => text.includes(word.toLowerCase
 // 任务域与办公交付物：代码类与文档类同时出现时标 mixed，避免路由只会二选一。
 const CODE_HINTS = ['代码', '实现', '开发', '新增', '函数', '接口', 'api', '组件', '页面', '前端', '后端', 'bug', '修复', '重构', '单测', '测试', '脚本', '数据库', '部署', '编译'];
 const OFFICE_HINTS = ['周报', '汇报', 'ppt', '幻灯片', '演示文稿', '表格', 'excel', '会议纪要', '邮件', '调研报告', '文档', 'readme', '说明书', '说明', '手册', '备忘'];
-const OFFICE_EXT = { pptx: ['ppt', '幻灯片', '演示文稿', '汇报'], docx: ['周报', 'word', 'docx', '文档', '说明书', 'readme', '会议纪要'], xlsx: ['表格', 'excel', 'xlsx', '汇总表'], pdf: ['pdf'], web: ['网页', '网站', '页面'], message: ['邮件', '消息', '通知'], patch: ['代码', '修复', '重构', '接口', '函数', '组件', '脚本'] };
 const DELIVERABLES = new Set(['patch', 'docx', 'pptx', 'xlsx', 'pdf', 'web', 'message', 'plan']);
 const RISKS = new Set(['read-only', 'write-local', 'external-send', 'destructive']);
 

@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { authError } from './accounts.js';
 
 // 手机号短信验证：验证码只存 HMAC 哈希，手机号只存数据库明文字段但接口/日志一律掩码。

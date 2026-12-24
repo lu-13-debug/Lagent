@@ -1,6 +1,6 @@
 // 可选真实模型评测套件运行器：驱动真实 Lagent 引擎 + claude-code 执行器，
 // 用于 eval:details / eval:quality。不挂入默认 check:changed。
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store } from '../store.js';

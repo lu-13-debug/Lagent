@@ -2,7 +2,6 @@
 import { workError } from './domain.js';
 
 export const DEFAULT_ROUTINE_TZ = 'Asia/Shanghai';
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function normalizeTimeZone(value, fallback = DEFAULT_ROUTINE_TZ) {
   const tz = typeof value === 'string' && value.trim() ? value.trim() : fallback;

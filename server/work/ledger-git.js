@@ -12,7 +12,6 @@ export const ledgerGitEnabled = environment => String(environment?.[LEDGER_GIT_F
 
 const fail = (message, status = 400, code = 'LEDGER_GIT_ERROR') => Object.assign(new Error(message), { status, code });
 const text = (value, max = 300) => typeof value === 'string' ? value.trim().slice(0, max) : '';
-const finite = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
 const ALLOWED_FIELDS = ['id', 'ticketId', 'runId', 'executor', 'provider', 'model', 'inputTokens', 'outputTokens', 'totalTokens', 'costEstimate', 'costUsd', 'createdAt', 'at'];
 
 function defaultRunGit(args, timeoutMs = 15000) {

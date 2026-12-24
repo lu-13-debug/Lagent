@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, File, FileCode, FileSpreadsheet, FileText, Folder, FolderOpen, Image as ImageIcon, Presentation } from 'lucide-react';
+import { File, FileCode, FileSpreadsheet, FileText, Folder, FolderOpen, Image as ImageIcon, Presentation } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api } from '../api';

@@ -14,8 +14,6 @@ const TEXT_MAX = 2000;
 
 const clean = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
 
-// 邮件/日历默认没有凭据：适配器只能显式注入，缺省时保持 available=false，不假装能连。
-const unavailable = reason => ({ available: false, reason, async pull() { throw workError(reason, 503); } });
 
 export function normalizeEvent(source, payload = {}) {
   if (!EVENT_SOURCES.includes(source)) throw workError('事件来源仅支持 file/email/calendar', 400);

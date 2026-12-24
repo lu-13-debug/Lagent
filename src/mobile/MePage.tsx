@@ -30,7 +30,7 @@ function SubPage({ title, online, onBack, children }: { title: string; online: b
   </section>;
 }
 
-export function MePage({ token, device, bootstrap, online, mePage, projectId, onOpenPage, onOpenProject, onProjectBack, onBack, onSignOut, onOpenTicket, onStartAgent, onToast, refreshKey }: {
+export function MePage({ token, device, bootstrap, online, mePage, projectId, onOpenPage, onOpenProject, onProjectBack, onBack, onSignOut, onOpenTicket, onStartAgent, onToast }: {
   token: string;
   device: MobileDevice;
   bootstrap: MobileBootstrap | null;
@@ -45,7 +45,6 @@ export function MePage({ token, device, bootstrap, online, mePage, projectId, on
   onOpenTicket: (id: string) => void;
   onStartAgent: (agentId: string) => void;
   onToast: (message: string, error?: boolean) => void;
-  refreshKey: number;
 }) {
   const { mode, setMode } = useTheme();
   const [offlineCount] = useState(() => readOfflineQueue().length);

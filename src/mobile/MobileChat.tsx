@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, ArrowLeft, Check, ChevronRight, History, Menu, Mic, MoreHorizontal,
-  Paperclip, RefreshCw, Send, SlidersHorizontal, Terminal, UserRound
+  Paperclip, RefreshCw, Send, SlidersHorizontal, UserRound
 } from 'lucide-react';
 import { mobileApi, MobileApiError } from './mobile-api';
 import { MobileCommand } from './MobileCommand';

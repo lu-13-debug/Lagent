@@ -4,7 +4,6 @@ import { redactSecrets } from './risk.js';
 import { taskSignature, sanitizeSignature, signatureSimilarity } from './task-signature.js';
 
 const TYPES = new Set(['executor', 'template', 'plan_shape', 'tool']);
-const STATUSES = new Set(['candidate', 'confirmed', 'retired']);
 const DEFAULT_SIMILARITY = 0.6;
 const nowOf = now => (typeof now === 'function' ? now() : new Date().toISOString());
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });

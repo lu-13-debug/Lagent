@@ -4,7 +4,6 @@ import { api } from '../api';
 import type { WorkExternalMessage, WorkExternalSession, WorkSessionActionsStatus, WorkSessionHandoffPreview, WorkSessionHandoffResult } from '../api';
 import { EXECUTOR_LABELS } from '../executor-label';
 import { BrandGlyph } from './AgentThinkingPanel';
-import { ExternalChatPanel } from './ExternalChatPanel';
 import { Modal } from './ui';
 import { PageHeader } from '../ui';
 import '../external-sessions.css';

@@ -462,7 +462,7 @@ export function MobileHome({ device, onSignOut, onExpired }: {
       : <TicketDetail
         detail={detail} ticket={ticket} token={token} busy={Boolean(acting)}
         agents={bootstrap?.agents || []} allowed={bootstrap?.policy?.allowedExecutors || []}
-        onBack={leaveDetail} onOpen={openTicket} onOpenPlan={openPlan} onAct={act} onHandoff={handoff} onToast={showToast}
+        onOpen={openTicket} onOpenPlan={openPlan} onAct={act} onHandoff={handoff} onToast={showToast}
       />;
   } else if (route.tab === 'home') {
     content = route.historyOpen
@@ -513,7 +513,7 @@ export function MobileHome({ device, onSignOut, onExpired }: {
         setPresetAgentId(agentId);
         navigate({ ...routeRef.current, tab: 'home', mePage: '', conversationId: '', historyOpen: false, ticketId: '', planId: '' }, 'push');
       }}
-      onToast={showToast} refreshKey={refreshKey}
+      onToast={showToast}
     />;
   }
 

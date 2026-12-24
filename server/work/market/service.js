@@ -15,10 +15,7 @@ const COMMAND_KIND = 'work-command';
 const MAX_INSTALLED = 50;
 const MAX_SKILL_BODY = 32 * 1024;
 const MAX_COMMAND_BODY = 64 * 1024;
-const SEARCH_LIMIT = 80;
 
-const stampOf = value => (typeof value === 'string' ? value : '');
-const normalizedQuery = value => String(value || '').trim().toLowerCase().slice(0, SEARCH_LIMIT);
 
 function resolveScope(scope, projectId) {
   return scope === 'global' ? { scope: 'global', projectId: '' } : { scope: 'project', projectId: String(projectId || '').trim() };

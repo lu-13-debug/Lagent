@@ -11,7 +11,7 @@ import { appendWorkEvent, workStore } from './store.js';
 import { executorRegistry } from './executors/index.js';
 import { cliDefaultMaxTurns } from './executors/cli.js';
 import { decideTeamProposal, projectTeamTask, reviewTeamNode, teamEventKey } from './team.js';
-import { cancelTicketEffects, claimDue, complete, effectForLaunch, enqueue, fail as failOutbox, listEffects, recoverRunningEffects, retryEffect, sanitizeOutboxError, WORK_EFFECT_KIND } from './outbox.js';
+import { cancelTicketEffects, claimDue, complete, enqueue, fail as failOutbox, listEffects, recoverRunningEffects, retryEffect, sanitizeOutboxError, WORK_EFFECT_KIND } from './outbox.js';
 import { PROJECT_CHAT_EXECUTORS, projectService } from './projects.js';
 import { createProjectFiles } from './project-files.js';
 import { createProjectFileAccess } from './project-file-access.js';
@@ -46,7 +46,7 @@ import { conversationStatus, createConversationService } from './conversations.j
 import { agentEffort, isEffort, normalizeEfforts } from './efforts.js';
 import { reportTextOfReport } from './report-text.js';
 import { createReportCenter } from './report-center.js';
-import { CONVERSATION_ROLES, isExecutorAllowed, isRemoteCoordinator, LAGENT_EXECUTOR_ID, lagentReadiness, managedTurnShape, normalizeManagedAgents } from '../application/conversation/model.js';
+import { CONVERSATION_ROLES, isExecutorAllowed, isRemoteCoordinator, LAGENT_EXECUTOR_ID, lagentReadiness, normalizeManagedAgents } from '../application/conversation/model.js';
 import { handoffBrief, normalizeHandoff } from './handoff.js';
 import { buildSheetMarkdown } from './sheet.js';
 import { isExternalSource, wrapUntrusted } from './untrusted.js';
