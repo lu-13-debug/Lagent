@@ -41,6 +41,8 @@ const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.lagent', '
 const WRITE_TOOLS = new Set(['write_file', 'replace_in_file', 'move_path', 'delete_path', 'write_docx', 'write_pptx', 'write_xlsx']);
 // 多 Agent 报告型角色：拆解/验收/汇总只产出文本，不能靠提示词自觉，工具层也要硬拦截写文件。
 const READ_ONLY_ROLES = new Set(['coordination', 'verify', 'synthesis']);
+// 报告型角色：文字里写「未完成/只做了部分」是结论或对队友职责的说明，不据此判定本步骤失败。
+const REPORT_ROLES = new Set(['coordination', 'verify', 'synthesis', 'document']);
 // 拆解与汇总连命令也不能跑：避免它们借 shell 写脚本、生成 PPT 或改 README。
 const NO_COMMAND_ROLES = new Set(['coordination', 'synthesis']);
 // 这些工具成功后会改变工作区状态；重复读同一文件前若发生过它们，就不算重复调用。
@@ -134,7 +136,7 @@ export function normalizeModelInput(input, { maxPromptBytes = 16 * 1024 } = {}) 
     ? [...new Set(input.roots.filter(item => typeof item === 'string' && path.isAbsolute(item.trim())).map(item => path.resolve(item.trim())))].slice(0, 10)
     : [];
   // 团队协作里的角色：协调/验收/汇总/文档的产出是「报告」或「文档」，其它 Agent 没做完不算这一步失败。
-  const role = ['coordination', 'verify', 'synthesis', 'document'].includes(input.role) ? input.role : '';
+  const role = ['coordination', 'verify', 'synthesis', 'document', 'implement'].includes(input.role) ? input.role : '';
   // 拆解/验收/汇总一律只读（验收可跑必要命令，但不能写文件）；拆解/汇总禁止命令。
   const readOnlyRole = READ_ONLY_ROLES.has(role);
   const roleNoCommand = NO_COMMAND_ROLES.has(role);
@@ -1665,7 +1667,9 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
         // 模型自己说「没做」时不能对外报成功：done:false、或写着只做了一部分/无法完成，
         // 都说明任务没达成，标成失败比显示「已完成」诚实。
         // 协调/验收/汇总是报告型步骤：报告里写「任务没做完」「不通过」正是结论，不能据此判报告失败。
-        const refused = !input.role && (parsed.done === false || PARTIAL.test(summary) || (files.length === 0 && REFUSAL.test(summary)));
+        // 分工实现步骤只负责自己那部分：已经写改文件并说 done:true 时，「尚未完成（属队友职责）」不算本步骤失败。
+        const scopedImplement = input.role === 'implement' && files.length > 0;
+        const refused = !REPORT_ROLES.has(input.role) && (parsed.done === false || (!scopedImplement && (PARTIAL.test(summary) || (files.length === 0 && REFUSAL.test(summary)))));
         pushActivity(task, refused
           ? { kind: 'error', text: summary || '任务没有完成', detail: '模型表示没有做完' }
           : { kind: 'result', text: summary || 'Lagent 完成' });
@@ -1727,8 +1731,9 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
           files = [...new Set([...files, ...parsed.files])];
           // 步数用完不等于任务没做完：模型可能把步数花在核对上，最后已经给出完整结论。
           // 只有明确写 done:false、结论为空、或自己承认只做了一部分时才判失败；报告型步骤只看结论是否为空。
+          const scopedImplement = input.role === 'implement' && files.length > 0;
           const refused = !String(parsed.summary || '').trim()
-            || (!input.role && (parsed.done === false || PARTIAL.test(summary) || (files.length === 0 && REFUSAL.test(summary))));
+            || (!REPORT_ROLES.has(input.role) && (parsed.done === false || (!scopedImplement && (PARTIAL.test(summary) || (files.length === 0 && REFUSAL.test(summary))))));
           pushActivity(task, refused
             ? { kind: 'error', text: summary, detail: '步数用完，任务只做了一部分' }
             : { kind: 'result', text: summary });
