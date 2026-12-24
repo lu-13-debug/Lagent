@@ -1,5 +1,15 @@
 # 更新记录
 
+## 2.8.15 — 2026-12-24
+
+修复多 Agent 只读分工步骤被误判失败、以及 Windows 下审批允许的命令未真正执行的问题。只发桌面端，Android 外壳维持 2.8.4；不改业务状态机语义与数据结构。
+
+- 只读分工步骤误判：`model.js` 增加明确的只读任务识别（只读梳理/检查/交叉验收等），没有文件改动时不再因总结提到后续步骤「尚未执行/尚未完成」而命中拒绝或部分完成正则；真正读取被拒、无权限或 `done:false` 仍判失败。
+- 规划角色透传：`engine.js` 的项目上下文输入不再只透传 `coordination/verify/synthesis`，补上 `implement/document`，让计划里的实现步骤能按分工边界收尾。
+- 审批允许命令未执行：Windows 下 `cmd.exe` 通过 `execFileSync` 传参时内层引号被转义成反斜杠，`node -e "..."` 被拆坏后以退出码 0 静默结束且没有副作用；改为按 Node shell 的方式包裹命令并设置 `windowsVerbatimArguments`，保留引号与重定向。
+- 回归测试：新增 `server/model-command-allow.test.js` 验证审批允许后命令真正落盘；`server/model-implement-role.test.js` 新增只读梳理步骤与真实拒绝两条用例。
+- 测试：`npm run check:changed` 通过（tests 1748 / pass 1748 / fail 0）；修复后真实模型复测审批允许路径生成标记文件、7 步多 Agent 库存任务计划 completed（隐藏验收全通过、16 条测试通过，同会话追加需求后 20 条测试通过），单 Agent 多模块任务与 6 并发排队/多轮测试通过。
+
 ## 2.8.14 — 2026-12-24
 
 修复单工单自动执行遇到并发上限时永久卡在「排队中」的问题，并让其它启动失败明确落盘。只发桌面端，Android 外壳维持 2.8.4；不改业务状态机语义与数据结构。
