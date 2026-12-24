@@ -1168,6 +1168,44 @@ test('并发满退回 waiting 的计划步骤会在名额释放后自动继续',
   await waitFor(() => f.engine.detail(second.steps[0].ticketId).ticket.status === 'working', '名额释放后第二个计划仍未启动');
 });
 
+test('并发已满时自动执行的单工单保持排队，名额释放后自动启动', async t => {
+  const f = fixture(t);
+  f.engine.updatePolicy({ requireApproval: false, budgets: { maxConcurrent: 1 } });
+  const first = f.engine.command({ text: '先占住名额' });
+  assert.equal(first.status, 'working');
+  const second = f.engine.command({ text: '被并发挡住的单工单' });
+  assert.equal(second.status, 'queued');
+  assert.match(second.summary, /排队中.*并发执行达到策略上限/);
+  assert.deepEqual(f.engine.bootstrap().queue, { maxConcurrent: 1, running: 1, queued: 1, full: true });
+  const assignment = f.engine.detail(first.id).assignments[0];
+  f.store.put('task', { ...f.store.get('task', assignment.sessionId), status: 'completed', report: { summary: '完成' } });
+  await waitFor(() => f.engine.detail(second.id).ticket.status === 'working', '名额释放后排队工单未自动启动');
+  assert.equal(f.engine.detail(second.id).assignments.length, 1);
+  assert.equal(f.store.get('work-control', second.id)?.command, '被并发挡住的单工单');
+});
+
+test('停止占用名额的工单后，排队中的单工单会自动接上', async t => {
+  const f = fixture(t);
+  f.engine.updatePolicy({ requireApproval: false, budgets: { maxConcurrent: 1 } });
+  const first = f.engine.command({ text: '先占住名额' });
+  const second = f.engine.command({ text: '排队等待的工单' });
+  assert.equal(second.status, 'queued');
+  f.engine.action(first.id, 'stop');
+  await waitFor(() => f.engine.detail(second.id).ticket.status === 'working', '停止后排队工单未自动启动');
+});
+
+test('重启恢复会拉起遗留的排队工单，启动不了的写明原因', t => {
+  const f = fixture(t);
+  const stamp = new Date().toISOString();
+  f.store.put('work-ticket', { id: 't-orphan-ok', status: 'queued', stage: 'launch', source: 'manual', executor: 'terminal', title: '正常排队任务', summary: '排队中', createdAt: stamp, updatedAt: stamp });
+  f.store.put('work-ticket', { id: 't-orphan-bad', status: 'queued', stage: 'launch', source: 'manual', executor: 'ghost', title: '执行器已失效的排队任务', summary: '排队中', createdAt: stamp, updatedAt: stamp });
+  const restarted = f.restart();
+  assert.equal(restarted.detail('t-orphan-ok').ticket.status, 'working');
+  const bad = restarted.detail('t-orphan-bad').ticket;
+  assert.equal(bad.status, 'blocked');
+  assert.match(bad.summary, /未能启动/);
+});
+
 test('P1 重试时可以补回合预算，避免大任务再次被 error_max_turns 截断', async t => {
   const f = fixture(t);
   const ticket = f.engine.command({ text: '长时间的实现任务' });

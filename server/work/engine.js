@@ -217,6 +217,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
   }
   const planSuggestionTimes = [];
   let drainingOutbox = false;
+  let drainingQueue = false;
   let outboxTimer = null;
   const audit = (ticketId, action, executorId, result, reason = '') => {
     store.put('work-audit', { id: randomUUID(), ticketId: ticketId || null, action: String(action).slice(0, 40), executor: String(executorId || '').slice(0, 40), at: now(), result: String(result).slice(0, 20), reason: String(reason).slice(0, 200) });
@@ -1214,6 +1215,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         if (plan.steps.some(step => db.get('ticket', step.ticketId)?.status === 'waiting')) advancePlan(plan.id);
       }
     }
+    if (finished) drainQueued();
     // 回合用尽、服务重启、超时、交付文件缺失都可续跑：计划步骤不该因为一次中断就整条作废。
     if (finished && status === 'failed' && next.planId && Number.isSafeInteger(next.planStep)) {
       scheduleAutoContinue(next, summary);
@@ -1358,8 +1360,42 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       const failed={...working,status,summary,diagnosis,updatedAt:now()};
       write(failed,['assignment',{...assignment,status,endedAt:now(),error:summary}],['report',makeReport(failed,assignment,status,summary,undefined,diagnosis)]);
       if(failed.planId&&Number.isSafeInteger(failed.planStep))advancePlan(failed.planId);
+      drainQueued();
     }
     return get(ticket.id);
+  }
+  const isConcurrencyLimit = error => error?.status === 429 && String(error?.message || '') === '并发执行达到策略上限';
+  // 单工单没有计划推进兜底：并发满被退回排队后，名额释放时要有人把它拉起来。
+  // 只处理没有执行记录的非计划工单；计划步骤仍由 advancePlan 负责。
+  function drainQueued() {
+    if (outboxEnabled || drainingQueue) return;
+    drainingQueue = true;
+    try {
+      for (let guardCount = 0; guardCount < 100; guardCount++) {
+        if (db.list('assignment').filter(row => row.status === 'working').length >= policy.budgets.maxConcurrent) break;
+        const next = db.list('ticket')
+          .filter(ticket => ticket.status === 'queued' && !ticket.planId && !latest(ticket.id))
+          .sort((left, right) => String(left.createdAt || '').localeCompare(String(right.createdAt || '')))[0];
+        if (!next) break;
+        try {
+          start(privateTicket(next.id), {}, undefined);
+        } catch (error) {
+          const ticket = privateTicket(next.id);
+          if (!ticket || ticket.status !== 'queued') break;
+          const message = String(error?.message || '启动失败');
+          if (isConcurrencyLimit(error)) {
+            const summary = `排队中：${message.slice(0, 80)}，空闲后自动启动`;
+            if (ticket.summary !== summary) write({ ...ticket, status: 'queued', stage: 'launch', summary, updatedAt: now() });
+            break;
+          }
+          const status = error?.status === 400 ? 'blocked' : 'failed';
+          const summary = `未能启动：${message.slice(0, 300)}`;
+          const failed = { ...ticket, status, stage: 'result', attention: review(summary), summary, updatedAt: now() };
+          write(failed, ['report', makeReport(failed, {}, status, summary)]);
+          audit(ticket.id, 'start', ticket.executor || 'engine', status, message);
+        }
+      }
+    } finally { drainingQueue = false; }
   }
   function emitPlanEvent(type, planId, fields = {}) { if (!planEvents || typeof planId !== 'string' || !planId) return null; try { return planEvents.append({ ...fields, type, planId }); } catch (error) { try { options.onPlanEventError?.(error); } catch { /* 忽略事件错误回调 */ } return null; } }
   function notePlanTicketEvent(ticket, previousStatus) { if (!planEvents || !ticket || typeof ticket.planId !== 'string' || !ticket.planId || !Number.isSafeInteger(ticket.planStep)) return; const next = ticket.status; if (!next || next === previousStatus) return; const base = { stepId: ticket.id, stepIndex: ticket.planStep, at: ticket.updatedAt || now(), actor: ticket.executor || 'system' }; if (next === 'working') emitPlanEvent('step_started', ticket.planId, { ...base, summary: `第 ${Number.isSafeInteger(ticket.planStep) ? ticket.planStep + 1 : 1} 步开始执行` }); else if (next === 'awaiting_review') emitPlanEvent('approval_requested', ticket.planId, { ...base, summary: ticket.summary || '步骤等待确认' }); else if (next === 'completed') emitPlanEvent('step_verified', ticket.planId, { ...base, summary: ticket.summary || '步骤已完成' }); else if (next === 'failed' || next === 'blocked') emitPlanEvent('step_failed', ticket.planId, { ...base, summary: ticket.summary || '步骤执行失败', data: { status: next } }); else if (next === 'cancelled') emitPlanEvent('cancelled', ticket.planId, { ...base, summary: ticket.summary || '步骤已取消', data: { scope: 'step' } }); }
@@ -3466,8 +3502,23 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       const created=write(record);
       if(project)touchProjectChat(project.chat,{lastTicketId:created.id});
       if(project&&project.project.remote!==true)takeGitSnapshot(created.id,project.project.path,project.project.id);
-      // 直接执行：start() 会把工单推进到 working 并调用执行器；失败时保留现场让用户能看到原因。
-      if(auto)try{return start(record);}catch(error){return get(created.id);}
+      // 直接执行：start() 会把工单推进到 working 并调用执行器；并发满时保留排队等名额释放，
+      // 其它启动失败写明原因，不再静默停在「排队中」。
+      if(auto)try{return start(record);}catch(error){
+        const message=String(error?.message||'启动失败');
+        if(isConcurrencyLimit(error)){
+          const summary=`排队中：${message.slice(0,80)}，空闲后自动启动`;
+          write({...record,status:'queued',stage:'launch',summary,updatedAt:now()});
+          audit(created.id,'queue',activeId,'queued',message);
+        }else{
+          const status=error?.status===400?'blocked':'failed';
+          const summary=`未能启动：${message.slice(0,300)}`;
+          const failed={...record,status,stage:'result',attention:review(summary),summary,updatedAt:now()};
+          write(failed,['report',makeReport(failed,{},status,summary)]);
+          audit(created.id,'start',activeId,status,message);
+        }
+        return get(created.id);
+      }
       return created;
     },
     // Routine / 外部触发器创建「建议工单」：一定停在 awaiting_review，由人决定是否执行。
@@ -4146,6 +4197,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
         approvals?.cancelForTicket(id,'工单已停止');
         audit(id,'stop',activeId,'cancelled',reason||'用户中断');
         if (stopped.planId && Number.isSafeInteger(stopped.planStep)) advancePlan(stopped.planId);
+        drainQueued();
         return result;
       }
       if(action==='reject'){
@@ -4195,6 +4247,7 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       reconcile();
       resume();
       recoverPlans();
+      drainQueued();
     },
     drainOutbox,
     close(){closed=true;if(outboxTimer)clearInterval(outboxTimer);unsubscribe();executors.close();}
