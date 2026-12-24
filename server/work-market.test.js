@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import JSZip from 'jszip';
@@ -149,6 +149,80 @@ test('更新到新版本并保留旧目录备份', async () => {
     assert.match(readFileSync(join(projectPath, '.claude', 'skills', 'demo', 'SKILL.md'), 'utf8'), /升级后的技能/);
     assert.equal(service.commands('p1')[0].body, '新的命令正文。\n');
     assert.equal(db.config('mcp-servers-v1:local').length, 1, '更新时替换旧 MCP，而不是重复添加');
+  } finally {
+    db.close();
+    removeTempDir(root);
+  }
+});
+
+test('更新时移除旧技能组件会清理目录并保留备份', async () => {
+  const { root, projectPath, source, db, service } = fixture();
+  try {
+    await publishPackage(service, source);
+    const installed = await service.install({ name: 'demo-pack', scope: 'project', projectId: 'p1' });
+    const oldSkill = join(projectPath, '.claude', 'skills', 'demo');
+    assert.equal(existsSync(join(oldSkill, 'SKILL.md')), true);
+
+    mkdirSync(join(source, 'skills', 'next'), { recursive: true });
+    writeFileSync(join(source, 'skills', 'next', 'SKILL.md'), '---\nname: next\ndescription: 新版技能\n---\n\n# Next\n');
+    await publishPackage(service, source, {
+      version: '1.0.1',
+      components: {
+        skills: [{ name: 'next', description: '新版技能', path: 'skills/next' }],
+        commands: [],
+        mcp: [],
+      },
+    });
+
+    const updated = await service.update(installed.plugin.id);
+    assert.equal(updated.plugin.version, '1.0.1');
+    assert.deepEqual(updated.plugin.components.skills.map(skill => skill.name), ['next']);
+    assert.equal(existsSync(oldSkill), false, '新清单移除的技能目录不能继续残留');
+    assert.equal(existsSync(join(projectPath, '.claude', 'skills', 'next', 'SKILL.md')), true);
+    const backupRoot = join(projectPath, '.lagent', 'skill-backups');
+    const backups = existsSync(backupRoot) ? readdirSync(backupRoot).filter(name => name.startsWith('demo-')) : [];
+    assert.ok(backups.length >= 1, '移除的技能应进入备份目录');
+    assert.match(readFileSync(join(backupRoot, backups[0], 'SKILL.md'), 'utf8'), /演示技能/);
+    assert.deepEqual(service.commands('p1'), []);
+    assert.equal(db.config('mcp-servers-v1:local').length, 0);
+
+    const removed = service.remove(installed.plugin.id);
+    assert.equal(removed.removed, true);
+    assert.equal(existsSync(join(projectPath, '.claude', 'skills', 'next')), false);
+    assert.equal(existsSync(oldSkill), false);
+  } finally {
+    db.close();
+    removeTempDir(root);
+  }
+});
+
+test('更新中途失败会回滚已覆盖的技能、命令、MCP 与插件目录', async () => {
+  const { root, projectPath, source, db, service } = fixture();
+  try {
+    await publishPackage(service, source);
+    const installed = await service.install({ name: 'demo-pack', scope: 'project', projectId: 'p1' });
+    const skillFile = join(projectPath, '.claude', 'skills', 'demo', 'SKILL.md');
+    assert.match(readFileSync(skillFile, 'utf8'), /演示技能/);
+
+    writeSkill(join(source, 'skills', 'demo'), '升级后的技能');
+    writeFileSync(join(source, 'commands', 'demo.md'), 'x'.repeat(70 * 1024));
+    const manifest = JSON.parse(readFileSync(join(source, 'lagent-plugin.json'), 'utf8'));
+    await publishPackage(service, source, {
+      version: '1.0.1',
+      components: {
+        ...manifest.components,
+        mcp: [{ name: 'demo-mcp', command: 'npx', args: ['-y', 'demo-mcp', '--changed'], envKeys: ['DEMO_KEY'] }],
+      },
+    });
+
+    await assert.rejects(() => service.update(installed.plugin.id, { confirmChange: true }), /64KB/);
+    assert.equal(service.listInstalled()[0].version, '1.0.0');
+    assert.match(readFileSync(skillFile, 'utf8'), /演示技能/, '失败后技能应恢复旧版本');
+    assert.doesNotMatch(readFileSync(skillFile, 'utf8'), /升级后的技能/);
+    assert.equal(service.commands('p1')[0].body, '请先检查项目，再给出结论。\n');
+    assert.deepEqual(db.config('mcp-servers-v1:local')[0].args, ['-y', 'demo-mcp']);
+    assert.equal(JSON.parse(readFileSync(join(projectPath, '.lagent', 'plugins', 'demo-pack', 'lagent-plugin.json'), 'utf8')).version, '1.0.0');
+    assert.match(readFileSync(join(projectPath, '.lagent', 'plugins', 'demo-pack', 'commands', 'demo.md'), 'utf8'), /检查项目/);
   } finally {
     db.close();
     removeTempDir(root);

@@ -317,6 +317,7 @@ export function createMarketService({
     }
     let rootInstalled = false;
     let rootBackup = '';
+    const removedSkills = [];
     try {
       mkdirSync(roots.plugins, { recursive: true });
       writePackageFiles(staging, inspected.contents);
@@ -363,6 +364,17 @@ export function createMarketService({
         return { id: record.id, name: record.name };
       });
 
+      // 新版本清单不再包含的旧技能也要从工作区移走（保留备份），
+      // 否则它们会变成无主目录：卸载插件时已查不到组件，永远不会被清理。
+      const nextSkillTargets = new Set(created.map(item => path.resolve(item.target)));
+      const staleSkills = existing
+        ? (existing.components?.skills || []).filter(item => item?.targetPath && !nextSkillTargets.has(path.resolve(item.targetPath)))
+        : [];
+      for (const skill of staleSkills) {
+        const result = removeSkillFiles({ target: skill.targetPath, name: skill.name });
+        if (result.removed) removedSkills.push({ target: skill.targetPath, backup: result.backup, name: skill.name });
+      }
+
       if (store?.config) saveMcpConfig(store, ownerId, nextMcp);
 
       const record = {
@@ -400,11 +412,21 @@ export function createMarketService({
       try { rmSync(staging, { recursive: true, force: true }); } catch { /* staging 已被 rename。 */ }
       return { plugin: publicPlugin(record), ...(warnings.length ? { warnings } : {}) };
     } catch (error) {
-      // 回滚：先撤销技能目录，再恢复插件目录；命令与 MCP 回到安装前。
+      // 回滚：先恢复被移除的旧技能，再撤销本次写入的技能目录，最后恢复插件目录与命令/MCP。
+      for (const item of removedSkills.reverse()) {
+        try {
+          if (item.backup && !existsSync(item.target) && existsSync(item.backup)) renameSync(item.backup, item.target);
+        } catch { /* 尽力恢复，失败时保留下面的错误。 */ }
+      }
       for (const item of created.reverse()) {
         try {
-          if (item.backup && !existsSync(item.target)) renameSync(item.backup, item.target);
-          else if (!item.backup) rmSync(item.target, { recursive: true, force: true });
+          if (item.backup) {
+            if (!existsSync(item.backup)) continue;
+            if (existsSync(item.target)) rmSync(item.target, { recursive: true, force: true });
+            renameSync(item.backup, item.target);
+          } else {
+            rmSync(item.target, { recursive: true, force: true });
+          }
         } catch { /* 尽力恢复，失败时保留下面的错误。 */ }
       }
       if (rootInstalled) {
