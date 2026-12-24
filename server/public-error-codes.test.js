@@ -52,7 +52,7 @@ test('HTTP 续跑遇到上游产物变化时返回 STALE_ARTIFACTS 与受影响�
   writeFileSync(artifact, 'v2 changed content');
 
   const resumed = await call('/api/work/runs/run-stale-http/resume', { method: 'POST', body: {} });
-  assert.equal(resumed.status, 409);
+  assert.equal(resumed.status, 409, JSON.stringify(resumed.data));
   assert.equal(resumed.data.code, 'STALE_ARTIFACTS');
   assert.deepEqual(resumed.data.stale?.affected, [0, 1, 2]);
 });

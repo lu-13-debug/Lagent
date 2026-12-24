@@ -116,7 +116,7 @@ export function projectStateOf(workspace) {
   }
 }
 
-export function registerWork(app,store,executor,{isSessionValid,onConnect,mobileGateway,mobileOwnerId,onMobileEventConnect,planner,windowBridge,providerRegistry,externalSessions=null,externalChat=null,referenceAnalyzer=null,ideaCompiler=null,workspace,brain,ownerId='local',allowFilesystemBrowser=false,mcpTokenIndex=null,modelGatewayTokenIndex=null,modelHub=null,fetchImpl=fetch,webPush:webPushImpl=null,home,marketDir,marketRemoteUrl,orchestratorFactory,customClis=null}={}) {
+export function registerWork(app,store,executor,{isSessionValid,onConnect,mobileGateway,mobileOwnerId,onMobileEventConnect,planner,windowBridge,providerRegistry,externalSessions=null,externalChat=null,referenceAnalyzer=null,ideaCompiler=null,workspace,brain,ownerId='local',allowFilesystemBrowser=false,mcpTokenIndex=null,modelGatewayTokenIndex=null,modelHub=null,fetchImpl=fetch,webPush:webPushImpl=null,home,marketDir,marketRemoteUrl,orchestratorFactory,customClis=null,runDbPath=null}={}) {
   // P0.1：双写 run-event，并让 SSE 带上 id/after_seq。默认开启；LAGENT_RUN_EVENTS=0 退回旧路径。
   const runEventsOn=(process.env.LAGENT_RUN_EVENTS||'').trim()!=='0';
   // 记忆分层 P0 默认关闭；LAGENT_MEMORY_LAYERS=1 时才注册路由与注入。
@@ -1476,7 +1476,9 @@ export function registerWork(app,store,executor,{isSessionValid,onConnect,mobile
     if (!orchestratorPromise) {
       orchestratorPromise = import('./orchestrator/index.js')
         .then(module => {
-          const created = module.createOrchestrator({ engine, store, emit: publish, ownerId });
+          // 编排数据库跟随实例数据目录，不依赖进程工作目录下恰好存在 data/。
+          const storageUrl = runDbPath && !process.env.LAGENT_RUN_DB ? `file:${runDbPath}` : null;
+          const created = module.createOrchestrator({ engine, store, emit: publish, ownerId, storageUrl });
           created.markPaused();
           return created;
         })
