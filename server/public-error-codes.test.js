@@ -48,7 +48,8 @@ test('HTTP 续跑遇到上游产物变化时返回 STALE_ARTIFACTS 与受影响�
     ],
     board: []
   });
-  writeFileSync(artifact, 'v2');
+  // 产物摘要是「大小:毫秒 mtime」；内容长度不同才能不依赖文件系统时间戳精度地触发变化。
+  writeFileSync(artifact, 'v2 changed content');
 
   const resumed = await call('/api/work/runs/run-stale-http/resume', { method: 'POST', body: {} });
   assert.equal(resumed.status, 409);
