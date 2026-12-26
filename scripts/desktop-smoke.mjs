@@ -26,7 +26,7 @@ try {
   assert.equal(result.packaged, true, '冒烟验收必须使用真实打包程序');
   await writeFile(path.join(directory, 'result.json'), JSON.stringify(result, null, 2));
   console.log(JSON.stringify({ ...result, directory }, null, 2));
-  console.log('云端桌面启动验收通过；完整注册与分析流程请运行 desktop-check.mjs。');
+  console.log('云端桌面启动验收通过；完整注册与工作台流程请运行 desktop-check.mjs。');
 } finally {
   clearTimeout(deadline);
   if (child && child.exitCode === null && child.signalCode === null) child.kill();

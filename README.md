@@ -246,16 +246,28 @@ npm.cmd run build
 
 覆盖指标手算、订单去重、留存成熟度、CSV/XLSX、额度事务、协作确认、防重、取消/重启、模型成功/失败和凭据保护。真实付费供应商未使用用户 Key 联测；模型集成使用可控响应验证。
 
-浏览器验收脚本位于 `scripts/browser-check.mjs`，需本机 Edge 和 Playwright。可将 Playwright 模块绝对路径作为第一个参数传入，不影响日常启动。
-
-1.2.0 已通过全量单元测试与端到端验收、生产构建和安装包安装验证。容器部署配置已提供；公网服务器、DNS 与证书需要按部署教程自行验证（当前维护环境没有 Docker 引擎，未做公网实测）。显卡与付费模型供应商未联测，安装包未配置代码签名。可选复验命令：
+浏览器验收脚本需要先 `npm run build`，再运行；默认使用本机 Edge 与 Playwright，可将 Playwright 模块绝对路径作为第一个参数传入。以下脚本都会启动本地隔离服务，不会连接正式服务：
 
 ```powershell
-node scripts/desktop-smoke.mjs release/win-unpacked/Lagent.exe
-node scripts/desktop-check.mjs <Playwright模块路径> release/win-unpacked/Lagent.exe
+node scripts/browser-check.mjs [Playwright模块路径]
+node scripts/accounts-check.mjs
+node scripts/appearance-check.mjs
+node scripts/commands-check.mjs
+node scripts/model-settings-check.mjs
+node scripts/desktop-smoke.mjs <Lagent.exe>
+node scripts/desktop-check.mjs <Playwright模块路径> <Lagent.exe>
 ```
 
-安装包的 SHA256 位于 `release/SHA256SUMS.txt`。首版提供 8 个内置 Skill 节点，按预定义工作流执行；新增领域、节点或分支可在源码注册。「技能与插件」页支持从推荐清单或 GitHub 仓库预览、安装、启停和更新 Skill，插件市场通过本机 Claude Code CLI 安装与更新，推荐来源与安全边界见 **[技能与插件来源](docs/skills-and-plugins.md)**；当前没有可视化工作流编辑器。
+- `browser-check.mjs`：登录、五入口导航、桌面与手机布局和主要页面无横向溢出。
+- `accounts-check.mjs`：创建账号、切换账号、退出登录与重新登录。
+- `appearance-check.mjs`：本地与云端模式下的主题切换、跟随系统、刷新保留与侧栏折叠。
+- `commands-check.mjs`：真实命令面板、内置命令分组、过滤、Esc 收起与命令执行。
+- `model-settings-check.mjs`：模型中心分区、凭据加密保存与自动检测模型。
+- `desktop-smoke.mjs` / `desktop-check.mjs`：打包桌面端启动冒烟，以及隔离云端夹具下的注册、工作台、显示设置与模型设置完整流程。
+
+全量端到端用例使用 `npm run test:e2e`（Playwright 自动启动隔离服务）。
+
+安装包的 SHA256 位于 `release/SHA256SUMS.txt`。「技能与插件」页支持从推荐清单或 GitHub 仓库预览、安装、启停和更新 Skill，插件市场通过本机 Claude Code CLI 安装与更新，推荐来源与安全边界见 **[技能与插件来源](docs/skills-and-plugins.md)**；当前没有可视化工作流编辑器。
 
 ## 代码结构
 

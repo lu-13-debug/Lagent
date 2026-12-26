@@ -1,3 +1,104 @@
-import assert from 'node:assert/strict';import {createRequire} from 'node:module';import {createApp} from '../server/app.js';import {createCloudApp} from '../server/cloud-app.js';import path from 'node:path';import fs from 'node:fs/promises';
-const {chromium}=createRequire(import.meta.url)(process.argv[2]||'playwright');const dir=path.resolve('artifacts',`appearance-check-${Date.now()}`);await fs.mkdir(dir,{recursive:true});const browser=await chromium.launch({channel:'msedge',headless:true});const servers=[];const results=[];
-try{for(const cloud of [false,true]){const app=(cloud?createCloudApp:createApp)({dataDir:path.join(dir,cloud?'cloud':'local'),distDir:path.resolve('dist')});const server=await new Promise(r=>{const s=app.listen(0,'127.0.0.1',()=>r(s));});servers.push({app,server});const url=`http://127.0.0.1:${server.address().port}`;const ctx=await browser.newContext({viewport:{width:1440,height:900},colorScheme:'light',reducedMotion:'reduce'});if(cloud){const r=await ctx.request.post(`${url}/api/auth/register`,{headers:{origin:url},data:{username:'appearance_qa',displayName:'界面测试',password:'Appearance-2026!'}});assert.equal(r.status(),201);}const page=await ctx.newPage();let errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(url);await page.getByRole('button',{name:'显示设置'}).waitFor();const goal=page.getByLabel('分析目标',{exact:true});await goal.fill('保留未提交的输入');await page.getByRole('button',{name:'显示设置'}).click();const modal=page.getByRole('dialog',{name:'显示设置'});for(const theme of ['浅色','深色'])for(const view of ['简洁版','正常版']){await modal.getByRole('button',{name:theme,exact:true}).click();await modal.getByRole('button',{name:view,exact:true}).click();assert.equal(await page.locator('html').getAttribute('data-theme'),theme==='深色'?'dark':'light');assert.equal(await page.locator('html').getAttribute('data-view'),view==='简洁版'?'concise':'standard');const primary=page.locator('.button.primary').first();assert.equal(await primary.evaluate(e=>getComputedStyle(e).backgroundColor),theme==='深色'?'rgb(255, 255, 255)':'rgb(0, 0, 0)');assert.equal(await primary.evaluate(e=>getComputedStyle(e).color),theme==='深色'?'rgb(0, 0, 0)':'rgb(255, 255, 255)');if(theme==='浅色')assert.equal(await page.locator('html').evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(255, 255, 255)');await page.screenshot({path:path.join(dir,`${cloud?'cloud':'local'}-${theme}-${view}.png`)});}await modal.getByRole('button',{name:'简洁版',exact:true}).click();await modal.getByRole('button',{name:'关闭',exact:true}).click();assert.equal(await goal.inputValue(),'保留未提交的输入');const checklist=page.getByLabel('开始使用三步清单');await checklist.getByText('继续设置').click();assert.equal(await checklist.getByRole('button',{name:'选择分析数据'}).isVisible(),true);await checklist.getByText('继续设置').click();assert.equal(Math.round(await page.locator('.sidebar').evaluate(e=>e.getBoundingClientRect().width)),64);await page.locator('.sidebar').getByRole('button',{name:'数据源',exact:true}).click();await page.getByRole('heading',{name:/数据源/}).first().waitFor();await page.locator('.sidebar').getByRole('button',{name:'分析工作台',exact:true}).click();await page.getByRole('button',{name:'显示设置'}).click();await modal.getByRole('button',{name:'正常版',exact:true}).click();await modal.getByRole('button',{name:'关闭',exact:true}).click();await page.reload();assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');assert.equal(await page.locator('html').getAttribute('data-view'),'standard');for(const theme of ['浅色','深色'])for(const density of ['简洁版','正常版']){await page.getByRole('button',{name:'显示设置'}).click();await modal.getByRole('button',{name:theme,exact:true}).click();await modal.getByRole('button',{name:density,exact:true}).click();await modal.getByRole('button',{name:'关闭',exact:true}).click();for(const name of ['分析工作台','数据源','分析报告','Skill 能力库']){await page.locator('.sidebar').getByRole('button',{name,exact:true}).click();if(theme==='深色'&&name==='数据源'){assert.equal(await page.locator('.upload-zone').evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(29, 29, 29)');assert.equal(await page.locator('.dataset-main > button').first().evaluate(e=>getComputedStyle(e).color),'rgb(237, 237, 237)');}if(theme==='深色'&&name==='Skill 能力库'){assert.equal(await page.locator('.skill-card h3').first().evaluate(e=>getComputedStyle(e).color),'rgb(237, 237, 237)');}if(theme==='深色'&&name==='分析报告'){assert.equal(await page.locator('.report-list-main > div:first-child > button').first().evaluate(e=>getComputedStyle(e).color),'rgb(237, 237, 237)');}await page.screenshot({path:path.join(dir,`${cloud?'cloud':'local'}-${theme}-${density}-${name}.png`)});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),1440);}const wallet=page.locator('.sidebar').getByRole('button',{name:density==='简洁版'?/额度与记录，可用/:/查看使用记录/});await wallet.click();await page.screenshot({path:path.join(dir,`${cloud?'cloud':'local'}-${theme}-${density}-额度.png`)});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),1440);}await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);assert.deepEqual(errors,[]);results.push({runtime:cloud?'cloud':'local',fourCombinations:true,formRetained:true,refresh:true,width:390,errors});await ctx.close();}await fs.writeFile(path.join(dir,'result.json'),JSON.stringify(results,null,2));console.log(JSON.stringify({directory:dir,results}));}finally{await browser.close();for(const {app,server} of servers){app.locals.close();server.closeAllConnections();await new Promise(r=>server.close(r));}}
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { createApp } from '../server/app.js';
+import { createCloudApp } from '../server/cloud-app.js';
+
+process.env.LAGENT_INBOX = '0';
+process.env.LAGENT_MODEL_ACCESS = '0';
+process.env.LAGENT_EXTERNAL_SESSIONS = '0';
+
+const { chromium } = createRequire(import.meta.url)(process.argv[2] || 'playwright');
+const directory = path.resolve('artifacts', `appearance-check-${Date.now()}`);
+await mkdir(directory, { recursive: true });
+const browser = await chromium.launch({ channel: 'msedge', headless: true });
+const servers = [];
+const results = [];
+try {
+  for (const cloud of [false, true]) {
+    const app = (cloud ? createCloudApp : createApp)({
+      dataDir: path.join(directory, cloud ? 'cloud' : 'local'),
+      distDir: path.resolve('dist'),
+      production: false,
+      authRateLimit: { maxIp: 1000 },
+    });
+    const server = await new Promise((resolve, reject) => {
+      const value = app.listen(0, '127.0.0.1', () => resolve(value));
+      value.once('error', reject);
+    });
+    servers.push({ app, server });
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const context = await browser.newContext({ baseURL: base, viewport: { width: 1440, height: 900 }, colorScheme: 'light', reducedMotion: 'reduce' });
+    try {
+      if (cloud) {
+        const registered = await context.request.post('/api/auth/register', {
+          headers: { origin: base },
+          data: { username: `appearance_${Date.now().toString(36)}`, displayName: '外观验收', password: '{{SECRET_w8r2k5sh}}' },
+        });
+        assert.equal(registered.status(), 201, await registered.text());
+      }
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      const openDisplay = async () => {
+        if (await page.getByRole('menu', { name: '更多入口' }).count() === 0) await page.locator('.sa-side-fold-toggle').click();
+        await page.getByRole('menu', { name: '更多入口' }).getByRole('menuitem', { name: '设置', exact: true }).click();
+        await page.locator('.sa-settings-page').waitFor();
+        await page.getByRole('button', { name: '显示设置', exact: true }).click();
+        const modal = page.getByRole('dialog', { name: '显示设置' });
+        await modal.waitFor();
+        return modal;
+      };
+
+      await page.goto('/');
+      await page.locator('.sa-shell').waitFor();
+      let modal = await openDisplay();
+      const themes = [
+        ['夜间', 'dark'],
+        ['白天', 'light'],
+        ['跟随系统', 'light'],
+        ['白天', 'light'],
+      ];
+      for (const [label, expected] of themes) {
+        await modal.getByRole('button', { name: label, exact: true }).click();
+        assert.equal(await page.locator('html').getAttribute('data-theme'), expected, `${label} 应解析为 ${expected}`);
+        const pressed = await modal.getByRole('button', { name: label, exact: true }).getAttribute('aria-pressed');
+        assert.equal(pressed, 'true');
+      }
+      await modal.getByRole('button', { name: '关闭', exact: true }).click();
+      await modal.waitFor({ state: 'hidden' });
+      await page.reload();
+      await page.locator('.sa-shell').waitFor();
+      assert.equal(await page.locator('html').getAttribute('data-theme'), 'light', '主题应跨刷新保留');
+
+      modal = await openDisplay();
+      const railButton = modal.getByRole('button', { name: /折叠侧栏|展开侧栏/ });
+      const before = await railButton.getAttribute('aria-pressed');
+      await railButton.click();
+      const after = await railButton.getAttribute('aria-pressed');
+      assert.notEqual(after, before, '侧栏折叠按钮应切换状态');
+      assert.match(await railButton.innerText(), after === 'true' ? /展开侧栏/ : /折叠侧栏/);
+      await modal.getByRole('button', { name: '关闭', exact: true }).click();
+      await page.screenshot({ path: path.join(directory, `${cloud ? 'cloud' : 'local'}-appearance.png`), animations: 'disabled' });
+      assert.deepEqual(errors, []);
+      results.push({ runtime: cloud ? 'cloud' : 'local', theme: 'light', persisted: true, railCollapsed: after === 'true', errors });
+    } finally {
+      await context.close();
+    }
+  }
+  await writeFile(path.join(directory, 'result.json'), JSON.stringify({ directory, results }, null, 2));
+  console.log(JSON.stringify({ directory, results }, null, 2));
+  console.log('外观验收通过：主题切换、跟随系统、刷新保留与侧栏折叠。');
+} catch (error) {
+  console.error(error);
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+  for (const { app, server } of servers) {
+    app.locals.close();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+}

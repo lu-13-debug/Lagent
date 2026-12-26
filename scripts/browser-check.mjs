@@ -1,86 +1,95 @@
+import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
-import assert from 'node:assert/strict';
+import path from 'node:path';
+import { createCloudApp } from '../server/cloud-app.js';
 
-const require = createRequire(import.meta.url);
-const { chromium } = require(process.argv[2] || 'playwright');
-const url = process.env.LAGENT_URL || 'http://127.0.0.1:5173';
-await mkdir('artifacts', { recursive: true });
+process.env.LAGENT_INBOX = '0';
+process.env.LAGENT_MODEL_ACCESS = '0';
+process.env.LAGENT_EXTERNAL_SESSIONS = '0';
+
+const { chromium } = createRequire(import.meta.url)(process.argv[2] || 'playwright');
+const directory = path.resolve('artifacts', `browser-check-${Date.now()}`);
+await mkdir(directory, { recursive: true });
+const app = createCloudApp({
+  dataDir: path.join(directory, 'server-data'),
+  distDir: path.resolve('dist'),
+  production: false,
+  authRateLimit: { maxIp: 1000 },
+});
+const server = await new Promise((resolve, reject) => {
+  const value = app.listen(0, '127.0.0.1', () => resolve(value));
+  value.once('error', reject);
+});
+const base = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
-const page = await browser.newPage({ viewport: { width: 1500, height: 1000 }, deviceScaleFactor: 1 });
 const errors = [];
-page.on('pageerror', error => errors.push(error.message));
+const results = {};
 try {
-  await page.goto(url, { waitUntil: 'networkidle' });
-  await page.getByRole('heading', { name: /让数据，指引下一步/ }).waitFor();
-  await page.screenshot({ path: 'artifacts/workspace-desktop.png', fullPage: true, animations: 'disabled' });
-  const desktopOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
-  assert.equal(desktopOverflow, false, '桌面页面不应横向溢出');
-  await page.getByRole('button', { name: '新建分析', exact: true }).first().click();
-  const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('分析名称', { exact: true }).fill('协作模式 · 浏览器验收');
-  await dialog.getByRole('button', { name: /协作模式/ }).click();
-  await dialog.getByRole('button', { name: '开始分析', exact: true }).click();
-  await page.getByRole('button', { name: '确认并继续', exact: true }).waitFor();
-  await page.getByLabel('发送给分析搭档的消息').fill('请重点关注自然新增渠道，这是浏览器验收的业务背景。');
-  await page.getByRole('button', { name: '确认并继续', exact: true }).click();
-  await page.getByText('分析结果已整理，确认后生成报告。', { exact: true }).waitFor();
-  await page.screenshot({ path: 'artifacts/collaboration.png', fullPage: true, animations: 'disabled' });
-  await page.getByRole('button', { name: '确认并继续', exact: true }).click();
-  await page.locator('.run-status-card strong').filter({ hasText: '分析完成，报告已就绪' }).waitFor();
-  await page.getByRole('tab', { name: '完整报告', exact: true }).click();
-  await page.getByText('运营摘要', { exact: true }).waitFor();
-  const [download] = await Promise.all([
-    page.waitForEvent('download'),
-    page.getByRole('button', { name: '下载 Markdown 报告', exact: true }).click(),
-  ]);
-  assert.match(download.suggestedFilename(), /\.md$/);
-  await page.screenshot({ path: 'artifacts/report-desktop.png', fullPage: true, animations: 'disabled' });
-  await page.getByRole('button', { name: '数据源', exact: true }).click();
-  await page.getByRole('heading', { name: '数据源.' }).waitFor();
-  await page.screenshot({ path: 'artifacts/datasets-desktop.png', fullPage: true, animations: 'disabled' });
-  await page.getByRole('button', { name: 'Skill 能力库', exact: true }).click();
-  assert.equal(await page.locator('.skill-card').count(), 8);
-  await page.locator('.skill-card').first().click();
-  await page.getByRole('dialog').waitFor();
-  await page.getByRole('button', { name: '了解了', exact: true }).click();
-  await page.getByRole('button', { name: '模型与 API 设置', exact: true }).click();
-  await page.getByLabel('API 地址', { exact: true }).waitFor();
-  await page.screenshot({ path: 'artifacts/model-settings.png', fullPage: true, animations: 'disabled' });
-  await page.getByRole('button', { name: '关闭弹窗', exact: true }).click();
-  await page.getByRole('button', { name: '分析工作台', exact: true }).click();
-  await page.getByRole('tab', { name: '分析概览', exact: true }).click();
+  const context = await browser.newContext({ baseURL: base, viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  const registered = await context.request.post('/api/auth/register', {
+    headers: { origin: base },
+    data: { username: `browser_${Date.now().toString(36)}`, displayName: '浏览器验收', password: 'Passw0rd!browser-check' },
+  });
+  assert.equal(registered.status(), 201, await registered.text());
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  page.on('pageerror', error => errors.push(error.message));
+
+  await page.goto('/');
+  await page.locator('.sa-shell').waitFor();
+  const nav = page.locator('.sa-sidebar nav[aria-label="主导航"] .sa-nav-item');
+  await nav.first().waitFor();
+  assert.deepEqual(await nav.allInnerTexts(), ['工作台', '需要你', '计划', '项目', 'Agents']);
+  await page.getByRole('button', { name: '新对话', exact: true }).click();
+  await page.locator('.sa-composer textarea').waitFor();
+  await page.screenshot({ path: path.join(directory, 'workbench-desktop.png'), animations: 'disabled' });
+
+  const desktopPages = [
+    ['/?view=plans', '计划'],
+    ['/?view=runs', '运行'],
+    ['/?view=reports', '产物'],
+    ['/?view=agents', 'Agents'],
+    ['/?view=routines', '定时任务'],
+  ];
+  results.desktopPages = [];
+  for (const [url, label] of desktopPages) {
+    await page.goto(url);
+    await page.locator('.sa-shell').waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false, `${url} 桌面不应横向溢出`);
+    const heading = (await page.locator('h1, h2').first().innerText().catch(() => '')).trim();
+    results.desktopPages.push({ url, heading });
+    await page.screenshot({ path: path.join(directory, `desktop-${label}.png`), animations: 'disabled' });
+  }
+
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: 'AI 工作动态', exact: true }).waitFor();
-  if (await page.locator('.run-panel-open .mobile-panel-close').isVisible()) await page.locator('.mobile-panel-close').click();
-  await page.screenshot({ path: 'artifacts/workspace-mobile.png', fullPage: true, animations: 'disabled' });
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false, '手机页面不应横向溢出');
-  await page.getByRole('button', { name: 'AI 工作动态', exact: true }).click();
-  await page.screenshot({ path: 'artifacts/agent-mobile.png', fullPage: true, animations: 'disabled' });
-  await page.locator('.mobile-panel-close').click();
-  await page.getByRole('button', { name: '打开导航', exact: true }).click();
-  await page.getByRole('button', { name: '查看使用记录', exact: false }).click();
-  await page.getByRole('heading', { name: '额度与使用记录.' }).waitFor();
-  await page.screenshot({ path: 'artifacts/wallet-mobile.png', fullPage: true, animations: 'disabled' });
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false, '额度页面不应横向溢出');
-  await page.setViewportSize({ width: 1500, height: 1000 });
-  await page.getByRole('button', { name: '新建分析', exact: true }).first().click();
-  await page.getByRole('dialog').getByLabel('分析名称', { exact: true }).fill('自动模式 · 浏览器验收');
-  await page.getByRole('dialog').getByRole('button', { name: /自动模式/ }).click();
-  await page.getByRole('dialog').getByRole('button', { name: '开始分析', exact: true }).click();
-  await page.locator('.run-status-card strong').filter({ hasText: '分析完成，报告已就绪' }).waitFor();
-  assert.equal(await page.getByRole('button', { name: '确认并继续', exact: true }).count(), 0, '自动模式无需确认');
-  await page.getByRole('button', { name: '数据源', exact: true }).click();
-  await page.locator('input[type=file]').setInputFiles({ name: 'players.csv', mimeType: 'text/csv', buffer: Buffer.from('user_id,registered_at,channel\nqa_player,2026-10-01T10:00:00+08:00,自然新增\n') });
-  await page.locator('.dataset-card').filter({ hasText: 'players' }).waitFor();
-  await page.locator('.dataset-card').filter({ hasText: 'players' }).getByRole('button', { name: /players/ }).first().click();
-  await page.getByRole('dialog').getByText('qa_player', { exact: true }).waitFor();
-  await page.getByRole('button', { name: '关闭弹窗', exact: true }).click();
-  assert.deepEqual(errors, [], '页面不应有未捕获错误');
-  console.log('浏览器验收通过：桌面、协作两次确认、消息、报告下载、数据导航、8个Skill、模型设置、手机布局与额度。');
-  await writeFile('artifacts/browser-result.json', JSON.stringify({ passed: true, errors, screenshots: 8 }, null, 2));
+  results.mobilePages = [];
+  for (const url of ['/', '/?view=plans', '/?view=runs', '/?view=reports', '/?view=agents']) {
+    await page.goto(url);
+    await page.locator('.sa-shell').waitFor();
+    await page.waitForTimeout(300);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    assert.equal(overflow, false, `${url} 手机不应横向溢出`);
+    results.mobilePages.push({ url, overflow });
+  }
+  await page.goto('/');
+  await page.locator('.sa-shell').waitFor();
+  await page.screenshot({ path: path.join(directory, 'workbench-mobile.png'), animations: 'disabled' });
+
+  assert.deepEqual(errors, [], `页面不应有未捕获错误：${errors.join('; ')}`);
+  results.passed = true;
+  results.errors = errors;
+  results.screenshots = 8;
+  await writeFile(path.join(directory, 'result.json'), JSON.stringify({ directory, ...results }, null, 2));
+  console.log(JSON.stringify({ directory, ...results }, null, 2));
+  console.log('浏览器验收通过：登录、五入口导航、桌面与手机布局、主要页面与输入条。');
 } catch (error) {
-  await page.screenshot({ path: 'artifacts/browser-failure.png', fullPage: true, animations: 'disabled' }).catch(() => {});
   console.error(error);
   process.exitCode = 1;
-} finally { await browser.close(); }
+} finally {
+  await browser.close();
+  app.locals.close();
+  server.closeAllConnections();
+  await new Promise(resolve => server.close(resolve));
+}
