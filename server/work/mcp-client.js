@@ -484,7 +484,7 @@ export function createMcpClient({ id, name, command, args = [], cwd, env, transp
           description: typeof row.description === 'string' ? row.description.slice(0, 600) : '',
           arguments: Array.isArray(row.arguments)
             ? row.arguments.slice(0, 12).map(arg => ({
-                name: typeof arg?.name === 'string' ? arg.name.slice(0, 80) : '',
+                name: typeof arg?.name === 'string' ? arg.name.trim().slice(0, 80) : '',
                 description: typeof arg?.description === 'string' ? arg.description.slice(0, 300) : '',
                 required: arg?.required === true
               })).filter(arg => arg.name)

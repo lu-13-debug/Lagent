@@ -573,3 +573,36 @@ test('MCP 启动失败后可再次启动尝试，不会复用已失败的子进�
   await assert.rejects(() => client.initialize(), error => /启动失败/.test(error.message));
   await assert.rejects(() => client.initialize(), error => /启动失败/.test(error.message));
 });
+
+test('MCP Prompts 过滤空白参数名并读取分页列表与提示内容', async t => {
+  const dir = createTempDir('lagent-mcp-prompts-');
+  const script = join(dir, 'prompts.cjs');
+  writeFileSync(script, String.raw`
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin });
+const send = value => process.stdout.write(JSON.stringify(value) + '\n');
+rl.on('line', line => {
+  if (!line.trim()) return;
+  let message; try { message = JSON.parse(line); } catch { return; }
+  if (message.method === 'initialize') return send({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2025-03-26', capabilities: { prompts: {} }, serverInfo: { name: 'prompts' } } });
+  if (message.method === 'notifications/initialized') return;
+  if (message.method === 'prompts/list') {
+    if (message.params?.cursor === 'page-2') return send({ jsonrpc: '2.0', id: message.id, result: { prompts: [{ name: ' second ', arguments: [{ name: 'topic', required: true }, { name: '   ' }] }] } });
+    return send({ jsonrpc: '2.0', id: message.id, result: { prompts: [{ name: ' first ', description: '第一页', arguments: [{ name: ' code ', description: '代码', required: true }, { name: '\t' }, { name: '' }] }, { name: 'bad\nname' }], nextCursor: 'page-2' } });
+  }
+  if (message.method === 'prompts/get') return send({ jsonrpc: '2.0', id: message.id, result: { description: '示例', messages: [{ role: 'user', content: { type: 'text', text: '请评审 ' + message.params?.arguments?.code } }] } });
+  send({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'unknown method' } });
+});
+`);
+  const client = createMcpClient({ id: 'prompts', command: process.execPath, args: [script], cwd: dir, env: { ...process.env } });
+  cleanup(t, dir, () => client.close());
+  await client.initialize();
+  const prompts = await client.listPrompts();
+  assert.deepEqual(prompts, [
+    { name: 'first', description: '第一页', arguments: [{ name: 'code', description: '代码', required: true }] },
+    { name: 'second', description: '', arguments: [{ name: 'topic', description: '', required: true }] }
+  ]);
+  const result = await client.getPrompt('first', { code: 'A1' });
+  assert.equal(result.content, '请评审 A1');
+  assert.equal(result.description, '示例');
+});
