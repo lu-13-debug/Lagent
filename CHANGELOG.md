@@ -1,5 +1,14 @@
 # 更新记录
 
+## 2.8.20 — 2026-12-26
+
+清理已失效的旧分析产品验收脚本，并重写仍适用的验收脚本为当前 Lagent 工作台流程。只发桌面端与云端静态资源，Android 外壳维持 2.8.4；不改业务状态机语义与数据结构。
+
+- 清理旧脚本：删除仍指向旧分析产品 UI/接口的 `data-first-check.mjs`、`report-assets-check.mjs`、`report-explorer-check.mjs`、`sharing-check.mjs`、`task-control-check.mjs`、`ui-clarity-check.mjs`、`wallet-sync-check.mjs`。
+- 重写验收脚本：`browser-check.mjs`（登录、五入口导航、桌面/手机布局）、`accounts-check.mjs`（创建、切换、退出与重新登录）、`appearance-check.mjs`（本地/云端主题与侧栏折叠）、`commands-check.mjs`（真实命令面板与内置命令）、`model-settings-check.mjs`（模型中心凭据保存与模型检测）、`desktop-check.mjs`（打包桌面端隔离云端夹具完整流程）。
+- 文档：`README.md` 验证章节与 `desktop-smoke.mjs` 提示更新为当前脚本。
+- 测试：`npm run check:changed` 通过（tests 1757 / pass 1757 / fail 0）；6 个重写验收脚本全部通过，其中桌面脚本对 2.8.19 安装版验证通过。
+
 ## 2.8.19 — 2026-12-26
 
 修复 MCP 提示词列表会保留纯空白参数名的问题。只发桌面端与云端静态资源，Android 外壳维持 2.8.4；不改业务状态机语义与数据结构。
