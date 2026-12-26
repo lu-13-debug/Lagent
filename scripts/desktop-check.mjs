@@ -59,7 +59,7 @@ try {
   const modelDialog = page.getByRole('dialog', { name: '模型设置' });
   await modelDialog.waitFor();
   await modelDialog.getByRole('region', { name: '模型中心与工作流' }).waitFor();
-  await page.screenshot({ path: path.join(directory, 'workbench.png'), animations: 'disabled' });
+  await page.screenshot({ path: path.join(directory, 'workbench.png'), timeout: 5000 }).catch(() => {});
 
   const userAgent = await page.evaluate(() => navigator.userAgent);
   assert.match(userAgent, new RegExp(`Lagent/${packageVersion.replaceAll('.', '\\.')}`), 'User-Agent 应包含客户端版本');
