@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { APP_VERSION } from '../../version.js';
 import { workError } from '../domain.js';
-import { listMcpConfig, mcpChangeRequiresConfirmation, saveMcpConfig } from '../mcp-config.js';
+import { listMcpConfig, saveMcpConfig } from '../mcp-config.js';
 import { installSkillFiles, removeSkillFiles } from '../skills/installer.js';
 import { safePluginName, safeVersion, versionAtLeast } from './manifest.js';
 import { filesUnder, inspectPackage, sha256, writePackageFiles } from './package.js';
@@ -268,7 +268,8 @@ export function createMarketService({
     const warnings = [];
     const mcpRecords = [];
     const mcpChanges = [];
-    const nextMcp = mcpBefore.filter(row => row.pluginId !== existing?.id);
+    // 首次安装时只追加插件自己的 MCP，不能把手动配置和其它插件的连接器一起过滤掉。
+    const nextMcp = existing ? mcpBefore.filter(row => row.pluginId !== existing.id) : [...mcpBefore];
     for (const server of inspected.manifest.components.mcp) {
       if (nextMcp.length >= 10) {
         warnings.push(`MCP「${server.name}」未安装：最多配置 10 个服务器`);
@@ -279,6 +280,7 @@ export function createMarketService({
       let suffix = 2;
       while (nextMcp.some(row => row.id === id)) id = `${pluginName}-${server.name}-${suffix++}`.slice(0, 40);
       const previous = previousPluginMcp.find(item => item.id === id);
+      // 更新时保留用户对连接器的开关、确认策略、网络白名单与工具范围，不能静默改回停用。
       const row = {
         id,
         name: id,
@@ -286,17 +288,21 @@ export function createMarketService({
         args: server.args,
         env: {},
         envKeys: server.envKeys || [],
-        enabled: false,
-        toolsMode: 'all',
-        tools: [],
-        // 网络白名单属于用户策略，插件更新不覆盖。
+        enabled: previous ? previous.enabled !== false : false,
+        toolsMode: previous?.toolsMode || 'all',
+        tools: Array.isArray(previous?.tools) ? previous.tools : [],
+        approval: previous?.approval === 'always' ? 'always' : 'never',
         networkAllowlist: previous?.networkAllowlist || [],
         pluginId,
         pluginName,
       };
-      nextMcp.push(row);
-      mcpRecords.push({ id, name: id, enabled: false });
-      if (previous && mcpChangeRequiresConfirmation(previous, row, false)) {
+      // 行里的开关/工具范围都继承自旧配置，这里只有插件清单改了命令或参数才需要确认；直接比较避免旧行缺少 toolsMode 时误报。
+      const changed = Boolean(previous)
+        && (previous.command !== row.command || JSON.stringify(previous.args || []) !== JSON.stringify(row.args));
+      if (changed) {
+        // 命令或参数变了，旧工具白名单可能失效，回到允许全部工具。
+        row.toolsMode = 'all';
+        row.tools = [];
         mcpChanges.push({
           id,
           command: row.command,
@@ -305,6 +311,8 @@ export function createMarketService({
           previousArgs: previous.args || [],
         });
       }
+      nextMcp.push(row);
+      mcpRecords.push({ id, name: id, enabled: row.enabled });
     }
     if (mcpChanges.length && confirmChange !== true) {
       throw Object.assign(workError('插件更新会改变 MCP 服务器配置，请确认后重试', 409), { code: 'MCP_CONFIG_CHANGED', changes: mcpChanges });

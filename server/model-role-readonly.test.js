@@ -149,3 +149,24 @@ test('验收步骤不能写文件，但保留运行验收命令的能力', async
   assert.equal(toolNames.includes('run_command'), true, '验收步骤应保留运行测试命令的能力');
   assert.match(JSON.stringify(seen[0]), /【验收步骤边界】/);
 });
+
+test('list_files 省略 path 时列出工作区根目录，不当作参数错误', async t => {
+  const store = memoryStore();
+  const dir = createTempDir('model-list-root-');
+  t.after(() => removeTempDir(dir));
+  fs.writeFileSync(path.join(dir, 'hello.txt'), 'hi');
+  const hub = fakeModelHub([
+    '{"tool":"list_files","args":{}}',
+    '{"final":{"summary":"根目录有 hello.txt","files":[]}}',
+  ]);
+  const seen = [];
+  const executor = modelExecutor({ store, cwd: dir, context: () => hub.context(), fetchImpl: recordingFetch(hub, seen) });
+  executor.start({ command: '看看目录' }, { id: 'assign-list-root' }, {
+    executorInput: { prompt: '列出根目录', workspace: dir, write: false, permission: 'workspace' },
+  });
+  const done = await settle(executor, 'assign-list-root');
+  assert.equal(done.status, 'completed', done.error || '');
+  const toolResult = JSON.stringify(seen[1]);
+  assert.match(toolResult, /hello\.txt/);
+  assert.doesNotMatch(toolResult, /path 不能为空/);
+});

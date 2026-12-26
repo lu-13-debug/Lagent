@@ -264,6 +264,73 @@ test('插件更新改变 MCP 命令时先要求确认，确认后列出变化', 
   }
 });
 
+test('首次安装插件不会清空手动配置的 MCP，也不覆盖同名手动行', async () => {
+  const { root, source, db, service } = fixture();
+  try {
+    await publishPackage(service, source);
+    db.config('mcp-servers-v1:local', [
+      { id: 'manual', name: 'manual', command: 'npx', args: ['-y', 'manual-mcp'], enabled: true },
+      { id: 'demo-mcp', name: 'demo-mcp', command: 'npx', args: ['-y', 'my-demo'], enabled: true },
+    ]);
+    const installed = await service.install({ name: 'demo-pack', scope: 'project', projectId: 'p1' });
+    const rows = db.config('mcp-servers-v1:local');
+    assert.ok(rows.some(row => row.id === 'manual' && row.enabled === true), '手动 MCP 必须保留');
+    const manualSameName = rows.find(row => row.id === 'demo-mcp');
+    assert.deepEqual(manualSameName.args, ['-y', 'my-demo'], '同名手动行不能被插件覆盖');
+    const pluginRow = rows.find(row => row.pluginId === installed.plugin.id);
+    assert.equal(pluginRow.id, 'demo-pack-demo-mcp');
+    assert.equal(pluginRow.enabled, false, '新装的插件 MCP 默认停用');
+  } finally {
+    db.close();
+    removeTempDir(root);
+  }
+});
+
+test('插件更新保留用户对 MCP 的启用、审批、网络白名单与工具范围设置', async () => {
+  const { root, source, db, service } = fixture();
+  try {
+    await publishPackage(service, source);
+    const installed = await service.install({ name: 'demo-pack', scope: 'project', projectId: 'p1' });
+    const rows = db.config('mcp-servers-v1:local');
+    const row = rows.find(item => item.pluginId === installed.plugin.id);
+    Object.assign(row, { enabled: true, toolsMode: 'list', tools: ['search'], approval: 'always', networkAllowlist: ['api.example.com'] });
+    db.config('mcp-servers-v1:local', rows);
+    const manifest = JSON.parse(readFileSync(join(source, 'lagent-plugin.json'), 'utf8'));
+
+    await publishPackage(service, source, { version: '1.0.1' });
+    const updated = await service.update(installed.plugin.id);
+    assert.equal(updated.plugin.version, '1.0.1');
+    assert.ok(!updated.warnings?.length, '未改 MCP 命令时不应要求确认或给出警告');
+    let saved = db.config('mcp-servers-v1:local').find(item => item.id === row.id);
+    assert.equal(saved.enabled, true);
+    assert.equal(saved.toolsMode, 'list');
+    assert.deepEqual(saved.tools, ['search']);
+    assert.equal(saved.approval, 'always');
+    assert.deepEqual(saved.networkAllowlist, ['api.example.com']);
+    assert.equal(updated.plugin.components.mcp.find(item => item.id === row.id).enabled, true);
+
+    await publishPackage(service, source, {
+      version: '1.0.2',
+      components: {
+        ...manifest.components,
+        mcp: [{ name: 'demo-mcp', command: 'npx', args: ['-y', 'demo-mcp', '--next'], envKeys: ['DEMO_KEY'] }],
+      },
+    });
+    await assert.rejects(() => service.update(installed.plugin.id), error => error.code === 'MCP_CONFIG_CHANGED');
+    const changed = await service.update(installed.plugin.id, { confirmChange: true });
+    assert.equal(changed.plugin.version, '1.0.2');
+    saved = db.config('mcp-servers-v1:local').find(item => item.id === row.id);
+    assert.deepEqual(saved.args, ['-y', 'demo-mcp', '--next']);
+    assert.equal(saved.enabled, true, '确认命令变化不应把用户启用的连接器改回停用');
+    assert.equal(saved.approval, 'always');
+    assert.equal(saved.toolsMode, 'all', '命令变化后旧工具白名单失效');
+    assert.deepEqual(saved.tools, []);
+  } finally {
+    db.close();
+    removeTempDir(root);
+  }
+});
+
 test('全局安装、同名技能冲突与显式覆盖', async () => {
   const { root, home, projectPath, source, db, service } = fixture();
   try {

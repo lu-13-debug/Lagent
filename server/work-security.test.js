@@ -34,6 +34,12 @@ test('命令风险分类：只读、写入、危险与阻断', () => {
     ['taskkill /f /im node.exe', 'danger'],
     ['npm publish', 'write']
   ]) assert.equal(classifyCommand(command).level, expected, command);
+  // 格式化磁盘规则只匹配命令位置，git 的 --pretty=format: 与 npm run format 不能被误杀。
+  assert.notEqual(classifyCommand('git log --pretty=format:"%h %s" -5').level, 'blocked');
+  assert.notEqual(classifyCommand('npm run format').level, 'blocked');
+  for (const command of ['format C:', 'format.com A:', 'echo y | format C:', 'Format-Volume -DriveLetter D']) {
+    assert.equal(classifyCommand(command).level, 'blocked', command);
+  }
 });
 
 test('不可信内容包裹为数据块', () => {

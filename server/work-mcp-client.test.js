@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
@@ -282,6 +282,28 @@ test('MCP 配置读取：托管配置可用，项目 .mcp.json 需显式开启',
   // 未列入允许命令的服务器被静默丢弃，不会执行任意程序。
   store.config('mcp-servers-v1:alice', [{ id: 'bad', command: 'powershell', args: ['-Command', 'rm -rf /'] }]);
   assert.equal(loadMcpServers({ store, ownerId: 'alice', workspace: dir, env: {} }).length, 0);
+});
+
+test('MCP 配置读取：托管配置的 cwd 换到项目工作区时回落，项目 .mcp.json 仍严格限制工作区', t => {
+  const root = createTempDir('lagent-mcp-cwd-');
+  const serverDir = join(root, 'server');
+  const projectDir = join(root, 'project');
+  mkdirSync(serverDir, { recursive: true });
+  mkdirSync(projectDir, { recursive: true });
+  const store = new Store(join(root, 'data'));
+  t.after(() => { store.close(); removeTempDir(root); });
+  store.config('mcp-servers-v1:alice', [{ id: 'managed', name: 'managed', command: 'npx', args: ['-y', 'some-server'], cwd: serverDir, enabled: true }]);
+  const inServer = loadMcpServers({ store, ownerId: 'alice', workspace: serverDir, env: {} });
+  assert.equal(inServer.length, 1);
+  assert.equal(inServer[0].cwd, serverDir);
+  const inProject = loadMcpServers({ store, ownerId: 'alice', workspace: projectDir, env: {} });
+  assert.equal(inProject.length, 1, '项目工作区下的任务仍应加载托管 MCP');
+  assert.equal(inProject[0].cwd, projectDir);
+  // 项目 .mcp.json 属于项目内配置，cwd 越出项目目录时仍然丢弃。
+  writeFileSync(join(projectDir, '.mcp.json'), JSON.stringify({ mcpServers: { outside: { command: process.execPath, args: ['server.cjs'], cwd: serverDir } } }));
+  const withProject = loadMcpServers({ store, ownerId: 'alice', workspace: projectDir, env: { LAGENT_MCP_PROJECT_CONFIG: '1' } });
+  assert.equal(withProject.length, 1);
+  assert.equal(withProject[0].id, 'managed');
 });
 
 test('内置模型 Agent 可以调用 MCP 工具并记录过程', async t => {

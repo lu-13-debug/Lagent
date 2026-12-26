@@ -1347,7 +1347,8 @@ export function modelExecutor({ store, cwd, context, contextFor, fetchImpl = fet
       return { changes: brief || '这个目录还没有记录到任何改动。' };
     }
     if (name === 'list_files') {
-      await guardAccess(task, guard.resolve(args?.path), 'read', undefined, permission);
+      // path 省略表示根目录，空串同样按根目录处理。
+      await guardAccess(task, args?.path ? guard.resolve(args.path) : { absolute: guard.base, known: true }, 'read', undefined, permission);
       return listFiles(guard, args?.path);
     }
     if (name === 'read_file') {

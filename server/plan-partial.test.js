@@ -95,3 +95,35 @@ test('汇总失败清单沿依赖追到上游根因，并保留直接失败步�
   assert.match(prompt, /状态：completed/, '已完成步骤信息仍要保留');
   assert.equal(finished.status, 'partial');
 });
+
+test('计划步骤的 role 进入执行器输入，验收步骤据此获得只读边界', async t => {
+  const dir = createTempDir('lagent-plan-role-');
+  const store = new Store(dir);
+  const inputs = new Map();
+  const tool = id => ({
+    id, name: id, kind: 'tool', available: true, requiresDataset: false, capabilities: ['commands'],
+    validateInput: input => input,
+    start(ticket, assignment, input) {
+      inputs.set(id, input?.executorInput || {});
+      return { id: assignment.id, status: 'completed', report: { summary: '完成' } };
+    },
+    get() { return null; }
+  });
+  const engine = createWorkEngine(store, createExecutorRegistry([tool('terminal'), tool('model')]), () => {}, {
+    env: { ...process.env, LAGENT_ALLOW_EXTERNAL_EXECUTORS: '1' },
+    policy: { allowedExecutors: ['terminal', 'model'] },
+    workspace: dir
+  });
+  t.after(() => { engine.close(); store.close(); removeTempDir(dir); });
+  const plan = engine.plan({ goal: '实现并验收', autoRun: true, steps: [
+    { executorId: 'terminal', text: '实现功能', role: 'implement' },
+    { executorId: 'model', text: '运行验收', role: 'verify', dependsOn: [0] }
+  ] });
+  const finished = await until(() => {
+    const current = engine.getPlan(plan.id);
+    return current.status === 'completed' ? current : null;
+  });
+  assert.equal(finished.status, 'completed');
+  assert.equal(inputs.get('terminal')?.role, 'implement');
+  assert.equal(inputs.get('model')?.role, 'verify');
+});

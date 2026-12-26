@@ -21,6 +21,8 @@ const cloud=createCloudApp({dataDir:dir,credentialMasterKey:Buffer.alloc(32,4).t
 const app=express();app.get('/__e2e/stats',(_req,res)=>res.json({calls,stageCalls}));
 // 视觉用例需要稳定的在线态：发完响应头后保持连接，不推业务事件。
 app.get('/api/mobile/events',(req,res)=>{res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'});res.write(': connected\n\n');const timer=setInterval(()=>res.write(': ping\n\n'),30000);req.on('close',()=>clearInterval(timer));});
+// 首次启动向导会遮住整页点击，e2e 用例聚焦业务流程，统一视为已完成。
+app.get('/api/work/onboarding',(_req,res)=>res.json({enabled:false,steps:[],done:[],currentStep:null,completed:true,skipped:false,data:{}}));
 app.use(cloud);
 const server=app.listen(3199,'127.0.0.1',()=>console.log('e2e ready'));
 let stopped=false;async function stop(){if(stopped)return;stopped=true;server.closeAllConnections();await new Promise(r=>server.close(r));cloud.locals.close();await rm(dir,{recursive:true,force:true});process.exit(0);}

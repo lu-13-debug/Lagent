@@ -16,7 +16,8 @@ const level = (id, value, reason, test) => rule(id, 'allow', reason, test, { pol
 export const COMMAND_RULES = Object.freeze([
   // ── 直接阻断 ─────────────────────────────────────────────
   rule('root-delete', 'stop', '递归删除根目录或家目录', command => /\brm\s+(?:-[a-zA-Z]*[rf][a-zA-Z]*\s+)+(?:\/|~|\$HOME)(?:\s|$)/.test(command), { level: 'blocked', priority: 100 }),
-  rule('disk-format', 'stop', '格式化磁盘', command => /\b(?:mkfs|mke2fs|format(?:\.com)?)\b/i.test(command), { level: 'blocked', priority: 100 }),
+  // 只在命令位置匹配格式化工具，避免把 git log --pretty=format:%h、npm run format 误判成格式化磁盘。
+  rule('disk-format', 'stop', '格式化磁盘', command => /(?:^|[;&|(]\s*)(?:(?:sudo|doas|runas)\s+)?(?:mkfs(?:\.\w+)?|mke2fs|format(?:\.com)?|format-volume)(?=\s|$)/i.test(command), { level: 'blocked', priority: 100 }),
   rule('raw-device-write', 'stop', '直接写块设备', command => /\bdd\s+[^|]*\bof=\/dev\//i.test(command), { level: 'blocked', priority: 100 }),
   rule('power-control', 'stop', '关机或重启', command => /\b(?:shutdown|reboot|poweroff|halt)\b/i.test(command), { level: 'blocked', priority: 80 }),
   rule('diskpart', 'stop', '磁盘分区工具', command => /\bdiskpart\b/i.test(command), { level: 'blocked', priority: 80 }),

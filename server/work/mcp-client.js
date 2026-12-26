@@ -126,7 +126,7 @@ function commandAllowed(command) {
   return true;
 }
 
-export function normalizeMcpServers(input, { workspace, env } = {}) {
+export function normalizeMcpServers(input, { workspace, env, fallbackCwd = false } = {}) {
   if (!Array.isArray(input)) return [];
   const seen = new Set();
   const servers = [];
@@ -161,11 +161,15 @@ export function normalizeMcpServers(input, { workspace, env } = {}) {
     const command = String(raw.command || '').trim();
     if (!commandAllowed(command)) continue;
     const args = Array.isArray(raw.args) ? raw.args.filter(item => typeof item === 'string' && item.length <= 500).slice(0, 30) : [];
-    const cwd = typeof raw.cwd === 'string' && raw.cwd.trim() ? path.resolve(workspace || '.', raw.cwd.trim()) : workspace;
+    let cwd = typeof raw.cwd === 'string' && raw.cwd.trim() ? path.resolve(workspace || '.', raw.cwd.trim()) : workspace;
     if (cwd && workspace) {
       const root = path.resolve(workspace);
       const resolved = path.resolve(cwd);
-      if (resolved !== root && !resolved.startsWith(root + path.sep)) continue;
+      if (resolved !== root && !resolved.startsWith(root + path.sep)) {
+        // 托管配置里保存的 cwd 是服务器级工作区；换到项目工作区执行时回落到当前工作区，项目 .mcp.json 仍然严格限制在项目内。
+        if (fallbackCwd) cwd = root;
+        else continue;
+      }
     }
     seen.add(name);
     servers.push({
@@ -188,8 +192,9 @@ export function normalizeMcpServers(input, { workspace, env } = {}) {
 
 export function loadMcpServers({ store, ownerId = 'local', workspace, env = process.env, includeProject = true } = {}) {
   const managed = store?.config?.(`mcp-servers-v1:${ownerId}`) || [];
-  const rows = [...(Array.isArray(managed) ? managed : [])];
+  const managedRows = normalizeMcpServers(Array.isArray(managed) ? managed : [], { workspace, env, fallbackCwd: true });
   // 项目级 .mcp.json 属于可执行配置，默认关闭；显式 LAGENT_MCP_PROJECT_CONFIG=1 才读取。
+  const projectRows = [];
   if (includeProject && workspace && env.LAGENT_MCP_PROJECT_CONFIG === '1' && env.LAGENT_MCP_CLIENT !== '0') {
     try {
       const file = path.join(workspace, '.mcp.json');
@@ -199,13 +204,15 @@ export function loadMcpServers({ store, ownerId = 'local', workspace, env = proc
         if (servers && typeof servers === 'object' && !Array.isArray(servers)) {
           for (const [name, value] of Object.entries(servers).slice(0, MAX_SERVERS)) {
             if (!value || typeof value !== 'object') continue;
-            rows.push({ name, ...value });
+            projectRows.push({ name, ...value });
           }
         }
       }
     } catch { /* 配置损坏时不影响其它服务器。 */ }
   }
-  return normalizeMcpServers(rows, { workspace, env });
+  const managedIds = new Set(managedRows.map(row => row.id));
+  const extraRows = normalizeMcpServers(projectRows.filter(row => !managedIds.has(String(row.name || row.id || '').trim())), { workspace, env });
+  return [...managedRows, ...extraRows];
 }
 
 export function createMcpClient({ id, name, command, args = [], cwd, env, transport = 'stdio', url, headers = {}, timeoutMs = 30000, toolTimeoutMs = 120000, spawnImpl = spawn, fetchImpl = globalThis.fetch, protocolVersions = MCP_PROTOCOL_VERSIONS, imageDir = null } = {}) {

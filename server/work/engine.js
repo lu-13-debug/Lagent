@@ -1509,13 +1509,12 @@ export function createWorkEngine(store, executor, publish = () => {}, options = 
       if (step.targetId === 'model' || step.chat?.executorId === 'model') {
         step.text = `${step.text}\n\n【范围】这一步只做你负责的部分：你该写的文件都写好了，就写 done:true。别的 Agent 负责任务里的文件还没出现，不算你这一步没完成。`;
       }
+      const raw = step.rawInput && typeof step.rawInput === 'object' && !Array.isArray(step.rawInput) ? step.rawInput : null;
+      const roleInput = step.role ? { role: step.role } : {}; // 角色进执行器输入：验收/汇总靠它收紧边界，避免 done:false 被误判失败。
+      const plainInput = raw ? { ...raw, ...roleInput } : step.rawInput === undefined && step.role ? { ...(typeof step.target?.defaultInput === 'function' && step.text.trim() ? step.target.defaultInput(step.text) : {}), ...roleInput } : step.rawInput;
       step.executorInput = step.chat
-        ? normalizeExecutorInput(step.targetId, step.target, projectExecutorInput(step.chat, projectRecord, step.text, {
-            ...(step.rawInput && typeof step.rawInput === 'object' && !Array.isArray(step.rawInput) ? step.rawInput : {}),
-            goal: step.text,
-            ...(step.scope.length ? { scope: step.scope } : {})
-          }, step.target), step.text)
-        : normalizeExecutorInput(step.targetId, step.target, step.rawInput, step.text);
+        ? normalizeExecutorInput(step.targetId, step.target, projectExecutorInput(step.chat, projectRecord, step.text, { ...(raw || {}), ...roleInput, goal: step.text, ...(step.scope.length ? { scope: step.scope } : {}) }, step.target), step.text)
+        : normalizeExecutorInput(step.targetId, step.target, plainInput, step.text);
       step.preview = buildPreview({ executor: step.target, executorInput: step.executorInput, project: projectRecord, fallbackText: step.text });
     }
     const planId = randomUUID();
